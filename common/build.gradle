@@ -1,0 +1,12 @@
+architectury {
+    common('fabric', 'neoforge')
+}
+
+apply from: '../gradle/junit.gradle'
+
+dependencies {
+    api project(':core')
+    implementation "dev.architectury:architectury:$architectury_version"
+    // The Fabric port supplies NeoForge's config API for shared compilation and tests.
+    implementation "fuzs.forgeconfigapiport:forgeconfigapiport-fabric:$forge_config_api_port_version"
+}

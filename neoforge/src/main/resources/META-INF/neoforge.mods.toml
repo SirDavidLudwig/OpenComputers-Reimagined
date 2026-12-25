@@ -1,0 +1,25 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "MIT"
+
+[[mods]]
+modId = "opencomputers"
+version = "${version}"
+displayName = "OpenComputers Reimagined"
+description = "A multiplatform rewrite of OpenComputers."
+
+[[dependencies.opencomputers]]
+modId = "minecraft"
+type = "required"
+versionRange = "[${minecraft}]"
+
+[[dependencies.opencomputers]]
+modId = "neoforge"
+type = "required"
+versionRange = "[${neoForge},)"
+
+[[dependencies.opencomputers]]
+modId = "architectury"
+type = "required"
+versionRange = "[${architectury},)"
+ordering = "AFTER"

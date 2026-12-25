@@ -1,0 +1,2 @@
+// Let ./gradlew -p core test run without configuring Minecraft or the loaders.
+rootProject.name = 'opencomputers-core'

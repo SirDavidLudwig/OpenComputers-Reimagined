@@ -1,0 +1,13 @@
+.gradle/
+build/
+run/
+logs/
+.idea/
+*.iml
+out/
+.vscode/
+.classpath
+.project
+.settings/
+bin/
+.DS_Store

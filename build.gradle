@@ -1,0 +1,79 @@
+plugins {
+    id 'architectury-plugin' version '3.5.171'
+    id 'dev.architectury.loom-no-remap' version '1.17.495' apply false
+}
+
+architectury {
+    minecraft = minecraft_version
+}
+
+subprojects {
+    apply plugin: 'java-library'
+
+    group = 'li.cil.oc'
+    version = mod_version
+    base.archivesName = "opencomputers-${project.name}"
+}
+
+configure([project(':common'), project(':fabric'), project(':neoforge')]) {
+    apply plugin: 'architectury-plugin'
+    apply plugin: 'dev.architectury.loom-no-remap'
+
+    repositories {
+        maven {
+            url = "https://raw.githubusercontent.com/Fuzss/modresources/main/maven/"
+            content { includeGroup "fuzs.forgeconfigapiport" }
+        }
+        maven { url = 'https://maven.architectury.dev/' }
+        maven { url = 'https://maven.neoforged.net/releases/' }
+    }
+
+    dependencies {
+        minecraft "com.mojang:minecraft:$minecraft_version"
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 25
+        options.encoding = 'UTF-8'
+    }
+}
+
+configure([project(':fabric'), project(':neoforge')]) {
+    def platform = name == 'fabric' ? 'Fabric' : 'NeoForge'
+
+    configurations {
+        common
+        bundledCommon
+        compileClasspath.extendsFrom common
+        runtimeClasspath.extendsFrom common
+    }
+
+    dependencies {
+        implementation project(':core')
+        common(project(':common')) { transitive = false }
+        bundledCommon(project(path: ':common', configuration: "transformProduction$platform")) {
+            transitive = false
+        }
+        implementation "dev.architectury:architectury-${project.name}:$architectury_version"
+    }
+
+    processResources {
+        def versions = [version: project.version, minecraft: minecraft_version, architectury: architectury_version,
+                        loader: fabric_loader_version, fabricApi: fabric_api_version, neoForge: neoforge_version,
+                        configPort: forge_config_api_port_version]
+        inputs.properties versions
+        filesMatching(['fabric.mod.json', 'META-INF/neoforge.mods.toml']) {
+            expand versions
+        }
+    }
+
+    jar {
+        from(rootProject.file('LICENSE'))
+        from(project(':core').sourceSets.main.output)
+        from(configurations.bundledCommon.elements.map { files ->
+            files.collect { zipTree(it.asFile) }
+        }) {
+            exclude 'META-INF/MANIFEST.MF', 'architectury.common.json'
+        }
+    }
+}

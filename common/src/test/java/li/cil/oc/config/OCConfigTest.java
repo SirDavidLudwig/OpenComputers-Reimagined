@@ -1,0 +1,50 @@
+package li.cil.oc.config;
+
+import com.electronwill.nightconfig.core.CommentedConfig;
+import net.neoforged.fml.config.IConfigSpec;
+import net.neoforged.neoforge.common.ModConfigSpec;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class OCConfigTest {
+    @Test
+    void missingSettingsGetTheOriginalThreadCount() {
+        var config = CommentedConfig.inMemory();
+        OCConfig.SPEC.correct(config);
+        assertEquals(4, config.getInt("computer.threads"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 7, 64})
+    void readsConfiguredThreadCount(int threads) {
+        var config = CommentedConfig.inMemory();
+        config.set("computer.threads", threads);
+        OCConfig.SPEC.correct(config);
+        OCConfig.SPEC.acceptConfig(new IConfigSpec.ILoadedConfig() {
+            public CommentedConfig config() { return config; }
+            public void save() {}
+        });
+        try {
+            assertEquals(threads, OCConfig.COMPUTER_THREADS.getAsInt());
+            assertEquals(threads, OCConfig.computerConfig().workerThreads());
+        } finally {
+            OCConfig.SPEC.acceptConfig(null);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+        }
+    }
+
+    @Test
+    void correctsInvalidThreadCounts() {
+        for (Object invalid : new Object[]{0, -1, 65, "many"}) {
+            var config = CommentedConfig.inMemory();
+            config.set("computer.threads", invalid);
+            OCConfig.SPEC.correct(config);
+            int threads = config.getInt("computer.threads");
+            assertTrue(threads >= 1 && threads <= 64);
+        }
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "opencomputers",
+  "version": "${version}",
+  "name": "OpenComputers Reimagined",
+  "description": "A multiplatform rewrite of OpenComputers.",
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["li.cil.oc.fabric.OpenComputersFabric"]
+  },
+  "depends": {
+    "minecraft": "${minecraft}",
+    "java": ">=25",
+    "fabricloader": ">=${loader}",
+    "fabric-api": ">=${fabricApi}",
+    "forgeconfigapiport": ">=${configPort}",
+    "architectury": ">=${architectury}"
+  }
+}
