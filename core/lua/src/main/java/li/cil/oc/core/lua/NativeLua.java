@@ -1,0 +1,267 @@
+package li.cil.oc.core.lua;
+
+import li.cil.oc.core.runtime.Architecture;
+import li.cil.oc.core.runtime.ExecutionContext;
+import li.cil.oc.core.runtime.ExecutionResult;
+import li.cil.repack.com.naef.jnlua.LuaState;
+import li.cil.repack.com.naef.jnlua.LuaStateFiveThree;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static li.cil.repack.com.naef.jnlua.LuaState.Library.*;
+
+final class NativeLua implements Architecture {
+    private static final boolean AVAILABLE = loadLibrary();
+
+    static boolean available() { return AVAILABLE; }
+
+    private static boolean loadLibrary() {
+        String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+        String system = os.startsWith("mac") ? "darwin" : os.startsWith("windows") ? "windows" : os;
+        String arch = switch (System.getProperty("os.arch")) {
+            case "amd64" -> "x86_64";
+            case "arm64" -> "aarch64";
+            default -> System.getProperty("os.arch");
+        };
+        String ext = system.equals("darwin") ? ".dylib" : system.equals("windows") ? ".dll" : ".so";
+        String name = "/assets/opencomputers/lib/libjnlua53-" + system + "-" + arch + ext;
+        try (var in = NativeLua.class.getResourceAsStream(name)) {
+            if (in == null) return false;
+            var file = Files.createTempFile("opencomputers-lua53-", ext);
+            file.toFile().deleteOnExit();
+            try (var out = Files.newOutputStream(file)) { in.transferTo(out); }
+            System.load(file.toString());
+            new LuaStateFiveThree(Integer.MAX_VALUE).close();
+            return true;
+        } catch (IOException | LinkageError | SecurityException | IllegalCallerException error) {
+            System.getLogger(NativeLua.class.getName()).log(System.Logger.Level.WARNING, "Using Cobalt", error);
+            return false;
+        }
+    }
+
+    private final ExecutionContext context;
+    private final UUID tmp;
+    private final int limit;
+    private final int slice;
+    private final long deadline;
+    private LuaState lua;
+    private long instructions, sinceYield, debt;
+    private boolean waiting;
+    private String failure;
+
+    NativeLua(ExecutionContext context, UUID tmp) {
+        this.context = context;
+        this.tmp = tmp;
+        limit = context.hardware().memoryBytes();
+        slice = (int) (10_000 * context.hardware().cpu().speed);
+        deadline = (long) context.config().yieldTimeoutTicks() * slice;
+    }
+
+    private void boot() throws Exception {
+        var chip = context.components().entrySet().stream().filter(e -> e.getValue().equals("eeprom"))
+                .findFirst().orElseThrow(() -> new IllegalStateException("Missing EEPROM")).getKey();
+        var code = context.tryInvoke(chip, "get");
+        if (code.length == 0 || !(code[0] instanceof byte[] bytes) || bytes.length == 0)
+            throw new IllegalStateException("Empty EEPROM");
+        lua = new LuaStateFiveThree(Integer.MAX_VALUE);
+        for (var lib : List.of(BASE, COROUTINE, DEBUG, ERIS, MATH, STRING, TABLE, UTF8)) lua.openLib(lib);
+        lua.setTop(0);
+        lua.load(new String(LuaArchitecture.resource("native.lua"), UTF_8), "=native");
+        lua.pushJavaFunction(this::host);
+        lua.pushByteArray(LuaArchitecture.resource("boot.lua"));
+        if (tmp == null) lua.pushNil(); else lua.pushByteArray(LuaArchitecture.resource("openos.lua"));
+        lua.call(3, 3);
+        lua.pushValue(1);
+        lua.call(1, 0);
+        lua.gc(LuaState.GcAction.COLLECT, 0);
+        lua.setTotalMemory(lua.getTotalMemory() - lua.getFreeMemory() + limit);
+        lua.pushByteArray(bytes);
+        lua.pushString(chip.toString());
+        lua.pushValue(2);
+        lua.remove(2);
+    }
+
+    private int host(LuaState state) {
+        Object result = switch (state.toString(1)) {
+            case "count" -> {
+                instructions += 250;
+                debt += 250;
+                sinceYield += 250;
+                yield sinceYield >= deadline + 10L * slice ? 2 : sinceYield == deadline ? 1 : 0;
+            }
+            case "totalMemory" -> limit;
+            case "freeMemory" -> {
+                state.gc(LuaState.GcAction.COLLECT, 0);
+                yield Math.min(limit, state.getFreeMemory());
+            }
+            case "address" -> context.address().toString();
+            case "tmpAddress" -> tmp.toString();
+            case "uptime" -> context.uptimeTicks() / 20.0;
+            case "time" -> context.worldTime() / 20;
+            case "clock" -> instructions / (20.0 * slice);
+            case "calendar" -> {
+                var d = java.time.LocalDateTime.ofEpochSecond(state.checkInteger(2), 0, java.time.ZoneOffset.UTC);
+                yield Map.of("year", d.getYear(), "month", d.getMonthValue(), "day", d.getDayOfMonth(),
+                        "hour", d.getHour(), "min", d.getMinute(), "sec", d.getSecond(),
+                        "wday", d.getDayOfWeek().getValue() % 7 + 1, "yday", d.getDayOfYear(), "isdst", false);
+            }
+            case "upper" -> text(2).toUpperCase(Locale.ROOT);
+            case "lower" -> text(2).toLowerCase(Locale.ROOT);
+            case "pushSignal" -> context.signal(text(2), arguments(3));
+            case "list" -> {
+                String filter = state.isNoneOrNil(2) ? "" : text(2);
+                var devices = new LinkedHashMap<String, String>();
+                context.components().forEach((id, type) -> {
+                    if (state.toBoolean(3) ? type.equals(filter) : type.contains(filter)) devices.put(id.toString(), type);
+                });
+                yield devices;
+            }
+            case "methods" -> {
+                var methods = new LinkedHashMap<String, Boolean>();
+                context.type(UUID.fromString(text(2))).methods().forEach((name, cb) -> methods.put(name, cb.direct()));
+                yield methods;
+            }
+            case "doc" -> {
+                var method = context.type(UUID.fromString(text(2))).methods().get(text(3));
+                yield method == null ? null : method.doc();
+            }
+            default -> throw new IllegalArgumentException("invalid operation");
+        };
+        push(result);
+        return 1;
+    }
+
+    private String text(int i) { return new String(lua.checkByteArray(i), UTF_8); }
+
+    private void push(Object value) {
+        switch (value) {
+            case null -> lua.pushNil();
+            case Boolean b -> lua.pushBoolean(b);
+            case Integer i -> lua.pushInteger(i);
+            case Long l -> lua.pushInteger(l);
+            case Number n -> lua.pushNumber(n.doubleValue());
+            case String s -> lua.pushByteArray(s.getBytes(UTF_8));
+            case byte[] b -> lua.pushByteArray(b);
+            case Map<?, ?> map -> {
+                lua.newTable(0, map.size());
+                map.forEach((key, item) -> { push(key); push(item); lua.rawSet(-3); });
+            }
+            case List<?> list -> {
+                lua.newTable(list.size(), 0);
+                for (int i = 0; i < list.size(); i++) { push(list.get(i)); lua.rawSet(-2, i + 1); }
+            }
+            default -> throw new IllegalArgumentException("unsupported result");
+        }
+    }
+
+    private Object scalar(int index) {
+        return switch (lua.type(index)) {
+            case NIL -> null;
+            case NUMBER -> lua.toNumber(index);
+            case BOOLEAN -> lua.toBoolean(index);
+            case STRING -> lua.toByteArray(index);
+            default -> throw new IllegalArgumentException("unsupported argument");
+        };
+    }
+
+    private int cost(int index) { return lua.type(index) == li.cil.repack.com.naef.jnlua.LuaType.STRING ? 16 + lua.rawLen(index) : 8; }
+
+    private Object[] arguments(int first) {
+        var args = new Object[Math.max(0, lua.getTop() - first + 1)];
+        long remaining = limit;
+        for (int i = first; i < first + args.length; i++) {
+            if (lua.isTable(i)) {
+                var table = new LinkedHashMap<>();
+                lua.pushNil();
+                while (lua.next(i)) {
+                    remaining -= 8 + cost(-2) + cost(-1);
+                    if (remaining < 0) throw new IllegalArgumentException("not enough memory");
+                    table.put(scalar(-2), scalar(-1));
+                    lua.pop(1);
+                }
+                args[i - first] = table;
+            } else {
+                remaining -= cost(i);
+                if (remaining < 0) throw new IllegalArgumentException("not enough memory");
+                args[i - first] = scalar(i);
+            }
+        }
+        return args;
+    }
+
+    private boolean invoke() {
+        try {
+            var result = context.tryInvoke(UUID.fromString(text(3)), text(4), arguments(5));
+            if (result == null) return false;
+            lua.setTop(1);
+            lua.pushBoolean(true);
+            for (var item : result) push(item);
+        } catch (Exception e) {
+            lua.setTop(1);
+            lua.pushBoolean(false);
+            push(e.getMessage() == null ? "component call failed" : e.getMessage());
+        }
+        return true;
+    }
+
+    @Override public ExecutionResult resume() {
+        if (lua == null) return (ExecutionResult.HostCall) this::boot;
+        boolean run = debt == 0;
+        if (waiting) {
+            waiting = false;
+            var signal = context.pollSignal();
+            if (signal != null) {
+                push(signal.name());
+                var args = signal.arguments();
+                for (int i = 0; i < args.count(); i++) push(args.checkAny(i));
+            }
+        }
+        while (true) {
+            if (run) {
+                try {
+                    lua.resume(1, lua.getTop() - 1);
+                } catch (RuntimeException error) {
+                    failure = error.getMessage() == null ? "Lua execution failed" : error.getMessage();
+                }
+            }
+            // Lua hooks cannot yield through a C call. Charge work before exposing the next request.
+            if (debt > slice) {
+                debt -= slice;
+                return new ExecutionResult.Sleep(0);
+            }
+            if (sinceYield >= deadline + 10L * slice) throw new IllegalStateException("too long without yielding");
+            if (failure != null) throw new IllegalStateException(failure);
+            if (lua.status(1) != LuaState.YIELD) {
+                if (!lua.toBoolean(2)) throw new IllegalStateException(lua.isString(3) ? text(3) : "Lua execution failed");
+                return new ExecutionResult.Shutdown(false);
+            }
+            switch (text(2)) {
+                case "shutdown" -> { return new ExecutionResult.Shutdown(lua.toBoolean(3)); }
+                case "pull" -> {
+                    double seconds = lua.isNoneOrNil(3) ? Double.POSITIVE_INFINITY : lua.checkNumber(3);
+                    lua.setTop(1);
+                    waiting = true;
+                    sinceYield = debt = 0;
+                    return new ExecutionResult.Sleep((int) Math.ceil(seconds * 20));
+                }
+                case "invoke" -> {
+                    if (!invoke()) {
+                        sinceYield = debt = 0;
+                        return (ExecutionResult.HostCall) this::invoke;
+                    }
+                    run = true;
+                }
+                default -> throw new IllegalStateException("unexpected firmware yield");
+            }
+        }
+    }
+
+    @Override public void close() { if (lua != null) lua.close(); }
+}

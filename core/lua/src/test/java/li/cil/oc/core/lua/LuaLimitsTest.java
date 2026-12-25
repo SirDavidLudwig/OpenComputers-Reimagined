@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(5)
 class LuaLimitsTest {
     private UUID temporaryDisk;
+    private boolean nativeEngine;
     private ComputerRuntime runtime = runtime(ComputerConfig.DEFAULT);
 
     private ComputerRuntime runtime(ComputerConfig config) {
@@ -32,7 +33,7 @@ class LuaLimitsTest {
             public long worldTime() { return 0; }
             public Optional<byte[]> load(UUID computer, String architecture) { return Optional.empty(); }
             public void save(UUID computer, String architecture, byte[] data) { fail(); }
-        }).config(config).architecture("lua", context -> new LuaArchitecture(context, temporaryDisk)).build();
+        }).config(config).architecture("lua", context -> nativeEngine ? new NativeLua(context, temporaryDisk) : new CobaltArchitecture(context, temporaryDisk)).build();
     }
 
     private Machine boot(MachineHardware hardware, String source) throws Exception {
@@ -60,8 +61,10 @@ class LuaLimitsTest {
         assertEquals(STOPPED, pc.state(), () -> String.valueOf(pc.lastError()));
     }
 
-    @Test
-    void oversizedCopiesCannotEscapeThroughSignalsOrComponentArguments() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void oversizedCopiesCannotEscapeThroughSignalsOrComponentArguments(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
         try (var pc = boot(new MachineHardware(TWO, K192), """
                 local value = string.rep("x", 60000)
                 local payload = {value, value, value, value}
@@ -78,8 +81,10 @@ class LuaLimitsTest {
         }
     }
 
-    @Test
-    void largeComponentResultsFailInsideTheProtectedCall() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void largeComponentResultsFailInsideTheProtectedCall(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
         try (var pc = boot(new MachineHardware(ONE, K192), """
                 local card = component.proxy(component.list("card")())
                 local ok, reason = pcall(card.read)
@@ -236,8 +241,10 @@ class LuaLimitsTest {
         }
     }
 
-    @Test
-    void runtimeCanSetAShorterYieldTimeout() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void runtimeCanSetAShorterYieldTimeout(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
         runtime = runtime(new ComputerConfig(1, 256, 3));
         try (var pc = boot(MachineHardware.DEFAULT, "while true do end")) {
             run(pc, 7);
@@ -247,8 +254,10 @@ class LuaLimitsTest {
         assertThrows(IllegalArgumentException.class, () -> new ComputerConfig(1, 256, 0));
     }
 
-    @Test
-    void fasterProcessorsFinishIdenticalWorkInFewerTicks() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void fasterProcessorsFinishIdenticalWorkInFewerTicks(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
         String work = "local x = 0; for i = 1, 150000 do x = x + 1 end; assert(x == 150000)";
         try (var low = boot(new MachineHardware(ONE, K512), work);
              var mid = boot(new MachineHardware(TWO, K512), work);
@@ -259,8 +268,10 @@ class LuaLimitsTest {
         }
     }
 
-    @Test
-    void forcedSlicesAndChildYieldsDoNotResetTheWatchdog() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void forcedSlicesAndChildYieldsDoNotResetTheWatchdog(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
         for (var loop : new String[]{
                 "while true do end",
                 "local c = coroutine.create(function() while true do coroutine.yield() end end); while true do coroutine.resume(c) end",
@@ -279,8 +290,10 @@ class LuaLimitsTest {
         }
     }
 
-    @Test
-    void genuineWaitsAndSynchronizedCallsResetTheDeadline() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void genuineWaitsAndSynchronizedCallsResetTheDeadline(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
         try (var pc = boot(MachineHardware.DEFAULT, """
                 local chip = component.proxy(...)
                 for n = 1, 6 do
@@ -350,16 +363,34 @@ class LuaLimitsTest {
         cases("component.", "chip,'getSize'", "doc invoke");
     }
 
+    private static Map<String, String> nativeBuiltins() {
+        var tests = new java.util.TreeMap<>(BUILTINS);
+        tests.keySet().removeIf(n -> n.startsWith("bit32."));
+        for (var name : "getfenv setfenv string.dump string.gfind table.getn table.maxn table.create table.foreach table.foreachi math.mod math.atan2 math.cosh math.sinh math.tanh math.pow math.frexp math.ldexp math.log10".split(" ")) tests.remove(name);
+        for (var name : "math.tointeger math.type math.ult".split(" ")) tests.put(name, name + "(1,2)");
+        return tests;
+    }
+
+    @Test
+    void nativeBuiltinInventoryMatchesMemoryTests() throws Exception {
+        nativeEngine = true;
+        inventory(nativeBuiltins());
+    }
+
     @Test
     void guestBuiltinInventoryMatchesMemoryTests() throws Exception {
+        inventory(BUILTINS);
+    }
+
+    private void inventory(Map<String, String> cases) throws Exception {
         temporaryDisk = UUID.randomUUID();
-        String expected = String.join(" ", BUILTINS.keySet());
+        String expected = String.join(" ", cases.keySet());
         try (var pc = boot(MachineHardware.DEFAULT, """
                 local tests = {}
                 for name in string.gmatch('%s', '%%S+') do tests[name] = true end
                 local function check(name, value)
                   if type(value) == "function" then
-                    assert(tests[name], "missing test for "..name)
+                    if not tests[name] then tests.extra = (tests.extra or "").." "..name end
                     tests[name] = nil
                   end
                 end
@@ -369,6 +400,7 @@ class LuaLimitsTest {
                     for field,value in pairs(v) do check(k.."."..field,value) end
                   end
                 end
+                assert(not tests.extra, "missing tests "..tostring(tests.extra))
                 assert(not next(tests), "unknown builtin "..tostring(next(tests)))
                 """.formatted(expected))) {
             stopped(pc, 30);
@@ -377,22 +409,35 @@ class LuaLimitsTest {
 
     @org.junit.jupiter.api.TestFactory
     java.util.stream.Stream<org.junit.jupiter.api.DynamicTest> builtinsUnderMemoryPressure() {
+        return memoryTests(BUILTINS);
+    }
+
+    @org.junit.jupiter.api.TestFactory
+    java.util.stream.Stream<org.junit.jupiter.api.DynamicTest> nativeBuiltinsUnderMemoryPressure() {
+        nativeEngine = true;
+        return memoryTests(nativeBuiltins());
+    }
+
+    private java.util.stream.Stream<org.junit.jupiter.api.DynamicTest> memoryTests(Map<String, String> cases) {
         temporaryDisk = UUID.randomUUID();
-        return BUILTINS.entrySet().stream().map(entry -> org.junit.jupiter.api.DynamicTest.dynamicTest(entry.getKey(), () -> {
+        return cases.entrySet().stream().map(entry -> org.junit.jupiter.api.DynamicTest.dynamicTest(entry.getKey(), () -> {
             String expression = entry.getValue();
             if (entry.getKey().equals("computer.shutdown")) expression = "true";
             try (var pc = boot(new MachineHardware(TWO, K192), """
                     local chip = ...
                     local function f() return 1 end
                     local co, t = coroutine.create(f), {3,2,1}
-                    local hold = string.rep('x', 150000)
+                    local hold = {}
+                    for i=1,15 do hold[i] = string.rep(string.char(i),10000) end
+                    computer.pullSignal(0)
+                    for i=1,4 do computer.freeMemory() end
                     local before = computer.freeMemory()
                     assert(before > 0 and before < 48000)
                     local result = table.pack(%s)
                     computer.pullSignal(0)
-                    assert(#hold == 150000 and result.n >= 0)
+                    assert(#hold == 15 and #hold[15] == 10000 and result.n >= 0)
                     local left = computer.freeMemory()
-                    assert(left > 0 and left <= before + 512)
+                    assert(left > 0 and left <= before + 512, before.." to "..left)
                     local ok, reason = pcall(string.rep, 'y', 50000)
                     assert(not ok and reason:find('not enough memory'))
                     hold = nil

@@ -51,6 +51,18 @@ class LuaArchitectureTest {
     }
 
     @Test
+    void prefersNativeErisAndEnforcesRamInsideLibraryFunctions() throws Exception {
+        boot("""
+                assert(_VERSION:find("5.3") and not eris and not dofile and not loadfile and not print)
+                assert(load("return debug, eris")() == nil)
+                local ok, err = pcall(string.rep, "a", computer.totalMemory() * 2)
+                assert(not ok and err:find("memory"))
+                assert(computer.freeMemory() > 0)
+                """);
+        runUntil(STOPPED);
+    }
+
+    @Test
     void openOSEnvironmentUsesTheHostClockAndExposesOnlyGuestServices() throws Exception {
         var tmp = runtime.network().addNode(Visibility.NETWORK);
         tmp.attach(new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(8192)), Visibility.NETWORK);
@@ -344,7 +356,7 @@ class LuaArchitectureTest {
         drive.remove();
         machine.start();
         runUntil(CRASHED);
-        assertTrue(machine.lastError().getMessage().contains("No bootable filesystem"));
+        assertTrue(machine.lastError().getMessage().contains("No bootable filesystem"), machine.lastError().toString());
         assertEquals(drive.address().toString(), new String((byte[]) chip.invoke("getData", host)[0], UTF_8));
     }
 

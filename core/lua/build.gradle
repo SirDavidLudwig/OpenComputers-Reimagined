@@ -2,7 +2,18 @@ plugins {
     id 'java-library'
 }
 
+configurations { nativeLua }
+
 repositories {
+    ivy {
+        name = 'asie dependency mirror'
+        artifactPattern 'https://asie.pl/javadeps/[module]-[revision](-[classifier]).[ext]'
+        content {
+            includeModule '', 'OC-JNLua'
+            includeModule '', 'OC-JNLua-Natives'
+        }
+        metadataSources { artifact() }
+    }
     mavenCentral()
     exclusiveContent {
         forRepository { maven { url = 'https://maven.squiddev.cc/' } }
@@ -12,6 +23,9 @@ repositories {
 
 dependencies {
     api project(parent.path)
+    nativeLua name: 'OC-JNLua', version: '20230530.0', ext: 'jar'
+    nativeLua name: 'OC-JNLua-Natives', version: '20220928.1', ext: 'jar'
+    compileOnly files(configurations.nativeLua)
     implementation 'cc.tweaked:cobalt:0.9.10'
 }
 
@@ -29,5 +43,8 @@ def openOS = tasks.register('openOS', Zip) {
 }
 
 processResources {
+    from(configurations.nativeLua.elements.map { jars -> jars.collect { zipTree(it.asFile) } }) {
+        include 'li/cil/repack/com/naef/jnlua/**', 'assets/opencomputers/lib/libjnlua53-*'
+    }
     from(openOS) { into 'li/cil/oc/core/lua' }
 }
