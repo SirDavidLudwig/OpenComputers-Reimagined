@@ -114,6 +114,14 @@ cable.remove();
 - `components()` returns a snapshot. `type(address)` and `invoke(address, ...)` check the live view. Computers receive `component_added` and `component_removed` with the address string and guest name when their view changes. Redundant cable paths produce no duplicate signals.
 - The graph updates all affected views before delivering signals. A receiver can change the graph during delivery. New notifications wait behind pending ones. If a receiver throws a runtime exception, the graph finishes delivery before rethrowing it. The edit remains committed.
 
+## Virtual storage
+
+Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a factory such as `() -> new MemoryFileSystem(1024 * 1024)`. Create one component per physical device and keep it attached across reboots.
+
+- The EEPROM holds 4096 firmware bytes and 256 data bytes. `makeReadonly` checks the legacy CRC32 and permanently locks firmware and label. Boot data stays writable. No power costs or programming delays are simulated.
+- The in-memory disk charges 512 bytes per file or directory plus file contents. It uses slash paths, 16 numeric handles per caller and reads of up to 2048 bytes. Directory listings are sorted, with a trailing slash on directories. Removing a tree with open handles or replacing a destination by rename is refused. Machines release handles on shutdown. Raw callers must close them explicitly.
+- Both devices currently live in memory. The host owns their lifetime separately from architecture snapshots.
+
 ## Installation
 
 Use the jar for your loader from `fabric/build/libs/` or `neoforge/build/libs/`. Install the matching [Architectury API](https://modrinth.com/mod/architectury-api) for either loader. Fabric also needs [Fabric API](https://modrinth.com/mod/fabric-api) and [Forge Config API Port](https://modrinth.com/mod/forge-config-api-port) 26.4.4 or later on both client and server. NeoForge has built-in configuration support. The pinned NeoForge version is a beta.

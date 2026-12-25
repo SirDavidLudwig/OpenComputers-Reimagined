@@ -3,7 +3,9 @@ package li.cil.oc.core.runtime;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.network.ComponentNetwork;
 
+import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.UUID;
 
 /** Host-thread lifecycle. Only signal delivery may run concurrently. */
@@ -15,6 +17,7 @@ public final class Machine implements CallContext, AutoCloseable {
     private final Architecture.Factory factory;
     private final ComponentNetwork.Node node;
     private final int capacity;
+    private final LinkedHashSet<Consumer<CallContext>> cleanups = new LinkedHashSet<>();
     private volatile ExecutionContext context;
     private Architecture engine;
     private ExecutionResult.HostCall pending;
@@ -40,6 +43,12 @@ public final class Machine implements CallContext, AutoCloseable {
     public boolean signal(String name, Object... args) {
         var current = context;
         return current != null && current.signal(name, args);
+    }
+
+    @Override
+    public void onShutdown(Consumer<CallContext> cleanup) {
+        if (context == null) throw new IllegalStateException("Machine stopped");
+        cleanups.add(Objects.requireNonNull(cleanup));
     }
 
     public boolean start() {
@@ -117,6 +126,15 @@ public final class Machine implements CallContext, AutoCloseable {
             engine = null;
             pending = null;
         }
+        for (var action : cleanups) {
+            try {
+                action.accept(this);
+            } catch (RuntimeException cleanup) {
+                if (failure == null) failure = cleanup;
+                else if (failure != cleanup) failure.addSuppressed(cleanup);
+            }
+        }
+        cleanups.clear();
         lastError = failure;
         state = failure == null ? State.STOPPED : State.CRASHED;
     }

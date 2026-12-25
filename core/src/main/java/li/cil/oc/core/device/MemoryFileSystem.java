@@ -1,0 +1,239 @@
+package li.cil.oc.core.device;
+
+import li.cil.oc.core.component.Arguments;
+import li.cil.oc.core.component.CallContext;
+import li.cil.oc.core.component.Callback;
+import li.cil.oc.core.component.ComponentType;
+
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.Consumer;
+
+import static java.util.Map.entry;
+
+/** A host-thread disk. Paths are always relative to its root and never touch the host filesystem. */
+public final class MemoryFileSystem {
+    private static final int ENTRY_COST = 512;
+    private static final int MAX_PATH = 1024;
+    private static final int MAX_HANDLES = 16;
+    private static final int MAX_READ = 2048;
+    public static final ComponentType<MemoryFileSystem> TYPE = new ComponentType<>("filesystem", Map.ofEntries(
+            entry("spaceTotal", new Callback<>("Capacity", (d,c,a) -> result(d.capacity))),
+            entry("spaceUsed", new Callback<>("Allocated bytes", (d,c,a) -> result(d.used))),
+            entry("isReadOnly", new Callback<>("Write protection", (d,c,a) -> result(false))),
+            entry("exists", new Callback<>("Test path", (d,c,a) -> result(d.files.containsKey(path(a, 0))))),
+            entry("isDirectory", new Callback<>("Test directory", (d,c,a) -> result(d.directory(path(a, 0))))),
+            entry("size", new Callback<>("File length", (d,c,a) -> {
+                var file = d.files.get(path(a, 0));
+                return result(file == null || file.directory() ? 0 : file.data.length);
+            })),
+            entry("list", new Callback<>("Directory entries", (d,c,a) -> d.list(path(a, 0)))),
+            entry("makeDirectory", new Callback<>("Create directories", (d,c,a) -> result(d.mkdir(path(a, 0))))),
+            entry("remove", new Callback<>("Remove tree", (d,c,a) -> result(d.remove(path(a, 0))))),
+            entry("rename", new Callback<>("Move tree", (d,c,a) -> result(d.rename(path(a, 0), path(a, 1))))),
+            entry("open", new Callback<>("Open r, w or a", (d,c,a) -> d.open(c, path(a, 0),
+                    a.isDefined(1) ? a.checkString(1) : "r"))),
+            entry("close", new Callback<>("Release descriptor", (d,c,a) -> d.close(c, a.checkInteger(0)))),
+            entry("read", new Callback<>("Read bytes", (d,c,a) -> d.read(d.handle(c,a), a.checkInteger(1)))),
+            entry("write", new Callback<>("Write bytes", (d,c,a) -> d.write(d.handle(c,a), a.checkByteArray(1)))),
+            entry("seek", new Callback<>("Seek set, cur or end", (d,c,a) ->
+                    d.seek(d.handle(c,a), a.checkString(1), a.checkInteger(2))))
+    ));
+
+    private static final class File {
+        byte[] data;
+        int open;
+
+        File(byte[] data) { this.data = data; }
+        boolean directory() { return data == null; }
+        int cost() { return ENTRY_COST + (directory() ? 0 : data.length); }
+    }
+
+    private static final class Handle {
+        final File file;
+        final char mode;
+        int position;
+
+        Handle(File file, char mode) {
+            this.file = file;
+            this.mode = mode;
+            if (mode == 'a') position = file.data.length;
+            file.open++;
+        }
+    }
+
+    private final int capacity;
+    private final TreeMap<String, File> files = new TreeMap<>();
+    private final Map<CallContext, Map<Integer, Handle>> handles = new IdentityHashMap<>();
+    private final Consumer<CallContext> release = caller -> {
+        var owned = handles.remove(caller);
+        if (owned != null) owned.values().forEach(h -> h.file.open--);
+    };
+    private int nextId;
+    private int used;
+
+    public MemoryFileSystem(int capacity) {
+        if (capacity < 0) throw new IllegalArgumentException("Negative disk capacity");
+        this.capacity = capacity;
+        files.put("", new File(null));
+    }
+
+    private static Object[] result(Object value) { return new Object[]{value}; }
+    private static Object[] error(String reason) { return new Object[]{null, reason}; }
+
+    private static String path(Arguments args, int index) {
+        String raw = args.checkString(index);
+        if (raw.length() > MAX_PATH || raw.indexOf(0) >= 0) throw new IllegalArgumentException("invalid path");
+        var parts = new ArrayDeque<String>();
+        for (var part : raw.split("/")) {
+            switch (part) {
+                case "", "." -> {}
+                case ".." -> {
+                    if (parts.isEmpty()) throw new IllegalArgumentException("path escapes root");
+                    parts.removeLast();
+                }
+                default -> parts.addLast(part);
+            }
+        }
+        String path = parts.isEmpty() ? "" : "/" + String.join("/", parts);
+        if (path.length() > MAX_PATH) throw new IllegalArgumentException("path too long");
+        return path;
+    }
+
+    private static String parent(String path) {
+        return path.substring(0, path.lastIndexOf('/'));
+    }
+
+    private boolean directory(String path) {
+        var file = files.get(path);
+        return file != null && file.directory();
+    }
+
+    private Object[] list(String path) {
+        if (!directory(path)) return error("not a directory");
+        return result(files.keySet().stream().filter(p -> !p.isEmpty() && parent(p).equals(path))
+                .map(p -> p.substring(path.length() + 1) + (directory(p) ? "/" : "")).toList());
+    }
+
+    private boolean mkdir(String path) {
+        var missing = new ArrayDeque<String>();
+        while (!files.containsKey(path)) {
+            missing.addFirst(path);
+            path = parent(path);
+        }
+        if (!directory(path) || missing.isEmpty() || missing.size() > (capacity - used) / ENTRY_COST) return false;
+        missing.forEach(p -> files.put(p, new File(null)));
+        used += missing.size() * ENTRY_COST;
+        return true;
+    }
+
+    private Map<String, File> tree(String root) {
+        var tree = new HashMap<String, File>();
+        String prefix = root + "/";
+        files.forEach((p, file) -> {
+            if (p.equals(root) || p.startsWith(prefix)) tree.put(p, file);
+        });
+        return tree;
+    }
+
+    private boolean remove(String path) {
+        if (path.isEmpty() || !files.containsKey(path)) return false;
+        var tree = tree(path);
+        if (tree.values().stream().anyMatch(file -> file.open > 0)) return false;
+        for (String key : tree.keySet()) used -= files.remove(key).cost();
+        return true;
+    }
+
+    private boolean rename(String from, String to) {
+        if (from.isEmpty() || !files.containsKey(from) || files.containsKey(to)
+                || !directory(parent(to)) || to.startsWith(from + "/")) return false;
+        var tree = tree(from);
+        if (tree.keySet().stream().anyMatch(p -> p.length() - from.length() + to.length() > MAX_PATH)) return false;
+        tree.keySet().forEach(files::remove);
+        tree.forEach((p, file) -> files.put(to + p.substring(from.length()), file));
+        return true;
+    }
+
+    private Object[] open(CallContext caller, String path, String mode) {
+        if (!mode.matches("[rwa]b?")) throw new IllegalArgumentException("unsupported mode");
+        var file = files.get(path);
+        if (directory(path)) return error("is a directory");
+        if (file == null && (mode.startsWith("r") || !directory(parent(path)))) return error("no such file");
+        if (file == null && capacity - used < ENTRY_COST) return error("not enough space");
+        var owned = handles.get(caller);
+        if (owned == null) {
+            caller.onShutdown(release);
+            owned = new HashMap<>();
+            handles.put(caller, owned);
+        }
+        if (owned.size() >= MAX_HANDLES) return error("too many open files");
+        if (file == null) {
+            file = new File(new byte[0]);
+            files.put(path, file);
+            used += ENTRY_COST;
+        } else if (mode.startsWith("w")) {
+            used -= file.data.length;
+            file.data = new byte[0];
+        }
+        do { nextId = nextId == Integer.MAX_VALUE ? 1 : nextId + 1; } while (owned.containsKey(nextId));
+        owned.put(nextId, new Handle(file, mode.charAt(0)));
+        return result(nextId);
+    }
+
+    private Handle handle(CallContext caller, Arguments args) {
+        return handles.getOrDefault(caller, Map.of()).get(args.checkInteger(0));
+    }
+
+    private Object[] close(CallContext caller, int id) {
+        var owned = handles.get(caller);
+        var handle = owned == null ? null : owned.remove(id);
+        if (handle == null) return error("bad file descriptor");
+        if (owned.isEmpty()) handles.remove(caller);
+        handle.file.open--;
+        return result(true);
+    }
+
+    private Object[] seek(Handle h, String whence, int offset) {
+        if (h == null) return error("bad file descriptor");
+        long base = switch (whence) {
+            case "set" -> 0;
+            case "cur" -> h.position;
+            case "end" -> h.file.data.length;
+            default -> throw new IllegalArgumentException("invalid mode");
+        };
+        long next = base + offset;
+        if (next < 0 || next > Integer.MAX_VALUE) return error("invalid offset");
+        return result(h.position = (int) next);
+    }
+
+    private Object[] read(Handle h, int count) {
+        if (h == null || h.mode != 'r') return error("bad file descriptor");
+        if (count < 0) throw new IllegalArgumentException("negative count");
+        int n = Math.min(Math.min(MAX_READ, count), h.file.data.length - h.position);
+        if (n <= 0) return result(null);
+        byte[] bytes = Arrays.copyOfRange(h.file.data, h.position, h.position + n);
+        h.position += n;
+        return result(bytes);
+    }
+
+    private Object[] write(Handle h, byte[] bytes) {
+        if (h == null || h.mode == 'r') return error("bad file descriptor");
+        if (bytes.length == 0) return result(true);
+        var file = h.file;
+        int start = h.mode == 'a' ? file.data.length : h.position;
+        long end = (long) start + bytes.length;
+        if (end - file.data.length > capacity - used) return error("not enough space");
+        if (end > file.data.length) {
+            int growth = (int) end - file.data.length;
+            file.data = Arrays.copyOf(file.data, (int) end);
+            used += growth;
+        }
+        System.arraycopy(bytes, 0, file.data, start, bytes.length);
+        h.position = (int) end;
+        return result(true);
+    }
+}

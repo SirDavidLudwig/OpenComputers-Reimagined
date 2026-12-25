@@ -1,13 +1,12 @@
 package li.cil.oc.core.runtime;
 
 import li.cil.oc.core.component.CallContext;
-
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.network.ComponentNetwork;
 
 import java.io.IOException;
-import java.util.Map;
 import java.util.ArrayDeque;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;

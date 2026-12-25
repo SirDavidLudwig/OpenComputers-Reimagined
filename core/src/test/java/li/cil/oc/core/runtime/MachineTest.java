@@ -194,4 +194,34 @@ class MachineTest {
             assertEquals("forward", boots.getLast().pollSignal().name());
         }
     }
+
+    @Test
+    void stopClosesOpenFilesEvenWhenTheDiskIsDisconnected() throws Exception {
+        var disk = new li.cil.oc.core.device.MemoryFileSystem(4096);
+        var device = new Component<>(li.cil.oc.core.device.MemoryFileSystem.TYPE, disk);
+        var machine = runtime(context -> () -> new Sleep(1)).createMachine("test", id);
+        machine.start();
+        Object handle = device.invoke("open", machine, "file", "w")[0];
+        assertNotNull(handle);
+        machine.stop();
+        machine.start();
+        assertNull(device.invoke("write", machine, handle, "stale")[0]);
+        assertEquals(true, device.invoke("remove", machine, "file")[0]);
+        machine.close();
+    }
+
+    @Test
+    void cleanupFailureCannotSkipOtherResourcesOrTriggerReboot() {
+        var machine = runtime(context -> () -> new Shutdown(true)).createMachine("test", id);
+        machine.start();
+        machine.onShutdown(c -> { throw new IllegalStateException("cleanup"); });
+        machine.onShutdown(c -> closes++);
+        machine.tick();
+        assertEquals(CRASHED, machine.state());
+        assertEquals(1, boots.size());
+        assertEquals(1, closes);
+        assertEquals("cleanup", machine.lastError().getMessage());
+        machine.close();
+        assertEquals(1, closes);
+    }
 }
