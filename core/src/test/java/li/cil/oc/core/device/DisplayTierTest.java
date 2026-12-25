@@ -193,4 +193,59 @@ class DisplayTierTest {
         assertEquals(2,call("freeAllBuffers")[0]);
         assertEquals(0,call("getActiveBuffer")[0]);
     }
+
+    @Test
+    void bitbltClipsBothEndsSupportsOverlapsAndNeverSwitchesTheDrawingTarget() throws Exception {
+        bind(THREE, THREE);
+        call("allocateBuffer", 6, 2);
+        call("allocateBuffer", 6, 2);
+        call("setActiveBuffer",1);
+        call("set",1,1,"A😀CDEF");
+        call("set",1,2,"abcdef");
+        assertEquals(true, call("bitblt",2,0,0,6,2)[0]);
+        call("setActiveBuffer",2);
+        assertEquals("b",call("get",1,1)[0]);
+        assertEquals("f",call("get",5,1)[0]);
+        assertEquals(" ",call("get",6,1)[0]);
+        call("bitblt", 2,1,1,6,2,1,0,0);
+        assertEquals("A",call("get",2,2)[0]);
+        assertEquals("😀",call("get",3,2)[0]);
+        call("bitblt", 2,2,1,Integer.MAX_VALUE,1);
+        call("bitblt", 0,1,1,6,1,2);
+        assertEquals("bbcdef",screen.line(1).substring(0,6));
+        call("bitblt",2,Integer.MAX_VALUE,1,Integer.MAX_VALUE,1,2,Integer.MIN_VALUE,1);
+        assertEquals(2,call("getActiveBuffer")[0]);
+        call("bitblt",0,2,1,4,1,0,3,1);
+        assertEquals("bcdeff",screen.line(1).substring(0,6));
+        call("bitblt",1,1,1,6,1,0);
+        call("setActiveBuffer",1);
+        assertEquals("c",call("get",2,1)[0]);
+        assertNull(call("bitblt",0,1,1,6,2,99)[0]);
+        assertNull(call("bitblt",99)[0]);
+        screen = null;
+        assertNull(call("bitblt")[0]);
+        assertNull(call("bitblt",1,1,1,1,1,0)[0]);
+        assertEquals(true,call("bitblt",2)[0]);
+    }
+
+    @Test
+    void blitsKeepIndicesAtEqualDepthAndConvertRgbAcrossDepths() throws Exception {
+        bind(THREE,THREE);
+        call("setPaletteColor",2,0x112233);
+        call("allocateBuffer",2,1);
+        call("setActiveBuffer",1);
+        call("setPaletteColor",2,0xff3333);
+        call("setForeground",2,true);
+        call("setBackground",0);
+        call("set",1,1,"AB");
+        call("bitblt");
+        assertEquals(new TextScreen.Cell('A',0x112233,0),screen.cell(1,1));
+        call("setActiveBuffer",0);
+        call("setDepth",4);
+        call("bitblt",0,1,1,2,1,1);
+        assertArrayEquals(new Object[]{"A",0xff3333,0,14,15},call("get",1,1));
+        call("setDepth",1);
+        call("bitblt",0,1,1,2,1,1);
+        assertEquals(new TextScreen.Cell('B',0xffffff,0),screen.cell(2,1));
+    }
 }

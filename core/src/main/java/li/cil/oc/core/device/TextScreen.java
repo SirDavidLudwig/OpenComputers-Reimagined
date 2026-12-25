@@ -135,18 +135,24 @@ public final class TextScreen {
         }
     }
 
-    void copy(int x, int y, int w, int h, long dx, long dy) {
+    void copy(TextScreen source, int x, int y, int w, int h, long dx, long dy) {
         // Walk against the direction of travel so overlapping cells retain their original contents.
         int left = Math.max(1, x);
         int top = Math.max(1, y);
-        long right = Math.min(width, (long) x + w - 1);
-        long bottom = Math.min(height, (long) y + h - 1);
+        long right = Math.min(source.width, (long) x + w - 1);
+        long bottom = Math.min(source.height, (long) y + h - 1);
         for (long row = top; row <= bottom; row++) {
             long sy = dy > 0 ? bottom - row + top : row;
             for (long col = left; col <= right; col++) {
                 long sx = dx > 0 ? right - col + left : col;
                 if (inside(sx + dx, sy + dy)) {
-                    cells[index((int) (sx + dx), (int) (sy + dy))] = cells[index((int) sx, (int) sy)];
+                    var cell = source.stored((int) sx, (int) sy);
+                    // Equal-depth copies carry palette indices, even when the palettes differ.
+                    if (source.depth() != depth()) {
+                        cell = new Cell(cell.codePoint, colors.encode(source.colors.rgb(cell.foreground)),
+                                colors.encode(source.colors.rgb(cell.background)));
+                    }
+                    cells[index((int) (sx + dx), (int) (sy + dy))] = cell;
                 }
             }
         }

@@ -31,6 +31,7 @@ public final class GraphicsCard {
                 var page = g.page(c, index);
                 return page == null ? missing(index) : new Object[]{page.width, page.height};
             })),
+            entry("bitblt", direct("Copy a rectangle between pages", GraphicsCard::bitblt)),
             entry("bind", new Callback<>("Select a visible screen", (d,c,a) -> {
                 // Lua next(component.list("screen")) also passes the device type. Only false opts out.
                 boolean reset = !a.isDefined(1) || !Boolean.FALSE.equals(a.checkAny(1));
@@ -75,7 +76,7 @@ public final class GraphicsCard {
                 return new Object[]{true};
             })),
             entry("copy", operation(16, 32, 64, "Copy rectangle by offset", (g,s,a) -> {
-                s.copy(a.checkInteger(0), a.checkInteger(1), a.checkInteger(2), a.checkInteger(3),
+                s.copy(s, a.checkInteger(0), a.checkInteger(1), a.checkInteger(2), a.checkInteger(3),
                         a.checkInteger(4), a.checkInteger(5));
                 return new Object[]{true};
             }))
@@ -134,6 +135,21 @@ public final class GraphicsCard {
         used += w * h;
         while (pages.containsKey(next)) next++;
         return new Object[]{index};
+    }
+
+    private Object[] bitblt(CallContext caller, Arguments args) {
+        int dst = optional(args, 0, 0);
+        var target = page(caller, dst);
+        if (target == null) return missing(dst);
+        int src = optional(args, 5, active);
+        var source = page(caller, src);
+        if (source == null) return missing(src);
+        int x = optional(args, 6, 1);
+        int y = optional(args, 7, 1);
+        long dx = (long) optional(args, 1, 1) - x;
+        long dy = (long) optional(args, 2, 1) - y;
+        target.copy(source, x, y, optional(args, 3, target.width), optional(args, 4, target.height), dx, dy);
+        return new Object[]{true};
     }
 
     private Object[] free(int index) {
