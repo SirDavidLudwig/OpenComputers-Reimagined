@@ -25,6 +25,87 @@ Before starting a development server, set `server-ip=127.0.0.1` in the loader’
 - `fabric/` and `neoforge/` contain loader entry points and mod metadata. Each loader jar includes the core library and transformed common code.
 - [gradle.properties](gradle.properties) pins the Minecraft, loader, API and mod versions.
 
+## Runtime
+
+[ComputerRuntime](core/src/main/java/li/cil/oc/core/runtime/ComputerRuntime.java) holds the configuration, available hardware and ordered architecture factories for one environment. Build it once per host or world. The host supplies a [RuntimeHost](core/src/main/java/li/cil/oc/core/runtime/RuntimeHost.java) for world time in ticks and snapshot storage.
+
+This example assumes a host, a component registry, a stable computer UUID and a signal receiver. The small test engine sends the current tick and asks to shut down.
+
+```java
+var runtime = ComputerRuntime.builder(host)
+        .config(ComputerConfig.DEFAULT)
+        .components(registry)
+        .architecture("clock", context -> () -> {
+            context.signal("tick", context.worldTime());
+            return new ExecutionResult.Shutdown(false);
+        })
+        .build();
+
+try (var engine = runtime.openArchitecture("clock", computerId, caller)) {
+    ExecutionResult request = engine.resume();
+}
+```
+
+- Registration is local to the runtime. Each factory must open a fresh engine. The machine owns that engine and closes it on shutdown. Only trusted host code should register factories.
+- A resume step can request sleep, shutdown, reboot or a deferred host call. Run a host call once on the host thread before resuming. The runtime starts no threads and supplies no scheduler or Lua interpreter.
+- Engines can explicitly load and save opaque bytes through their context. Use a separate storage namespace for each world, keyed by computer UUID and architecture name. Keep those names stable across upgrades. The host must replace snapshots atomically and report I/O errors. The runtime copies buffers in both directions.
+
+See [ComputerRuntimeTest](core/src/test/java/li/cil/oc/core/runtime/ComputerRuntimeTest.java) for a working in-memory host, engine isolation, component calls and recovery after failed writes.
+
+## Component framework
+
+Define the device interface and its guest-visible methods in [core](core/src/main/java/li/cil/oc/core/component/). A host supplies a factory for each hardware ID it supports. This example exposes one input method on a simulated device.
+
+```java
+interface InputPort {
+    int read(int side);
+}
+
+var port = new ComponentType<InputPort>("redstone", Map.of(
+        "getInput", new Callback<>("function(side:number):number", (device, caller, args) -> {
+            int side = args.checkInteger(0);
+            if (side < 0 || side > 5) throw new IllegalArgumentException("invalid side");
+            return new Object[]{device.read(side)};
+        })));
+var registry = ComponentRegistry.builder()
+        .register("simulated_input", port, () -> side -> side == 2 ? 15 : 0)
+        .build();
+
+var card = registry.create("simulated_input");
+CallContext caller = (signal, values) -> false;
+Object[] result = card.invoke("getInput", caller, 2); // [15]
+```
+
+- Each registry is an immutable snapshot. `registry.ids()` lists supported hardware. Creating a device runs its factory each time. Keep mutable state on the device so different installations stay independent.
+- `card.type().name()` gives the guest name. For example, wired and wireless cards can both appear as `modem`. Only callbacks in `card.type().methods()` are exposed. See the [registry tests](core/src/test/java/li/cil/oc/core/component/ComponentRegistryTest.java) for host substitution and hardware variants.
+- Guest method names are independent of Java method names. A compatibility alias can point to the same `Callback` as the preferred name, sharing documentation, execution limits and behavior.
+- Java argument indexes start at zero. Guest errors count from one. Use `isDefined` for optional values and `checkByteArray` for binary strings. Callbacks return an array of values. A null array means no results. A null element represents one `nil`. Return `new Object[]{null, reason}` for an expected operational failure.
+- `Component.invoke` runs synchronously on the calling thread and passes exceptions to the host. Use the computer node for network calls so it can check visibility. The future machine layer handles scheduling and per-computer budgets.
+
+## Wired component networks
+
+Each runtime owns one [ComponentNetwork](core/src/main/java/li/cil/oc/core/network/ComponentNetwork.java) containing any number of independent groups. Use it on the host thread. With the runtime and simulated input card above, connect a computer through a cable as follows.
+
+```java
+var network = runtime.network();
+var computer = network.addComputer(computerId, caller);
+var cable = network.addNode(Visibility.NONE);
+var input = network.addNode(Visibility.NETWORK);
+input.attach(card, Visibility.NETWORK);
+computer.connect(cable);
+cable.connect(input);
+
+Map<UUID, String> devices = computer.components();
+Object[] reading = computer.invoke(input.address(), "getInput", 2); // [15]
+cable.remove();
+```
+
+- Save each node's UUID in the host and restore it with `addNode(address, reachability)` or `addComputer(address, caller)`. Duplicate live addresses are rejected. Disconnecting a link preserves both nodes. Removing a node releases its address and invalidates its handle.
+- Reachability controls access to a node. `NONE` allows a cable to carry connections without being addressable. `NEIGHBORS` requires a direct link. `NETWORK` allows any connected path.
+- Component visibility can be narrower than node reachability. Use `setVisibility` to change it. A computer always sees a component attached to its own node. For example, a modem can use network reachability with neighbor-only visibility.
+- `components()` returns a snapshot. `type(address)` and `invoke(address, ...)` check the live view. Computers receive `component_added` and `component_removed` with the address string and guest name when their view changes. Redundant cable paths produce no duplicate signals.
+- The graph updates all affected views before delivering signals. A receiver can change the graph during delivery. New notifications wait behind pending ones. If a receiver throws a runtime exception, the graph finishes delivery before rethrowing it. The edit remains committed.
+
 ## Installation
 
 Use the jar for your loader from `fabric/build/libs/` or `neoforge/build/libs/`. Install the matching [Architectury API](https://modrinth.com/mod/architectury-api) for either loader. Fabric also needs [Fabric API](https://modrinth.com/mod/fabric-api) and [Forge Config API Port](https://modrinth.com/mod/forge-config-api-port) 26.4.4 or later on both client and server. NeoForge has built-in configuration support. The pinned NeoForge version is a beta.

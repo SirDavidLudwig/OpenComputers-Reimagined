@@ -1,0 +1,17 @@
+package li.cil.oc.core.runtime;
+
+import java.io.IOException;
+import java.util.Optional;
+import java.util.UUID;
+
+/** A world or standalone host owns the clock and storage namespace for its runtime. */
+public interface RuntimeHost {
+    /** Current world time in ticks. This clock may jump when the host changes the time. */
+    long worldTime();
+
+    /** An empty result means no snapshot exists. Read failures must propagate. */
+    Optional<byte[]> load(UUID computer, String architecture) throws IOException;
+
+    /** Replace this snapshot atomically, keeping the previous one if writing fails. */
+    void save(UUID computer, String architecture, byte[] data) throws IOException;
+}
