@@ -38,7 +38,7 @@ public final class TextScreen {
         this(width, height, 24);
     }
 
-    private TextScreen(int width, int height, int depth) {
+    TextScreen(int width, int height, int depth) {
         if (width < 1 || height < 1 || (long) width * height > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("invalid screen size");
         }

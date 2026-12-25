@@ -5,7 +5,10 @@ import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.ComponentType;
 
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.Consumer;
 import java.util.UUID;
 
 import static java.util.Map.entry;
@@ -15,6 +18,19 @@ public final class GraphicsCard {
             operation("Current dimensions", (g,s,a) -> new Object[]{s.width, s.height});
 
     public static final ComponentType<GraphicsCard> TYPE = new ComponentType<>("gpu", Map.ofEntries(
+            entry("getActiveBuffer", direct("Selected page (zero is the screen)", (g,c,a) -> new Object[]{g.active})),
+            entry("setActiveBuffer", direct("Select a page and return the previous index", (g,c,a) -> g.select(a.checkInteger(0)))),
+            entry("buffers", direct("Allocated page indices", (g,c,a) -> new Object[]{List.copyOf(g.pages.keySet())})),
+            entry("allocateBuffer", direct("Allocate a page in video RAM", GraphicsCard::allocate)),
+            entry("freeBuffer", direct("Release a page", (g,c,a) -> g.free(optional(a, 0, g.active)))),
+            entry("freeAllBuffers", direct("Release all pages", (g,c,a) -> new Object[]{g.clear()})),
+            entry("totalMemory", direct("Video RAM in cells", (g,c,a) -> new Object[]{g.capacity()})),
+            entry("freeMemory", direct("Unallocated cells", (g,c,a) -> new Object[]{g.capacity() - g.used})),
+            entry("getBufferSize", direct("Dimensions of the requested page", (g,c,a) -> {
+                int index = optional(a, 0, g.active);
+                var page = g.page(c, index);
+                return page == null ? missing(index) : new Object[]{page.width, page.height};
+            })),
             entry("bind", new Callback<>("Select a visible screen", (d,c,a) -> {
                 // Lua next(component.list("screen")) also passes the device type. Only false opts out.
                 boolean reset = !a.isDefined(1) || !Boolean.FALSE.equals(a.checkAny(1));
@@ -22,11 +38,11 @@ public final class GraphicsCard {
             })),
             entry("getScreen", new Callback<>("Bound screen address", 64, Callback.Access.METHOD, (d,c,a) ->
                     d.screen(c) == null ? unbound() : new Object[]{d.address.toString()})),
-            entry("maxResolution", operation("Maximum dimensions", (g,s,a) -> new Object[]{g.width(s), g.height(s)})),
+            entry("maxResolution", operation("Maximum dimensions", (g,s,a) -> g.active == 0 ? new Object[]{g.width(s), g.height(s)} : new Object[]{s.width, s.height})),
             entry("getResolution", RESOLUTION),
             entry("getViewport", RESOLUTION),
             entry("setResolution", operation("Resize", (g,s,a) ->
-                    new Object[]{g.resize(s, a.checkInteger(0), a.checkInteger(1))})),
+                    new Object[]{g.active == 0 && g.resize(s, a.checkInteger(0), a.checkInteger(1))})),
             entry("maxDepth", operation("Maximum color depth", (g,s,a) -> new Object[]{g.depth(s)})),
             entry("getDepth", operation("Current color depth", (g,s,a) -> new Object[]{s.depth()})),
             entry("setDepth", operation("Change color depth", (g,s,a) -> {
@@ -67,10 +83,75 @@ public final class GraphicsCard {
 
     private final DisplayTier tier;
     private UUID address;
+    private final Map<Integer, TextScreen> pages = new TreeMap<>();
+    private final Consumer<CallContext> release = caller -> clear();
+    private int active;
+    private int used;
+    private int next = 1;
 
     public GraphicsCard() { tier = null; }
 
     public GraphicsCard(DisplayTier tier) { this.tier = java.util.Objects.requireNonNull(tier); }
+
+    private static Callback<GraphicsCard> direct(String doc, Callback.Handler<GraphicsCard> handler) {
+        return new Callback<>(doc, 64, Callback.Access.METHOD, handler);
+    }
+
+    private static int optional(Arguments args, int index, int fallback) {
+        return args.isDefined(index) ? args.checkInteger(index) : fallback;
+    }
+
+    private DisplayTier memoryTier() { return tier == null ? DisplayTier.THREE : tier; }
+
+    private int capacity() {
+        var t = memoryTier();
+        return t.width * t.height * (t.ordinal() + 1);
+    }
+
+    private TextScreen page(CallContext caller, int index) {
+        return index == 0 ? screen(caller) : pages.get(index);
+    }
+
+    private static Object[] missing(int index) {
+        return index == 0 ? unbound() : new Object[]{null, "invalid buffer index"};
+    }
+
+    private Object[] select(int index) {
+        if (index != 0 && !pages.containsKey(index)) return missing(index);
+        int previous = active;
+        active = index;
+        return new Object[]{previous};
+    }
+
+    private Object[] allocate(CallContext caller, Arguments args) {
+        int w = optional(args, 0, memoryTier().width);
+        int h = optional(args, 1, memoryTier().height);
+        if (w <= 0 || h <= 0) return new Object[]{null, "invalid page dimensions: must be greater than zero"};
+        if ((long) w * h > capacity() - used) return new Object[]{null, "not enough video memory"};
+        caller.onShutdown(release);
+        int index = next;
+        pages.put(index, new TextScreen(w, h, tier == null ? 24 : tier.depth));
+        used += w * h;
+        while (pages.containsKey(next)) next++;
+        return new Object[]{index};
+    }
+
+    private Object[] free(int index) {
+        var page = pages.remove(index);
+        if (page == null) return new Object[]{null, "no buffer at index"};
+        if (active == index) active = 0;
+        used -= page.width * page.height;
+        next = Math.min(index, next);
+        return new Object[]{true};
+    }
+
+    private int clear() {
+        int count = pages.size();
+        pages.clear();
+        next = 1;
+        active = used = 0;
+        return count;
+    }
 
     private int width(TextScreen s) { return tier == null ? s.maxWidth : Math.min(s.maxWidth, tier.width); }
     private int height(TextScreen s) { return tier == null ? s.maxHeight : Math.min(s.maxHeight, tier.height); }
@@ -109,11 +190,11 @@ public final class GraphicsCard {
     }
 
     private static Callback<GraphicsCard> operation(String doc, Operation op) {
-        return new Callback<>(doc, 16, Callback.Access.METHOD, onScreen(op));
+        return new Callback<>(doc, 16, Callback.Access.METHOD, onPage(op));
     }
 
     private static Callback<GraphicsCard> operation(int one, int two, int three, String doc, Operation op) {
-        return new Callback<>(doc, 16, Callback.Access.METHOD, onScreen(op), gpu -> switch (gpu.tier) {
+        return new Callback<>(doc, 16, Callback.Access.METHOD, onPage(op), gpu -> switch (gpu.tier) {
             case ONE -> one;
             case TWO -> two;
             case THREE -> three;
@@ -121,9 +202,9 @@ public final class GraphicsCard {
         });
     }
 
-    private static Callback.Handler<GraphicsCard> onScreen(Operation op) {
+    private static Callback.Handler<GraphicsCard> onPage(Operation op) {
         return (gpu, caller, args) -> {
-            var screen = gpu.screen(caller);
+            var screen = gpu.page(caller, gpu.active);
             return screen == null ? unbound() : op.apply(gpu, screen, args);
         };
     }

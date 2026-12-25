@@ -82,4 +82,17 @@ class DisplayTest {
         assertArrayEquals(new Object[]{2, 2}, call("getResolution"));
         assertThrows(IllegalArgumentException.class, () -> screen.cell(0, 1));
     }
+
+    @Test
+    void machineShutdownReleasesAllVideoMemory() throws Exception {
+        bind();
+        assertTrue(machine.start());
+        call("allocateBuffer", 5, 3);
+        call("setActiveBuffer", 1);
+        machine.stop();
+        assertEquals(0, call("getActiveBuffer")[0]);
+        assertEquals(call("totalMemory")[0], call("freeMemory")[0]);
+        assertEquals(java.util.List.of(), call("buffers")[0]);
+        machine.close();
+    }
 }

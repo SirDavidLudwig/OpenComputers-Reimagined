@@ -130,4 +130,67 @@ class DisplayTierTest {
         assertEquals(true, call("set", 1, 1, "B")[0]);
         assertEquals(1, screen.depth());
     }
+
+    @Test
+    void vramIsBoundedPerCardAndIndependentOfTheMonitor() throws Exception {
+        for (var tier : DisplayTier.values()) {
+            gpu = new Component<>(GraphicsCard.TYPE, new GraphicsCard(tier));
+            int total = new int[]{800, 4000, 24000}[tier.ordinal()];
+            assertEquals(total, call("totalMemory")[0]);
+            assertEquals(0, call("getActiveBuffer")[0]);
+            assertArrayEquals(new Object[]{null, "no screen"}, call("getBufferSize"));
+            assertNull(call("allocateBuffer", 0, 1)[0]);
+            assertNull(call("allocateBuffer", 1, -2)[0]);
+            assertNull(call("allocateBuffer", Integer.MAX_VALUE, Integer.MAX_VALUE)[0]);
+            assertEquals(total, call("freeMemory")[0]);
+            for (int i=1; i<=tier.ordinal()+1; i++) assertEquals(i, call("allocateBuffer")[0]);
+            assertEquals(0, call("freeMemory")[0]);
+            assertArrayEquals(new Object[]{null, "not enough video memory"}, call("allocateBuffer",1,1));
+            assertEquals(0, call("setActiveBuffer", 1)[0]);
+            assertArrayEquals(new Object[]{tier.width, tier.height}, call("getBufferSize"));
+            assertNull(call("setActiveBuffer", -1)[0]);
+            assertEquals(1, call("getActiveBuffer")[0]);
+            assertNull(call("freeBuffer", 0)[0]);
+            assertEquals(true, call("freeBuffer")[0]);
+            assertEquals(0, call("getActiveBuffer")[0]);
+            assertNull(call("getBufferSize",1)[0]);
+            assertEquals(1, call("allocateBuffer",1,1)[0]);
+            assertEquals(tier.width*tier.height-1, call("freeMemory")[0]);
+            assertEquals(tier.ordinal()+1, call("freeAllBuffers")[0]);
+            assertEquals(total, call("freeMemory")[0]);
+            assertEquals(0, call("freeAllBuffers")[0]);
+        }
+    }
+
+    @Test
+    void drawingTargetsTheSelectedPageWithItsOwnPaletteAndFixedDimensions() throws Exception {
+        bind(ONE, THREE);
+        call("allocateBuffer", 4, 2);
+        call("allocateBuffer", 3, 2);
+        call("setActiveBuffer", 1);
+        assertEquals(8, call("getDepth")[0]);
+        assertArrayEquals(new Object[]{4,2}, call("maxResolution"));
+        assertArrayEquals(new Object[]{4,2}, call("getViewport"));
+        assertEquals(false, call("setResolution",2,1)[0]);
+        assertArrayEquals(new Object[]{4,2}, call("getResolution"));
+        call("setPaletteColor", 0, 0x123456);
+        call("setForeground", 0, true);
+        call("fill",1,1,4,2,".");
+        call("set",1,1,"abc");
+        call("copy",1,1,3,1,1,0);
+        assertEquals(1, call("setActiveBuffer",2)[0]);
+        assertEquals(0x0f0f0f,call("getPaletteColor",0)[0]);
+        assertEquals(" ",call("get",1,1)[0]);
+        assertEquals(id.toString(),call("getScreen")[0]);
+        assertEquals(' ', screen.cell(1,1).codePoint());
+        assertArrayEquals(new Object[]{50,16},call("getBufferSize",0));
+        assertEquals(java.util.List.of(1,2),call("buffers")[0]);
+        screen = null;
+        assertNull(call("getScreen")[0]);
+        call("setActiveBuffer",1);
+        assertArrayEquals(new Object[]{"c", 0x123456, 0, 0, null}, call("get",4,1));
+        assertEquals(".", call("get",4,2)[0]);
+        assertEquals(2,call("freeAllBuffers")[0]);
+        assertEquals(0,call("getActiveBuffer")[0]);
+    }
 }
