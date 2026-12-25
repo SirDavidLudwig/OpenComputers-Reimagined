@@ -36,6 +36,18 @@ class OpenOSTest {
     }
 
     @Test
+    void runawayProcessReturnsControlToOpenOS() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            enter(pc, "echo 'while true do end' > loop.lua");
+            enter(pc, "lua loop.lua");
+            var output = advance(pc, 80);
+            assertTrue(output.contains("too long without yielding") && output.endsWith("/home #"), output);
+            assertTrue(enter(pc, "echo recovered").contains("\nrecovered\n"));
+        }
+    }
+
+    @Test
     void treatsMultilineClipboardAsInputUntilEnter() throws Exception {
         try (var pc = Computer.open(folder, true)) {
             advance(pc, 200);

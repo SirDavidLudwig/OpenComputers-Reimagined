@@ -1,5 +1,6 @@
 package li.cil.oc.core.runtime;
 
+import li.cil.oc.core.ComputerConfig;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.network.ComponentNetwork;
 
@@ -16,7 +17,7 @@ public final class Machine implements CallContext, AutoCloseable {
     private final String name;
     private final Architecture.Factory factory;
     private final ComponentNetwork.Node node;
-    private final int capacity;
+    private final ComputerConfig config;
     private final MachineHardware hardware;
     private final LinkedHashSet<Consumer<CallContext>> cleanups = new LinkedHashSet<>();
     private volatile ExecutionContext context;
@@ -28,11 +29,11 @@ public final class Machine implements CallContext, AutoCloseable {
     private boolean busy;
 
     Machine(RuntimeHost host, String name, Architecture.Factory factory, ComponentNetwork network,
-            UUID computer, int capacity, MachineHardware hardware) {
+            UUID computer, ComputerConfig config, MachineHardware hardware) {
         this.host = host;
         this.name = name;
         this.factory = factory;
-        this.capacity = capacity;
+        this.config = config;
         this.hardware = hardware;
         node = network.addComputer(computer, this);
     }
@@ -71,7 +72,7 @@ public final class Machine implements CallContext, AutoCloseable {
         if (busy || engine != null || state == State.CLOSED) return false;
         busy = true;
         lastError = null;
-        context = new ExecutionContext(host, node.address(), name, null, node, capacity, hardware);
+        context = new ExecutionContext(host, node.address(), name, null, node, config, hardware);
         try {
             if (hardware.cpu() == MachineHardware.Cpu.NONE) throw new IllegalStateException("no CPU");
             checkComponents();

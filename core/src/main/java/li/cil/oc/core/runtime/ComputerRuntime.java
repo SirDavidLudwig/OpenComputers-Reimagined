@@ -59,7 +59,7 @@ public final class ComputerRuntime {
     }
 
     public Machine createMachine(String name, UUID computer, MachineHardware hardware) {
-        return new Machine(host, name, factory(name), network, computer, config.maxSignalQueueSize(),
+        return new Machine(host, name, factory(name), network, computer, config,
                 Objects.requireNonNull(hardware));
     }
 

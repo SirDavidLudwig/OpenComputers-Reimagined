@@ -29,7 +29,13 @@ import static org.squiddev.cobalt.ValueFactory.*;
 /** Cooperative firmware engine for trusted programs. Instruction slicing does not limit heap usage. */
 public final class LuaArchitecture implements Architecture {
     private final ExecutionContext context;
+    private static final String TIMEOUT = "too long without yielding";
     private final UUID temporaryDisk;
+    private final int instructionsPerTick;
+    private final long deadline;
+    private long instructions;
+    private long sinceYield;
+    private int remaining;
     private final LuaState state = LuaState.builder().interruptHandler(() -> InterruptAction.SUSPEND).build();
     private LuaThread thread;
     private Varargs input = NONE;
@@ -44,6 +50,8 @@ public final class LuaArchitecture implements Architecture {
     public LuaArchitecture(ExecutionContext context, UUID temporaryDisk) {
         this.context = context;
         this.temporaryDisk = temporaryDisk;
+        instructionsPerTick = (int) (10_000 * context.hardware().cpu().speed);
+        deadline = (long) context.config().yieldTimeoutTicks() * instructionsPerTick;
     }
 
     /** Optional EEPROM program. Its data area stores the preferred filesystem address. */
@@ -111,10 +119,13 @@ public final class LuaArchitecture implements Architecture {
         thread = new LuaThread(state, bootstrap);
         thread.getDebugState().setHook(new DebugHook() {
             @Override
-            public void onCount(LuaState state, DebugState debug, DebugFrame frame) {
-                state.interrupt();
+            public void onCount(LuaState state, DebugState debug, DebugFrame frame) throws LuaError {
+                // All child coroutines share the slice. A per-thread counter can be evaded by creating new threads.
+                instructions++;
+                if (++sinceYield == deadline) throw new LuaError(TIMEOUT);
+                if (--remaining == 0) state.interrupt();
             }
-        }, false, false, false, 10_000);
+        }, false, false, false, 1);
         input = varargsOf(valueOf(bytes.clone()), string(chip.getKey().toString()), environment);
     }
 
@@ -127,6 +138,7 @@ public final class LuaArchitecture implements Architecture {
         state.globals().rawset("debug", debug);
         computer.rawset("tmpAddress", LibFunction.createV((s, args) -> string(temporaryDisk.toString())));
         var os = new LuaTable();
+        os.rawset("clock", LibFunction.createV((s, args) -> valueOf(instructions / (20.0 * instructionsPerTick))));
         os.rawset("time", LibFunction.createV((s, args) -> valueOf(context.worldTime() / 20)));
         os.rawset("calendar", LibFunction.createV((s, args) -> {
             try {
@@ -149,6 +161,7 @@ public final class LuaArchitecture implements Architecture {
     @Override
     public ExecutionResult resume() throws Exception {
         if (thread == null) return (ExecutionResult.HostCall) this::boot;
+        remaining = instructionsPerTick;
         if (waiting) {
             waiting = false;
             var signal = context.pollSignal();
@@ -164,17 +177,23 @@ public final class LuaArchitecture implements Architecture {
             var output = LuaThread.run(interrupted ? state.getCurrentThread() : thread, input);
             input = NONE;
             interrupted = output == null;
+            // Allow half a second for an error handler to unwind, then stop even a pcall loop.
+            if (sinceYield >= deadline + 10L * instructionsPerTick) throw new LuaError(TIMEOUT);
             if (interrupted) return new ExecutionResult.Sleep(0);
             if (!thread.isAlive()) return new ExecutionResult.Shutdown(false);
             switch (output.first().optString("")) {
                 case "shutdown" -> { return new ExecutionResult.Shutdown(output.arg(2).toBoolean()); }
                 case "pull" -> {
+                    sinceYield = 0;
                     waiting = true;
                     double seconds = output.arg(2).optDouble(Double.POSITIVE_INFINITY);
                     return new ExecutionResult.Sleep((int) Math.ceil(seconds * 20));
                 }
                 case "invoke" -> {
-                    if (!invoke(output)) return (ExecutionResult.HostCall) () -> invoke(output);
+                    if (!invoke(output)) {
+                        sinceYield = 0;
+                        return (ExecutionResult.HostCall) () -> invoke(output);
+                    }
                 }
                 default -> throw new LuaError("unexpected firmware yield");
             }

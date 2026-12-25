@@ -1,5 +1,6 @@
 package li.cil.oc.core.runtime;
 
+import li.cil.oc.core.ComputerConfig;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.network.ComponentNetwork;
@@ -20,7 +21,7 @@ public final class ExecutionContext implements CallContext {
 
     private final ArrayDeque<Signal> signals = new ArrayDeque<>();
     private final ComponentNetwork.Node node;
-    private final int capacity;
+    private final ComputerConfig config;
     private final MachineHardware hardware;
     private final double callBudget;
     private boolean closed;
@@ -29,13 +30,13 @@ public final class ExecutionContext implements CallContext {
     private long uptimeTicks;
 
     ExecutionContext(RuntimeHost host, UUID computer, String architecture, CallContext caller) {
-        this(host, computer, architecture, Objects.requireNonNull(caller), null, 0, MachineHardware.DEFAULT);
+        this(host, computer, architecture, Objects.requireNonNull(caller), null, ComputerConfig.DEFAULT, MachineHardware.DEFAULT);
     }
 
     ExecutionContext(RuntimeHost host, UUID computer, String architecture, CallContext caller,
-                     ComponentNetwork.Node node, int capacity, MachineHardware hardware) {
+                     ComponentNetwork.Node node, ComputerConfig config, MachineHardware hardware) {
         this.node = node;
-        this.capacity = capacity;
+        this.config = config;
         this.hardware = hardware;
         callBudget = hardware.callBudget();
         this.host = host;
@@ -44,6 +45,7 @@ public final class ExecutionContext implements CallContext {
         this.caller = caller;
     }
 
+    public ComputerConfig config() { return config; }
     public MachineHardware hardware() { return hardware; }
     public UUID address() { return computer; }
     public long uptimeTicks() { return uptimeTicks; }
@@ -107,7 +109,7 @@ public final class ExecutionContext implements CallContext {
     }
 
     private synchronized boolean enqueue(String name, Object[] args) {
-        return !closed && signals.size() < capacity && signals.offer(Signal.snapshot(name, args));
+        return !closed && signals.size() < config.maxSignalQueueSize() && signals.offer(Signal.snapshot(name, args));
     }
 
     synchronized boolean hasSignals() {

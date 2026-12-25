@@ -1,0 +1,114 @@
+package li.cil.oc.core.lua;
+
+import li.cil.oc.core.ComputerConfig;
+import li.cil.oc.core.component.Component;
+import li.cil.oc.core.device.Eeprom;
+import li.cil.oc.core.network.Visibility;
+import li.cil.oc.core.runtime.ComputerRuntime;
+import li.cil.oc.core.runtime.Machine;
+import li.cil.oc.core.runtime.MachineHardware;
+import li.cil.oc.core.runtime.RuntimeHost;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import java.util.Optional;
+import java.util.UUID;
+
+import static li.cil.oc.core.runtime.Machine.State.*;
+import static li.cil.oc.core.runtime.MachineHardware.Cpu.*;
+import static li.cil.oc.core.runtime.MachineHardware.Ram.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+@Timeout(5)
+class LuaLimitsTest {
+    private ComputerRuntime runtime = runtime(ComputerConfig.DEFAULT);
+
+    private ComputerRuntime runtime(ComputerConfig config) {
+        return ComputerRuntime.builder(new RuntimeHost() {
+            public long worldTime() { return 0; }
+            public Optional<byte[]> load(UUID computer, String architecture) { return Optional.empty(); }
+            public void save(UUID computer, String architecture, byte[] data) { fail(); }
+        }).config(config).architecture("lua", LuaArchitecture::new).build();
+    }
+
+    private Machine boot(MachineHardware hardware, String source) throws Exception {
+        var pc = runtime.createMachine("lua", UUID.randomUUID(), hardware);
+        var chip = new Component<>(Eeprom.TYPE, new Eeprom());
+        chip.invoke("set", pc, source);
+        var node = runtime.network().addNode(Visibility.NETWORK);
+        node.attach(chip, Visibility.NEIGHBORS);
+        pc.node().connect(node);
+        assertTrue(pc.start());
+        return pc;
+    }
+
+    private static int run(Machine pc, int limit) {
+        int ticks = 0;
+        while (ticks < limit && (pc.state() == RUNNING || pc.state() == SLEEPING)) {
+            pc.tick();
+            ticks++;
+        }
+        return ticks;
+    }
+
+    private static void stopped(Machine pc, int limit) {
+        run(pc, limit);
+        assertEquals(STOPPED, pc.state(), () -> String.valueOf(pc.lastError()));
+    }
+
+    @Test
+    void runtimeCanSetAShorterYieldTimeout() throws Exception {
+        runtime = runtime(new ComputerConfig(1, 256, 3));
+        try (var pc = boot(MachineHardware.DEFAULT, "while true do end")) {
+            run(pc, 7);
+            assertEquals(CRASHED, pc.state());
+            assertTrue(pc.lastError().getMessage().contains("too long without yielding"));
+        }
+        assertThrows(IllegalArgumentException.class, () -> new ComputerConfig(1, 256, 0));
+    }
+
+    @Test
+    void fasterProcessorsFinishIdenticalWorkInFewerTicks() throws Exception {
+        String work = "local x = 0; for i = 1, 150000 do x = x + 1 end; assert(x == 150000)";
+        try (var low = boot(new MachineHardware(ONE, K512), work);
+             var mid = boot(new MachineHardware(TWO, K512), work);
+             var high = boot(new MachineHardware(THREE, K512), work)) {
+            int slow = run(low, 100), normal = run(mid, 100), fast = run(high, 100);
+            assertTrue(slow > normal && normal > fast, slow + "/" + normal + "/" + fast);
+            for (var pc : java.util.List.of(low, mid, high)) assertEquals(STOPPED, pc.state());
+        }
+    }
+
+    @Test
+    void forcedSlicesAndChildYieldsDoNotResetTheWatchdog() throws Exception {
+        for (var loop : new String[]{
+                "while true do end",
+                "local c = coroutine.create(function() while true do coroutine.yield() end end); while true do coroutine.resume(c) end",
+                "while true do pcall(function() while true do end end) end",
+                "local c = coroutine.create(function() while true do end end); while true do coroutine.resume(c) end"}) {
+            try (var pc = boot(MachineHardware.DEFAULT, loop)) {
+                run(pc, 100);
+                assertEquals(RUNNING, pc.state());
+                run(pc, 15);
+                assertEquals(CRASHED, pc.state(), loop);
+                assertTrue(pc.lastError().getMessage().contains("too long without yielding"));
+                assertTrue(pc.start());
+                run(pc, 10);
+                assertEquals(RUNNING, pc.state());
+            }
+        }
+    }
+
+    @Test
+    void genuineWaitsAndSynchronizedCallsResetTheDeadline() throws Exception {
+        try (var pc = boot(MachineHardware.DEFAULT, """
+                local chip = component.proxy(...)
+                for n = 1, 6 do
+                  for i = 1, 600000 do end
+                  if n % 2 == 0 then computer.pullSignal(0) else chip.getData() end
+                end
+                """)) {
+            stopped(pc, 500);
+        }
+    }
+}

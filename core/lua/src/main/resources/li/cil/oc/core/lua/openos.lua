@@ -25,7 +25,6 @@ end
 
 local calendar = os.calendar
 os.calendar = nil
-os.clock = computer.uptime
 function os.date(format, time)
   local t = calendar(time or os.time())
   format = (format or "%c"):gsub("^!", "")
