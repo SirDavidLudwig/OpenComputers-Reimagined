@@ -37,6 +37,7 @@ public final class LuaArchitecture implements Architecture {
     private long sinceYield;
     private int remaining;
     private final LuaState state = LuaState.builder().interruptHandler(() -> InterruptAction.SUSPEND).build();
+    private final LuaMemory memory;
     private LuaThread thread;
     private Varargs input = NONE;
     private boolean waiting;
@@ -50,6 +51,7 @@ public final class LuaArchitecture implements Architecture {
     public LuaArchitecture(ExecutionContext context, UUID temporaryDisk) {
         this.context = context;
         this.temporaryDisk = temporaryDisk;
+        memory = new LuaMemory(state, context.hardware().memoryBytes());
         instructionsPerTick = (int) (10_000 * context.hardware().cpu().speed);
         deadline = (long) context.config().yieldTimeoutTicks() * instructionsPerTick;
     }
@@ -75,6 +77,13 @@ public final class LuaArchitecture implements Architecture {
         }
         CoreLibraries.standardGlobals(state);
         var computer = new LuaTable();
+        int totalMemory = context.hardware().memoryBytes();
+        computer.rawset("totalMemory", LibFunction.createV((s, args) -> valueOf(totalMemory)));
+        computer.rawset("freeMemory", LibFunction.createV((s, args) -> valueOf(memory.free())));
+        computer.rawset("reserve", LibFunction.createV((s, args) -> {
+            memory.reserve(args.first().checkLong());
+            return NONE;
+        }));
         computer.rawset("address", LibFunction.createV((s, args) -> string(context.address().toString())));
         computer.rawset("uptime", LibFunction.createV((s, args) -> valueOf(context.uptimeTicks() / 20.0)));
         computer.rawset("pushSignal", LibFunction.createV((s, args) ->
@@ -117,6 +126,7 @@ public final class LuaArchitecture implements Architecture {
         LuaValue environment = temporaryDisk == null ? NIL : openOSEnvironment(computer);
         var bootstrap = LoadState.load(state, new ByteArrayInputStream(resource("boot.lua")), "=boot", state.globals());
         thread = new LuaThread(state, bootstrap);
+        memory.start(thread);
         thread.getDebugState().setHook(new DebugHook() {
             @Override
             public void onCount(LuaState state, DebugState debug, DebugFrame frame) throws LuaError {
@@ -124,6 +134,7 @@ public final class LuaArchitecture implements Architecture {
                 instructions++;
                 if (++sinceYield == deadline) throw new LuaError(TIMEOUT);
                 if (--remaining == 0) state.interrupt();
+                memory.instruction(frame);
             }
         }, false, false, false, 1);
         input = varargsOf(valueOf(bytes.clone()), string(chip.getKey().toString()), environment);
@@ -179,11 +190,15 @@ public final class LuaArchitecture implements Architecture {
             interrupted = output == null;
             // Allow half a second for an error handler to unwind, then stop even a pcall loop.
             if (sinceYield >= deadline + 10L * instructionsPerTick) throw new LuaError(TIMEOUT);
-            if (interrupted) return new ExecutionResult.Sleep(0);
+            if (interrupted) {
+                memory.free();
+                return new ExecutionResult.Sleep(0);
+            }
             if (!thread.isAlive()) return new ExecutionResult.Shutdown(false);
             switch (output.first().optString("")) {
                 case "shutdown" -> { return new ExecutionResult.Shutdown(output.arg(2).toBoolean()); }
                 case "pull" -> {
+                    memory.free();
                     sinceYield = 0;
                     waiting = true;
                     double seconds = output.arg(2).optDouble(Double.POSITIVE_INFINITY);
@@ -191,6 +206,7 @@ public final class LuaArchitecture implements Architecture {
                 }
                 case "invoke" -> {
                     if (!invoke(output)) {
+                        memory.free();
                         sinceYield = 0;
                         return (ExecutionResult.HostCall) () -> invoke(output);
                     }

@@ -1,4 +1,34 @@
 local component, computer = component, computer
+-- Guard bulk operations before Cobalt allocates their backing arrays.
+local reserve = computer.reserve
+computer.reserve = nil
+local rep, unpack, concat = string.rep, table.unpack, table.concat
+function string.rep(value, n, separator)
+  if n > 1 then
+    reserve(#tostring(value) * n + #tostring(separator or "") * (n - 1))
+  end
+  return rep(value, n, separator)
+end
+function table.unpack(t, first, last)
+  first, last = first or 1, last or #t
+  if last >= first then reserve((last - first + 1) * 8) end
+  return unpack(t, first, last)
+end
+_G.unpack = table.unpack
+function table.concat(t, sep, first, last)
+  first, last = first or 1, last or #t
+  local size = math.max(0, last - first) * #tostring(sep or "")
+  local values = {}
+  for i = first, last do
+    local value = t[i]
+    if type(value) ~= "string" and type(value) ~= "number" then error("invalid value in table.concat", 2) end
+    size = size + #tostring(value)
+    values[i - first + 1] = value
+  end
+  reserve(size)
+  return concat(values, sep)
+end
+
 local root = coroutine.running()
 local resume, running, suspend = coroutine.resume, coroutine.running, coroutine.yield
 local host = {}

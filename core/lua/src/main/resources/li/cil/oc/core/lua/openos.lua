@@ -8,9 +8,6 @@ function checkArg(index, value, ...)
   error("bad argument #" .. index .. " (" .. table.concat({...}, " or ") .. " expected, got " .. kind .. ")", 3)
 end
 
--- Cobalt has no per-machine heap quota. Give OpenOS a fixed buffer sizing hint.
-function computer.totalMemory() return 1024 * 1024 end
-computer.freeMemory = computer.totalMemory
 function computer.getProgramLocations() return {} end
 function computer.addUser() return nil, "user management unavailable" end
 function computer.removeUser() return false end

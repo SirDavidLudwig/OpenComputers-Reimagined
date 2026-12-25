@@ -36,6 +36,19 @@ class OpenOSTest {
     }
 
     @Test
+    void reportsRealGuestUsageAndRecoversFromAnOversizedRequest() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            enter(pc, "lua");
+            var initial = enter(pc, "=computer.freeMemory() < computer.totalMemory()");
+            assertTrue(initial.contains("\ntrue\n"), initial);
+            var error = enter(pc, "string.rep('a', 2000000)");
+            assertTrue(error.contains("not enough memory"), error);
+            assertTrue(enter(pc, "=11*12").contains("\n132\n"));
+        }
+    }
+
+    @Test
     void runawayProcessReturnsControlToOpenOS() throws Exception {
         try (var pc = Computer.open(folder, true)) {
             advance(pc, 200);

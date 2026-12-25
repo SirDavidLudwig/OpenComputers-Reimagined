@@ -57,6 +57,78 @@ class LuaLimitsTest {
     }
 
     @Test
+    void guestMemoryTracksReachableDataWithoutDoubleCountingOrChargingOtherMachines() throws Exception {
+        try (var pc = boot(new MachineHardware(TWO, K192, K256), """
+                assert(computer.totalMemory() == 448 * 1024)
+                local before = computer.freeMemory()
+                assert(before > 300000 and before <= computer.totalMemory())
+                local function allocate()
+                  local s = string.rep("x", 65536)
+                  local t = {s, s}
+                  t.self = t
+                  return function() return t end
+                end
+                local hold = allocate()
+                computer.pullSignal(0)
+                local used = before - computer.freeMemory()
+                assert(used >= 65536 and used < 70000, tostring(used))
+                hold = nil
+                computer.pullSignal(0)
+                assert(computer.freeMemory() > before - 2048)
+                """);
+             var other = boot(new MachineHardware(TWO, K192), """
+                assert(computer.totalMemory() == 196608)
+                assert(computer.freeMemory() > 180000)
+                """)) {
+            run(pc, 3);
+            stopped(other, 20);
+            stopped(pc, 20);
+        }
+    }
+
+    private void exhausted(String code) throws Exception {
+        try (var pc = boot(new MachineHardware(ONE, K192), code)) {
+            run(pc, 90);
+            assertEquals(CRASHED, pc.state(), code);
+            assertTrue(pc.lastError().getMessage().contains("not enough memory"), pc.lastError().toString());
+            assertFalse(pc.signal("stale"));
+        }
+    }
+
+    @Test
+    void enforcesLiveTablesStacksAndSuspendedCoroutines() throws Exception {
+        exhausted("local t = {}; for i=1,30000 do t[i]=i end; computer.pullSignal()");
+        exhausted("local t = {}; for i=1,10000 do t[i]={} end; computer.pullSignal()");
+        exhausted("""
+                local threads = {}
+                for i = 1, 3 do
+                  threads[i] = coroutine.create(function()
+                    local s = string.rep("x", 80000)
+                    coroutine.yield()
+                    return s
+                  end)
+                  assert(coroutine.resume(threads[i]))
+                end
+                computer.pullSignal()
+                """);
+    }
+
+    @Test
+    void rejectsOversizedResultsBeforeYieldAndReclaimsShortLivedAllocations() throws Exception {
+        exhausted("local s = string.rep('x', 200000)");
+        exhausted("local s = ('x'):rep(100000, 'ab')");
+        exhausted("local s = 'a'; for i=1,18 do s=s..s end");
+        exhausted("local s = string.rep('x', 2000); local a = {}; for i=1,100 do a[i]=s end; local b=table.concat(a)");
+        exhausted("local s = table.unpack({}, 1, 30000)");
+        try (var pc = boot(new MachineHardware(ONE, K192), """
+                local function transient() return #string.rep("x", 80000) end
+                for i = 1, 100 do assert(transient() == 80000) end
+                """)) {
+            stopped(pc, 40);
+        }
+    }
+
+    @Test
     void runtimeCanSetAShorterYieldTimeout() throws Exception {
         runtime = runtime(new ComputerConfig(1, 256, 3));
         try (var pc = boot(MachineHardware.DEFAULT, "while true do end")) {
