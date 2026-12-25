@@ -5,6 +5,27 @@ computer.reserve = nil
 local tostring, type, tonumber, max, min = tostring, type, tonumber, math.max, math.min
 local rep, unpack, concat, move = string.rep, table.unpack, table.concat, table.move
 local pack, gsub, gmatch = string.pack, string.gsub, string.gmatch
+-- Both libraries allocate a result array indexed by byte position, even for UTF-8.
+local function range(fn)
+  return function(s, first, last)
+    if last ~= nil then
+      local length = #tostring(s)
+      first, last = tonumber(first or 1), tonumber(last)
+      if first < 0 then first = length + 1 + first end
+      if last < 0 then last = length + 1 + last end
+      reserve(8 * max(0, min(length, last) - max(1, first) + 1))
+    end
+    return fn(s, first, last)
+  end
+end
+string.byte, utf8.codepoint = range(string.byte), range(utf8.codepoint)
+local function copy(fn)
+  return function(s)
+    reserve(#tostring(s))
+    return fn(s)
+  end
+end
+string.reverse, string.upper, string.lower = copy(string.reverse), copy(string.upper), copy(string.lower)
 function string.rep(value, n, separator)
   n = tonumber(n)
   if n and n > 1 then

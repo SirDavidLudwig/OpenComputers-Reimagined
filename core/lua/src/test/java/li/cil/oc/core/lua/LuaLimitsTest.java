@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(5)
 class LuaLimitsTest {
+    private UUID temporaryDisk;
     private ComputerRuntime runtime = runtime(ComputerConfig.DEFAULT);
 
     private ComputerRuntime runtime(ComputerConfig config) {
@@ -31,7 +32,7 @@ class LuaLimitsTest {
             public long worldTime() { return 0; }
             public Optional<byte[]> load(UUID computer, String architecture) { return Optional.empty(); }
             public void save(UUID computer, String architecture, byte[] data) { fail(); }
-        }).config(config).architecture("lua", LuaArchitecture::new).build();
+        }).config(config).architecture("lua", context -> new LuaArchitecture(context, temporaryDisk)).build();
     }
 
     private Machine boot(MachineHardware hardware, String source) throws Exception {
@@ -288,6 +289,126 @@ class LuaLimitsTest {
                 end
                 """)) {
             stopped(pc, 500);
+        }
+    }
+    private static final Map<String, String> BUILTINS = new java.util.TreeMap<>();
+
+    private static void cases(String prefix, String args, String names) {
+        for (String name : names.split(" ")) BUILTINS.put(prefix + name, prefix + name + "(" + args + ")");
+    }
+
+    static {
+        cases("", "true", "assert type tostring getmetatable");
+        cases("", "f", "getfenv pcall");
+        cases("", "f,_G", "setfenv");
+        cases("", "f,f", "xpcall");
+        cases("", "t", "ipairs next pairs rawlen unpack");
+        cases("", "t,1", "rawget");
+        cases("", "t,1,2", "rawset");
+        cases("", "t,{}", "setmetatable");
+        cases("", "1,1", "rawequal select");
+        cases("", "'1'", "tonumber");
+        cases("", "'return 1'", "loadstring load");
+        cases("", "1,1,'number'", "checkArg");
+        BUILTINS.put("error", "assert(not pcall(error, 'expected'))");
+        cases("math.", "1", "abs acos asin atan ceil cos cosh deg exp floor frexp log log10 modf rad random randomseed sin sinh sqrt tan tanh");
+        cases("math.", "1,1", "atan2 fmod ldexp max min mod pow");
+        cases("bit32.", "1,1", "band bnot bor btest bxor extract arshift lrotate lshift rrotate rshift");
+        cases("bit32.", "1,1,1", "replace");
+        cases("coroutine.", "f", "create wrap");
+        cases("coroutine.", "", "running isyieldable");
+        cases("coroutine.", "co", "resume status");
+        BUILTINS.put("coroutine.yield", "assert(coroutine.resume(coroutine.create(function() coroutine.yield(1) end)))");
+        cases("string.", "'abc'", "byte len lower reverse upper");
+        cases("string.", "97", "char");
+        cases("string.", "'abc','.'", "find match gmatch gfind");
+        cases("string.", "'abc','.', 'x'", "gsub");
+        cases("string.", "'%s','abc'", "format");
+        cases("string.", "'abc',2", "sub rep");
+        cases("string.", "'B'", "packsize");
+        cases("string.", "'B',42", "pack");
+        cases("string.", "'B','a'", "unpack");
+        BUILTINS.put("string.dump", "assert(not pcall(string.dump, f))");
+        cases("table.", "t", "concat getn maxn remove sort unpack");
+        cases("table.", "t,f", "foreach foreachi");
+        cases("table.", "t,4", "insert");
+        cases("table.", "t,1,2,2", "move");
+        cases("table.", "2,3", "create pack");
+        cases("utf8.", "97", "char");
+        cases("utf8.", "'abc'", "len codes codepoint");
+        cases("utf8.", "'abc',1", "offset");
+        cases("os.", "", "clock date time");
+        cases("debug.", "", "traceback");
+        cases("unicode.", "97", "char");
+        cases("unicode.", "'abc'", "upper lower len wlen charWidth isWide");
+        cases("unicode.", "'abc',2", "sub wtrunc");
+        cases("computer.", "", "address uptime tmpAddress totalMemory freeMemory beep getDeviceInfo getProgramLocations shutdown");
+        cases("computer.", "'test'", "pushSignal addUser removeUser");
+        cases("computer.", "0", "pullSignal");
+        cases("component.", "", "list");
+        cases("component.", "chip", "type proxy methods");
+        cases("component.", "chip,'getSize'", "doc invoke");
+    }
+
+    @Test
+    void guestBuiltinInventoryMatchesMemoryTests() throws Exception {
+        temporaryDisk = UUID.randomUUID();
+        String expected = String.join(" ", BUILTINS.keySet());
+        try (var pc = boot(MachineHardware.DEFAULT, """
+                local tests = {}
+                for name in string.gmatch('%s', '%%S+') do tests[name] = true end
+                local function check(name, value)
+                  if type(value) == "function" then
+                    assert(tests[name], "missing test for "..name)
+                    tests[name] = nil
+                  end
+                end
+                for k,v in pairs(_G) do
+                  check(k,v)
+                  if type(v) == "table" and v ~= _G then
+                    for field,value in pairs(v) do check(k.."."..field,value) end
+                  end
+                end
+                assert(not next(tests), "unknown builtin "..tostring(next(tests)))
+                """.formatted(expected))) {
+            stopped(pc, 30);
+        }
+    }
+
+    @org.junit.jupiter.api.TestFactory
+    java.util.stream.Stream<org.junit.jupiter.api.DynamicTest> builtinsUnderMemoryPressure() {
+        temporaryDisk = UUID.randomUUID();
+        return BUILTINS.entrySet().stream().map(entry -> org.junit.jupiter.api.DynamicTest.dynamicTest(entry.getKey(), () -> {
+            String expression = entry.getValue();
+            if (entry.getKey().equals("computer.shutdown")) expression = "true";
+            try (var pc = boot(new MachineHardware(TWO, K192), """
+                    local chip = ...
+                    local function f() return 1 end
+                    local co, t = coroutine.create(f), {3,2,1}
+                    local hold = string.rep('x', 150000)
+                    local before = computer.freeMemory()
+                    assert(before > 0 and before < 48000)
+                    local result = table.pack(%s)
+                    computer.pullSignal(0)
+                    assert(#hold == 150000 and result.n >= 0)
+                    local left = computer.freeMemory()
+                    assert(left > 0 and left <= before + 512)
+                    local ok, reason = pcall(string.rep, 'y', 50000)
+                    assert(not ok and reason:find('not enough memory'))
+                    hold = nil
+                    assert(computer.freeMemory() > 150000)
+                    %s
+                    """.formatted(expression, entry.getKey().equals("computer.shutdown") ? "computer.shutdown(); error('shutdown failed')" : ""))) {
+                stopped(pc, 30);
+            }
+        }));
+    }
+
+    @Test
+    void largeBuiltinResultsCannotBypassRamEvenWithoutYielding() throws Exception {
+        for (String operation : new String[]{"string.byte(s,1,#s)", "utf8.codepoint(s,1,#s)",
+                "string.reverse(s)", "string.upper(s)", "string.gsub(s,'x','y')", "string.format('%q',s)"}) {
+            exhausted("local s=string.rep('x',110000); local a=" + operation);
         }
     }
 }
