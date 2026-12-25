@@ -145,10 +145,12 @@ public final class Machine implements CallContext, AutoCloseable {
             out.writeLong(context.uptimeTicks());
             out.writeInt(state == State.SLEEPING ? delay : 0);
             out.writeBoolean(pending != null);
+            // Finishing a non-yieldable library call for Eris can enqueue a signal.
+            byte[] continuation = engine.snapshot();
             var signals = context.queued();
             out.writeInt(signals.size());
             for (var signal : signals) signal.write(out);
-            out.write(engine.snapshot());
+            out.write(continuation);
         });
     }
 

@@ -426,6 +426,29 @@ class LuaLimitsTest {
     }
 
     @Test
+    void checkpointInsideLibraryCallbackKeepsSignalsSentBeforeTheNextSafeYield() throws Exception {
+        nativeEngine = true;
+        try (var pc = boot(new MachineHardware(ONE, K512), """
+                string.gsub("a", ".", function(c)
+                  local n = 0
+                  for i=1,30000 do n=n+i end
+                  assert(computer.pushSignal("result", n))
+                  return c
+                end)
+                local name, n = computer.pullSignal(0)
+                assert(name == "result" and n == 450015000, "lost signal")
+                assert(computer.pullSignal(0) == nil)
+                """)) {
+            run(pc, 5);
+            assertEquals(RUNNING, pc.state());
+            var image = pc.snapshot();
+            pc.stop();
+            pc.restore(image);
+            stopped(pc, 50);
+        }
+    }
+
+    @Test
     void nativeCheckpointPreservesPartialInstructionCounts() throws Exception {
         nativeEngine = true;
         temporaryDisk = UUID.randomUUID();
