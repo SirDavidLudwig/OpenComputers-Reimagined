@@ -4,9 +4,12 @@ import java.nio.file.Path;
 
 public final class Main {
     public static void main(String[] args) throws Exception {
-        if (args.length > 1) throw new IllegalArgumentException("Expected one optional data directory");
-        var folder = Path.of(args.length == 0 ? "run" : args[0]).toAbsolutePath().normalize();
-        var server = ConsoleServer.start(folder);
+        boolean openOS = args.length > 0 && args[0].equals("--openos");
+        int index = openOS ? 1 : 0;
+        if (args.length > index + 1) throw new IllegalArgumentException("Usage: [--openos] [directory]");
+        String defaultFolder = openOS ? "run/openos" : "run";
+        var folder = Path.of(args.length == index ? defaultFolder : args[index]).toAbsolutePath().normalize();
+        var server = ConsoleServer.start(folder, openOS);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
                 server.close();

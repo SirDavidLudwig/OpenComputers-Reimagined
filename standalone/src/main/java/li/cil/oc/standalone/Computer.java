@@ -56,6 +56,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     private final Path file;
     final boolean openOS;
+    final UUID diskAddress;
     private final FileChannel lock;
     private final UUID id;
     private final Eeprom chip;
@@ -153,7 +154,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         runtime = ComputerRuntime.builder(this).architecture("lua", this::architecture).build();
         machine = runtime.createMachine("lua", id);
         attach(Eeprom.TYPE, chip);
-        attach(MemoryFileSystem.TYPE, disk);
+        diskAddress = attach(MemoryFileSystem.TYPE, disk).address();
         tiers.forEach(this::installScreen);
         gpuNode = attach(GraphicsCard.TYPE, new GraphicsCard(gpuTier));
         if (saved == null) saveDevices();

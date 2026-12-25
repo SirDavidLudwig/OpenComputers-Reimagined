@@ -11,15 +11,17 @@ const libs = join(process.argv[2] || join(__dirname, "../../../build/install/ope
 const data = mkdtempSync(join(tmpdir(), "oc-browser-"));
 let host;
 
-async function open(page) {
-  host = spawn("java", ["-cp", libs, "li.cil.oc.standalone.Main", data], {stdio:["ignore","pipe","inherit"]});
+async function open(page, openOS = false) {
+  const args = openOS ? ["--openos", join(data, "openos")] : [data];
+  host = spawn("java", ["-cp", libs, "li.cil.oc.standalone.Main", ...args], {stdio:["ignore","pipe","inherit"]});
   let log = "";
   for await (const chunk of host.stdout) {
     log += chunk;
     const link = log.match(/http:\/\/127\.0\.0\.1:\d+\/#[-0-9a-f]{36}/);
     if (link) {
       await page.goto(link[0]);
-      await page.waitForFunction(() => document.getElementById("display").textContent.includes("> █"));
+      await page.waitForFunction(prompt => document.getElementById("display").textContent.includes(prompt),
+        openOS ? "/home #" : "> █");
       return;
     }
   }
@@ -144,6 +146,34 @@ async function test() {
     await line("saved");
     assert.deepEqual(errors, []);
     console.log("Browser console and saved disk passed");
+    await page.goto("about:blank");
+    await stop();
+
+    await open(page, true);
+    assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+    await page.setViewportSize({width:1280,height:840});
+    await page.getByText("OpenOS", {exact:true}).waitFor();
+    await button("lua").click();
+    await page.keyboard.press("Enter");
+    await line("lua>");
+    await page.keyboard.insertText("6*7");
+    await page.keyboard.press("Enter");
+    await line("42");
+    await page.keyboard.press("Control+d");
+    await line("/home #");
+    await page.keyboard.insertText("edit answer.lua");
+    await page.keyboard.press("Enter");
+    await screen.getByText(/New File/).waitFor();
+    await page.keyboard.insertText("print(12*12)");
+    await button("Ctrl+S").click();
+    await screen.getByText(/written/).waitFor();
+    await button("Ctrl+W").click();
+    await line("/home #");
+    await page.keyboard.insertText("lua answer.lua");
+    await page.keyboard.press("Enter");
+    await line("144");
+    assert.deepEqual(errors, []);
+    console.log("OpenOS shell, Lua, keyboard shortcuts and editor passed");
   } finally {
     await browser.close();
     await stop();

@@ -8,7 +8,7 @@ const names = {
   screen:"Screen", gpu:"Graphics card", keyboard:"Keyboard",
   filesystem:"Hard drive", eeprom:"EEPROM", modem:"Wired modem"
 };
-let active = false, clipboardTimer, inventory = "", previousFrame = "";
+let openOS = false, active = false, clipboardTimer, inventory = "", previousFrame = "";
 let pending = Promise.resolve();
 let selected = 1, requested = 1, editing = false;
 
@@ -47,7 +47,7 @@ function enable(connected, running) {
   input.disabled = !connected || !running;
   for (const select of document.querySelectorAll("#hardware select")) select.disabled = !connected;
   if (!connected) el("changes").hidden = true;
-  for (const button of commands) button.disabled = input.disabled;
+  for (const button of document.querySelectorAll(".shortcuts button")) button.disabled = input.disabled;
   const focus = running && !active;
   active = connected && running;
   if (focus && matchMedia("(pointer:fine)").matches) input.focus({preventScroll:true});
@@ -178,7 +178,7 @@ function switcher(view) {
   el("add").onclick = () => editScreen("add", next);
   el("remove").hidden = selected === 1;
   el("remove").onclick = () => editScreen("remove", selected);
-  el("example").hidden = selected === 1;
+  el("example").hidden = openOS || selected === 1;
   el("example").querySelector("code").textContent =
     'gpu.bind(screenAddress(' + selected + ')); gpu.set(1,1,"Hello")';
   display.setAttribute("aria-label", "Screen " + selected);
@@ -186,6 +186,14 @@ function switcher(view) {
 
 function hardware(view) {
   const key = JSON.stringify([view.devices, selected]);
+  if (openOS !== view.openOS) {
+    openOS = view.openOS;
+    el("system").textContent = openOS ? "OpenOS" : "Lua console";
+    input.setAttribute("aria-label", "Type in the " + (openOS ? "OpenOS terminal" : "Lua console"));
+    el("shortcuts").hidden = !openOS;
+    commands[0].textContent = openOS ? "lua" : "help";
+    commands[1].textContent = openOS ? "components" : "devices";
+  }
   if (key === inventory) return;
   inventory = key;
   installed = "";
@@ -194,9 +202,9 @@ function hardware(view) {
   const addresses = Object.entries(view.devices);
   el("count").textContent = addresses.length;
   el("hardware").replaceChildren();
-  for (const [type,name] of Object.entries(names)) {
-    const address = type === "screen" ? view.screens[selected] : addresses.find(entry => entry[1] === type)?.[0];
-    if (!address) continue;
+  for (const [address, type] of addresses) {
+    if (type === "screen" && address !== view.screens[selected]) continue;
+    const name = type === "filesystem" && address !== view.diskAddress ? "Temporary drive" : names[type];
     const li = document.createElement("li");
     const label = document.createElement("strong");
     label.textContent = type === "screen" ? "Screen " + selected : name;
@@ -287,15 +295,30 @@ const codes = {
 for (const [keys,start] of [["1234567890",2],["QWERTYUIOP",16],["ASDFGHJKL",30],["ZXCVBNM",44]]) {
   Array.from(keys).forEach((char,i) => codes[/[A-Z]/.test(char) ? "Key"+char : "Digit"+char] = start+i);
 }
+for (const button of document.querySelectorAll(".keys button")) {
+  button.onclick = () => {
+    requested = 1;
+    const data = "0 " + codes["Key" + button.textContent.at(-1)];
+    send("down", "0 29");
+    send("down", data);
+    send("up", data);
+    send("up", "0 29");
+    input.focus({preventScroll:true});
+  };
+}
+const modifiers = {ControlLeft:29, ControlRight:157, ShiftLeft:42, ShiftRight:54, AltLeft:56, AltRight:184, Tab:15};
 const pressed = new Map();
 input.onkeydown = event => {
   if (event.key === "Escape") { input.blur(); return; }
-  if (event.isComposing || event.ctrlKey || event.metaKey || event.key === "Tab") return;
-  const character = event.key === "Enter" ? 13 : event.key === "Backspace" ? 8 :
+  if (event.isComposing || event.metaKey || (event.ctrlKey && event.code === "KeyV")) return;
+  if (!openOS && (event.ctrlKey || event.key === "Tab")) return;
+  const code = codes[event.code] || (openOS && modifiers[event.code]) || 0;
+  const character = event.ctrlKey ? 0 : event.key === "Tab" ? 9 :
+      event.key === "Enter" ? 13 : event.key === "Backspace" ? 8 :
       Array.from(event.key).length === 1 ? event.key.codePointAt(0) : 0;
-  if (!character && !codes[event.code]) return;
+  if (!character && !code) return;
   event.preventDefault();
-  const data = character + " " + (codes[event.code] || 0);
+  const data = character + " " + code;
   pressed.set(event.code, data);
   send("down", data);
 };

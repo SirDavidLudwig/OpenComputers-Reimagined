@@ -13,7 +13,7 @@ body {
 h1,h2,p,ul { margin: 0 }
 .wrap { width: min(1240px,92%); margin: auto }
 header { background: #fbfcfa; border-bottom: 1px solid var(--border) }
-.bar,.title,.actions,h2,.bezel,.notes,button,#commands,#connection,#status,.notes span { display:flex; align-items:center }
+.bar,.title,.actions,h2,.bezel,.notes,button,:is(#commands, .keys),#connection,#status,.notes span { display:flex; align-items:center }
 .bar { height: 74px; gap: 12px; letter-spacing: -.04em; font-size: 20px }
 .brand { width: 36px }
 .edition { font-size:14px; letter-spacing:0; color:var(--muted); border-left:1px solid var(--border); margin-left:6px; padding-left:18px }
@@ -97,9 +97,9 @@ li select:focus-visible { outline:2px solid #31966d; outline-offset:2px }
 #apply:hover:enabled { background:#305343 }
 .shortcuts p,.notes { color:var(--muted); font-size:13px }
 .shortcuts p { margin:8px 0 15px; line-height:1.45 }
-#commands { gap:6px; flex-wrap:wrap }
-#commands button,kbd { padding:6px 9px; border-radius:6px; font:13px var(--mono); background:#f3f6f2 }
-#commands button:hover:enabled { background:#dcf7e9 }
+:is(#commands, .keys) { gap:6px; flex-wrap:wrap }
+:is(#commands, .keys) button,kbd { padding:6px 9px; border-radius:6px; font:13px var(--mono); background:#f3f6f2 }
+:is(#commands, .keys) button:hover:enabled { background:#dcf7e9 }
 .notes { gap:22px; margin:23px 0 32px; flex-wrap:wrap }
 .notes span { gap:5px }
 kbd { padding:2px 5px; border:1px solid var(--border); border-bottom-width:2px; font-size:12px }
@@ -108,7 +108,7 @@ kbd { padding:2px 5px; border:1px solid var(--border); border-bottom-width:2px; 
 @media(max-width:1080px){
   .layout { grid-template-columns:minmax(0,1fr) 272px; gap:16px }
   .panel { padding:16px }
-  #commands button { padding:6px 5px }
+  :is(#commands, .keys) button { padding:6px 5px }
   li { gap:6px }
   .monitor { padding:0 13px }
   .glass { padding:13px }
@@ -133,7 +133,7 @@ kbd { padding:2px 5px; border:1px solid var(--border); border-bottom-width:2px; 
   .bezel { height:44px }
   .vents { width:68px }
   aside { display:flex; flex-direction:column-reverse; align-items:stretch; gap:14px }
-  #commands button { padding:7px 10px }
+  :is(#commands, .keys) button { padding:7px 10px }
 }
 #display::after { content:""; display:block; clear:both }
 #display:empty::before { display:block; content:""; aspect-ratio:100/64.7 }

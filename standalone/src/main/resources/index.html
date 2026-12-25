@@ -33,7 +33,7 @@
     <div class="layout">
       <section class="monitor" aria-label="Virtual monitor">
         <div class="bezel">
-          <h2><svg viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9 0h7"/></svg>Lua console</h2>
+          <h2><svg viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9 0h7"/></svg><span id="system">Lua console</span></h2>
           <span id="resolution"></span>
         </div>
         <div class="switcher">
@@ -68,6 +68,13 @@
           <p id="example" hidden>Draw here from Screen 1 with <code></code></p>
           <div id="commands">
             <button disabled>help</button><button disabled>devices</button><button disabled>ls</button><button disabled>clear</button>
+          </div>
+          <div id="shortcuts" hidden>
+            <p>Send a key combination directly to OpenOS.</p>
+            <div class="keys">
+              <button disabled>Ctrl+C</button><button disabled>Ctrl+D</button>
+              <button disabled>Ctrl+S</button><button disabled>Ctrl+W</button>
+            </div>
           </div>
         </section>
       </aside>

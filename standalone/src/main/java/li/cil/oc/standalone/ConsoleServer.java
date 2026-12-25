@@ -33,9 +33,13 @@ final class ConsoleServer implements AutoCloseable {
     private final URI url;
 
     static ConsoleServer start(Path folder) throws Exception {
+        return start(folder, false);
+    }
+
+    static ConsoleServer start(Path folder, boolean openOS) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
-            return new ConsoleServer(server, Computer.open(folder));
+            return new ConsoleServer(server, Computer.open(folder, openOS));
         } catch (Exception failure) {
             server.stop(0);
             throw failure;
@@ -133,7 +137,7 @@ final class ConsoleServer implements AutoCloseable {
     private record View(String address, Machine.State state, long uptime, String error,
                         Map<UUID, String> devices, Map<Integer, UUID> screens, int selected, int maxScreens,
                         int screenTier, int gpuTier, int width, int height,
-                        int depth, boolean on, List<List<Run>> rows) {}
+                        int depth, boolean on, List<List<Run>> rows, boolean openOS, UUID diskAddress) {}
 
     private View handle(String path, String query, String text) {
         switch (path) {
@@ -176,7 +180,8 @@ final class ConsoleServer implements AutoCloseable {
                 var screen = pc.screen(slot);
                 boolean on = pc.running() && screen.isOn();
                 return new View(pc.address(), pc.state(), pc.uptime(), pc.error(), pc.devices(),
-                        screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.width(), screen.height(), screen.depth(), on, on ? rows(screen) : List.of());
+                        screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.width(), screen.height(), screen.depth(), on, on ? rows(screen) : List.of(),
+                        pc.openOS, pc.diskAddress);
             }
             default -> throw new IllegalArgumentException();
         }
