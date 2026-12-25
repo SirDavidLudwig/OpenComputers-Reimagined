@@ -21,25 +21,30 @@ public final class ExecutionContext implements CallContext {
     private final ArrayDeque<Signal> signals = new ArrayDeque<>();
     private final ComponentNetwork.Node node;
     private final int capacity;
+    private final MachineHardware hardware;
+    private final double callBudget;
     private boolean closed;
     private boolean hostCall;
     private double budget;
     private long uptimeTicks;
 
     ExecutionContext(RuntimeHost host, UUID computer, String architecture, CallContext caller) {
-        this(host, computer, architecture, Objects.requireNonNull(caller), null, 0);
+        this(host, computer, architecture, Objects.requireNonNull(caller), null, 0, MachineHardware.DEFAULT);
     }
 
     ExecutionContext(RuntimeHost host, UUID computer, String architecture, CallContext caller,
-                     ComponentNetwork.Node node, int capacity) {
+                     ComponentNetwork.Node node, int capacity, MachineHardware hardware) {
         this.node = node;
         this.capacity = capacity;
+        this.hardware = hardware;
+        callBudget = hardware.callBudget();
         this.host = host;
         this.computer = Objects.requireNonNull(computer);
         this.architecture = architecture;
         this.caller = caller;
     }
 
+    public MachineHardware hardware() { return hardware; }
     public UUID address() { return computer; }
     public long uptimeTicks() { return uptimeTicks; }
 
@@ -71,7 +76,7 @@ public final class ExecutionContext implements CallContext {
 
     void beginTick(boolean hostCall) {
         this.hostCall = hostCall;
-        budget = 1;
+        budget = callBudget;
     }
 
     private ComponentNetwork.Node network() {

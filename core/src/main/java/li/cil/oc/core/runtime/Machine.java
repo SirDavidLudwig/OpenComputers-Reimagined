@@ -17,6 +17,7 @@ public final class Machine implements CallContext, AutoCloseable {
     private final Architecture.Factory factory;
     private final ComponentNetwork.Node node;
     private final int capacity;
+    private final MachineHardware hardware;
     private final LinkedHashSet<Consumer<CallContext>> cleanups = new LinkedHashSet<>();
     private volatile ExecutionContext context;
     private Architecture engine;
@@ -27,11 +28,12 @@ public final class Machine implements CallContext, AutoCloseable {
     private boolean busy;
 
     Machine(RuntimeHost host, String name, Architecture.Factory factory, ComponentNetwork network,
-            UUID computer, int capacity) {
+            UUID computer, int capacity, MachineHardware hardware) {
         this.host = host;
         this.name = name;
         this.factory = factory;
         this.capacity = capacity;
+        this.hardware = hardware;
         node = network.addComputer(computer, this);
     }
 
@@ -56,12 +58,24 @@ public final class Machine implements CallContext, AutoCloseable {
         cleanups.add(Objects.requireNonNull(cleanup));
     }
 
+    private void checkComponents() {
+        // Our computer node is not a component. Four filesystems consume one slot.
+        int quarters = 0;
+        for (var entry : node.components().entrySet()) {
+            if (!entry.getKey().equals(node.address())) quarters += entry.getValue().equals("filesystem") ? 1 : 4;
+            if (quarters / 4 > hardware.cpu().maxComponents) throw new IllegalStateException("too many components");
+        }
+    }
+
     public boolean start() {
         if (busy || engine != null || state == State.CLOSED) return false;
         busy = true;
         lastError = null;
-        context = new ExecutionContext(host, node.address(), name, null, node, capacity);
+        context = new ExecutionContext(host, node.address(), name, null, node, capacity, hardware);
         try {
+            if (hardware.cpu() == MachineHardware.Cpu.NONE) throw new IllegalStateException("no CPU");
+            checkComponents();
+            if (hardware.memory().isEmpty()) throw new IllegalStateException("no RAM");
             engine = Objects.requireNonNull(factory.open(context), "Architecture factory returned null");
             state = State.RUNNING;
             return true;
@@ -76,12 +90,14 @@ public final class Machine implements CallContext, AutoCloseable {
     /** Advance at most one engine slice or one deferred host call. */
     public void tick() {
         if (busy || engine == null) return;
-        context.advanceClock();
-        if (state == State.SLEEPING && --delay > 0 && !context.hasSignals()) return;
-        state = State.RUNNING;
+
         boolean reboot = false;
         busy = true;
         try {
+            checkComponents();
+            context.advanceClock();
+            if (state == State.SLEEPING && --delay > 0 && !context.hasSignals()) return;
+            state = State.RUNNING;
             context.beginTick(pending != null);
             if (pending != null) {
                 var call = pending;

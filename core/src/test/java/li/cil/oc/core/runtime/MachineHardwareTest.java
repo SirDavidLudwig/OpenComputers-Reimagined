@@ -1,0 +1,97 @@
+package li.cil.oc.core.runtime;
+
+import li.cil.oc.core.component.Callback;
+import li.cil.oc.core.component.Component;
+import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.network.Visibility;
+import org.junit.jupiter.api.Test;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static li.cil.oc.core.runtime.MachineHardware.Cpu.*;
+import static li.cil.oc.core.runtime.MachineHardware.Ram.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class MachineHardwareTest {
+    @Test
+    void addsModulesBySizeAndAveragesTheirTiersWithTheProcessor() {
+        var modules = List.of(K192, K256, K384, K512, K768, K1024);
+        var sizes = List.of(192, 256, 384, 512, 768, 1024);
+        for (int i = 0; i < modules.size(); i++) {
+            var hardware = new MachineHardware(TWO, modules.get(i));
+            assertEquals(sizes.get(i) * 1024, hardware.memoryBytes());
+            assertEquals(0.75 + (i / 2) * 0.25, hardware.callBudget());
+        }
+        var mixed = new MachineHardware(ONE, K256, K512, K1024);
+        assertEquals(1792 * 1024, mixed.memoryBytes());
+        assertEquals(0.875, mixed.callBudget());
+        assertEquals(64 * 1024 * 1024, new MachineHardware(CREATIVE,
+                Collections.nCopies(2049, K1024)).memoryBytes());
+        assertEquals(1.5, new MachineHardware(CREATIVE, K1024).callBudget());
+        assertThrows(UnsupportedOperationException.class, () -> mixed.memory().clear());
+    }
+
+    private int calls;
+    private final ComputerRuntime runtime = ComputerRuntime.builder(new ComputerRuntimeTest.Host())
+            .architecture("test", context -> () -> {
+                for (var entry : context.components().entrySet()) {
+                    if (entry.getValue().equals("test")) {
+                        while (context.tryInvoke(entry.getKey(), "op") != null) calls++;
+                    }
+                }
+                return new ExecutionResult.Sleep(1);
+            }).build();
+
+    private li.cil.oc.core.network.ComponentNetwork.Node add(Machine machine, String type) {
+        var node = runtime.network().addNode(Visibility.NETWORK);
+        node.attach(new Component<>(new ComponentType<>(type, Map.of("op",
+                new Callback<>("operation", 8, Callback.Access.METHOD, (d,c,a) -> null))), new Object()),
+                Visibility.NEIGHBORS);
+        machine.node().connect(node);
+        return node;
+    }
+
+    @Test
+    void spendsOneMixedBudgetAcrossDevicesAndRefreshesEachTick() {
+        try (var pc = runtime.createMachine("test", UUID.randomUUID(), new MachineHardware(ONE, K256, K512, K1024))) {
+            add(pc, "test");
+            add(pc, "test");
+            assertTrue(pc.start());
+            pc.tick();
+            assertEquals(7, calls);
+            pc.tick();
+            assertEquals(14, calls);
+        }
+    }
+
+    @Test
+    void rejectsMissingPartsAndOverloadAtBootAndWhileSleeping() {
+        for (var hardware : List.of(new MachineHardware(NONE, K512), new MachineHardware(ONE))) {
+            try (var pc = runtime.createMachine("test", UUID.randomUUID(), hardware)) {
+                assertFalse(pc.start());
+                assertEquals(hardware.cpu() == NONE ? "no CPU" : "no RAM", pc.lastError().getMessage());
+            }
+        }
+        for (var cpu : List.of(ONE, TWO, THREE)) {
+            try (var pc = runtime.createMachine("test", UUID.randomUUID(), new MachineHardware(cpu, K512))) {
+                int limit = switch (cpu) { case ONE -> 8; case TWO -> 12; default -> 16; };
+                for (int i = 0; i < limit; i++) add(pc, "card");
+                for (int i = 0; i < 3; i++) add(pc, "filesystem");
+                assertTrue(pc.start());
+                pc.tick();
+                var extra = add(pc, "filesystem");
+                pc.tick();
+                assertEquals(Machine.State.CRASHED, pc.state());
+                assertEquals("too many components", pc.lastError().getMessage());
+                assertFalse(pc.start());
+                extra.remove();
+                assertTrue(pc.start());
+                assertNull(pc.lastError());
+            }
+        }
+        assertEquals(1024, CREATIVE.maxComponents);
+    }
+}
