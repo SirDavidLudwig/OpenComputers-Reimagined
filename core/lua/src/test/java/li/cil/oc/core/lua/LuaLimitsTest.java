@@ -25,12 +25,17 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(5)
 class LuaLimitsTest {
     private UUID temporaryDisk;
+    private final Thread owner = Thread.currentThread();
+    private int timeReads;
     private boolean nativeEngine;
     private ComputerRuntime runtime = runtime(ComputerConfig.DEFAULT);
 
     private ComputerRuntime runtime(ComputerConfig config) {
         return ComputerRuntime.builder(new RuntimeHost() {
-            public long worldTime() { return 0; }
+            public long worldTime() {
+                assertSame(owner, Thread.currentThread());
+                return 20L * ++timeReads;
+            }
             public Optional<byte[]> load(UUID computer, String architecture) { return Optional.empty(); }
             public void save(UUID computer, String architecture, byte[] data) { fail(); }
         }).config(config).architecture("lua", context -> nativeEngine ? new NativeLua(context, temporaryDisk) : new CobaltArchitecture(context, temporaryDisk)).build();
@@ -370,6 +375,39 @@ class LuaLimitsTest {
         for (var name : "getfenv setfenv string.dump string.gfind table.getn table.maxn table.create table.foreach table.foreachi math.mod math.atan2 math.cosh math.sinh math.tanh math.pow math.frexp math.ldexp math.log10".split(" ")) tests.remove(name);
         for (var name : "math.tointeger math.type math.ult".split(" ")) tests.put(name, name + "(1,2)");
         return tests;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void cpuSliceStopsBeforeObservingTheHostEvenInAChild(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
+        temporaryDisk = UUID.randomUUID();
+        try (var pc = boot(new MachineHardware(ONE, K512), """
+                local start = computer.uptime()
+                local co = coroutine.create(function()
+                  local n = 0
+                  for i=1,30000 do n = n + i end
+                  assert(n == 450015000 and os.time() == 1)
+                  assert(computer.uptime() - start >= 0.45)
+                  assert(computer.pushSignal("guest"))
+                end)
+                assert(coroutine.resume(co))
+                assert(computer.pullSignal(0) == "external")
+                assert(computer.pullSignal(0) == "guest")
+                """)) {
+            run(pc, 5);
+            assertEquals(RUNNING, pc.state());
+            assertEquals(0, timeReads);
+            if (nativeEngine) {
+                var snapshot = pc.snapshot();
+                assertEquals(0, timeReads);
+                pc.stop();
+                pc.restore(snapshot);
+            }
+            assertTrue(pc.signal("external"));
+            stopped(pc, 50);
+            assertEquals(1, timeReads);
+        }
     }
 
     @Test

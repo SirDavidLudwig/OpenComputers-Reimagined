@@ -162,6 +162,7 @@ final class NativeLua implements Architecture {
                 sinceYield += 250;
                 yield sinceYield >= deadline + 10L * slice ? 2 : sinceYield == deadline ? 1 : 0;
             }
+            case "sliceDue" -> debt >= slice;
             case "totalMemory" -> limit;
             case "freeMemory" -> {
                 state.gc(LuaState.GcAction.COLLECT, 0);
@@ -312,6 +313,14 @@ final class NativeLua implements Architecture {
                 return new ExecutionResult.Shutdown(false);
             }
             switch (text(2)) {
+                case "slice" -> {
+                    lua.setTop(1);
+                    run = true;
+                    if (debt == slice) {
+                        debt = 0;
+                        return new ExecutionResult.Sleep(0);
+                    }
+                }
                 case "shutdown" -> { return new ExecutionResult.Shutdown(lua.toBoolean(3)); }
                 case "pull" -> {
                     double seconds = lua.isNoneOrNil(3) ? Double.POSITIVE_INFINITY : lua.checkNumber(3);

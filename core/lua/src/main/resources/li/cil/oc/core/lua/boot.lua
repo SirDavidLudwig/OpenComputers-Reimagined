@@ -127,6 +127,10 @@ local function yield(...)
   if running() == root then return suspend(...) end
   return suspend(host, ...)
 end
+if computer.installScheduler then
+  computer.installScheduler(yield)
+  computer.installScheduler = nil
+end
 function coroutine.resume(co, ...)
   local result = table.pack(resume(co, ...))
   while result[1] and result[2] == host do

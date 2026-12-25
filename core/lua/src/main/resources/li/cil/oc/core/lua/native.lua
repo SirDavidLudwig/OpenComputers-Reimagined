@@ -42,14 +42,20 @@ dofile, loadfile, print, collectgarbage, string.dump = nil, nil, nil, nil, nil
 local persistence = eris
 eris, debug = nil, nil
 _VERSION = "Lua 5.3"
+local pause
+local yieldable = coroutine.isyieldable
 local function api(names)
   local result = {}
   for name in names:gmatch("%S+") do
-    result[name] = function(...) return host(name, ...) end
+    result[name] = function(...)
+      if pause and yieldable() and host("sliceDue") then pause("slice") end
+      return host(name, ...)
+    end
   end
   return result
 end
 computer = api("address uptime pushSignal totalMemory freeMemory")
+computer.installScheduler = function(suspend) pause = suspend end
 component = api("list methods doc")
 if environment then
   debug = {traceback=traceback}
