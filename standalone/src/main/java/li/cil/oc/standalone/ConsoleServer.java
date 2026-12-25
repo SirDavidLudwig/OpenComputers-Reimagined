@@ -1,0 +1,186 @@
+package li.cil.oc.standalone;
+
+import com.google.gson.Gson;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import li.cil.oc.core.device.TextScreen;
+import li.cil.oc.core.runtime.Machine;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+final class ConsoleServer implements AutoCloseable {
+    private static final Map<String, String> ASSETS = Map.of(
+            "/", "text/html", "/app.js", "text/javascript", "/style.css", "text/css");
+    private final Gson json = new Gson();
+    private final ScheduledExecutorService clock = Executors.newSingleThreadScheduledExecutor();
+    private final HttpServer server;
+    private final Computer pc;
+    private final URI url;
+
+    static ConsoleServer start(Path folder) throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            return new ConsoleServer(server, Computer.open(folder));
+        } catch (Exception failure) {
+            server.stop(0);
+            throw failure;
+        }
+    }
+
+    private ConsoleServer(HttpServer server, Computer pc) {
+        this.server = server;
+        this.pc = pc;
+        url = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/#" + UUID.randomUUID());
+        server.createContext("/", this::serve);
+        server.start();
+        clock.scheduleWithFixedDelay(pc::tick, 0, 50, TimeUnit.MILLISECONDS);
+    }
+
+    URI url() { return url; }
+
+    private void serve(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            var headers = exchange.getResponseHeaders();
+            headers.set("Cache-Control", "no-store");
+            headers.set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+            headers.set("X-Content-Type-Options", "nosniff");
+            headers.set("Referrer-Policy", "no-referrer");
+            var request = exchange.getRequestHeaders();
+            String origin = request.getFirst("Origin");
+            if (!url.getAuthority().equals(request.getFirst("Host")) ||
+                    (origin != null && !origin.equals("http://" + url.getAuthority()))) {
+                exchange.sendResponseHeaders(403, -1);
+                return;
+            }
+            String path = exchange.getRequestURI().getPath();
+            if (ASSETS.containsKey(path)) {
+                if (!exchange.getRequestMethod().equals("GET")) {
+                    exchange.sendResponseHeaders(405, -1);
+                    return;
+                }
+                try (var in = getClass().getResourceAsStream(path.equals("/") ? "/index.html" : path)) {
+                    if (in == null) exchange.sendResponseHeaders(404, -1);
+                    else reply(exchange, ASSETS.get(path), in.readAllBytes());
+                }
+                return;
+            }
+            String method = switch (path) {
+                case "/state" -> "GET";
+                case "/power", "/paste", "/down", "/up" -> "POST";
+                default -> null;
+            };
+            if (method == null) {
+                exchange.sendResponseHeaders(404, -1);
+                return;
+            }
+            if (!("Bearer " + url.getFragment()).equals(request.getFirst("Authorization"))) {
+                exchange.sendResponseHeaders(403, -1);
+                return;
+            }
+            if (!exchange.getRequestMethod().equals(method)) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+            byte[] body = exchange.getRequestBody().readNBytes(4097);
+            if (body.length > 4096) {
+                exchange.sendResponseHeaders(413, -1);
+                return;
+            }
+            try {
+                String text = UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString();
+                var view = clock.submit(() -> handle(path, text)).get();
+                if (view == null) exchange.sendResponseHeaders(204, -1);
+                else reply(exchange, "application/json", json.toJson(view).getBytes(UTF_8));
+            } catch (CharacterCodingException e) {
+                exchange.sendResponseHeaders(400, -1);
+            } catch (ExecutionException e) {
+                int status = switch (e.getCause()) {
+                    case IllegalArgumentException _ -> 400;
+                    case IllegalStateException _ -> 409;
+                    default -> 500;
+                };
+                exchange.sendResponseHeaders(status, -1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                exchange.sendResponseHeaders(503, -1);
+            }
+        }
+    }
+
+    private static void reply(HttpExchange exchange, String type, byte[] body) throws IOException {
+        exchange.getResponseHeaders().set("Content-Type", type + "; charset=utf-8");
+        exchange.sendResponseHeaders(200, body.length);
+        exchange.getResponseBody().write(body);
+    }
+
+    private record Run(String text, int fg, int bg) {}
+    private record View(String address, Machine.State state, long uptime, String error,
+                        Map<UUID, String> devices, int width, int height, boolean on, List<List<Run>> rows) {}
+
+    private View handle(String path, String text) {
+        switch (path) {
+            case "/power" -> pc.power(text);
+            case "/paste" -> pc.paste(text);
+            case "/down", "/up" -> {
+                String[] parts = text.split(" ", -1);
+                if (parts.length != 2) throw new IllegalArgumentException();
+                int character = Integer.parseInt(parts[0]);
+                int code = Integer.parseInt(parts[1]);
+                if (!Character.isValidCodePoint(character) || character >= 0xd800 && character <= 0xdfff ||
+                        code < 0 || code > 255) throw new IllegalArgumentException();
+                pc.key(path.equals("/down"), character, code);
+            }
+            case "/state" -> {
+                var screen = pc.screen();
+                boolean on = pc.running() && screen.isOn();
+                return new View(pc.address(), pc.state(), pc.uptime(), pc.error(), pc.devices(),
+                        screen.width(), screen.height(), on, on ? rows(screen) : List.of());
+            }
+            default -> throw new IllegalArgumentException();
+        }
+        return null;
+    }
+
+    private static List<List<Run>> rows(TextScreen screen) {
+        var rows = new ArrayList<List<Run>>();
+        for (int y = 1; y <= screen.height(); y++) {
+            var row = new ArrayList<Run>();
+            for (int x = 1; x <= screen.width();) {
+                var cell = screen.cell(x, y);
+                var text = new StringBuilder();
+                while (x <= screen.width()) {
+                    var next = screen.cell(x, y);
+                    if (cell.foreground() != next.foreground() || cell.background() != next.background()) break;
+                    text.appendCodePoint(next.codePoint());
+                    x++;
+                }
+                row.add(new Run(text.toString(), cell.foreground(), cell.background()));
+            }
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    @Override
+    public void close() throws Exception {
+        server.stop(0);
+        clock.shutdown();
+        clock.close();
+        pc.close();
+    }
+}

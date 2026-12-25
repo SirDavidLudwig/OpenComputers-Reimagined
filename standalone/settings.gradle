@@ -1,0 +1,5 @@
+// Allow running the browser host without configuring Minecraft or Loom.
+rootProject.name = 'opencomputers-standalone'
+include 'core', 'core:lua'
+project(':core').projectDir = file('../core')
+project(':core:lua').projectDir = file('../core/lua')

@@ -1,0 +1,27 @@
+plugins {
+    id 'application'
+}
+
+repositories {
+    mavenCentral()
+    maven {
+        url = 'https://maven.squiddev.cc/'
+        content { includeModule 'cc.tweaked', 'cobalt' }
+    }
+}
+
+dependencies {
+    implementation project(':core:lua')
+    implementation 'com.google.code.gson:gson:2.11.0'
+}
+
+application {
+    mainClass = 'li.cil.oc.standalone.Main'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+apply from: '../gradle/junit.gradle'

@@ -1,0 +1,224 @@
+"use strict";
+const el = id => document.getElementById(id);
+const input = el("input");
+const display = el("display");
+const commands = document.querySelectorAll("#commands button");
+const token = location.hash.slice(1);
+const names = {
+  screen:"Screen", gpu:"Graphics card", keyboard:"Keyboard",
+  filesystem:"Hard drive", eeprom:"EEPROM", modem:"Wired modem"
+};
+let active = false, clipboardTimer, inventory = "", previousFrame = "";
+let pending = Promise.resolve();
+
+function toast(message) {
+  clearTimeout(clipboardTimer);
+  el("toast").textContent = message;
+  el("toast").hidden = false;
+  clipboardTimer = setTimeout(() => el("toast").hidden = true, 2300);
+}
+
+async function request(path, body) {
+  const response = await fetch("/" + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {Authorization: "Bearer " + token}, body, signal: AbortSignal.timeout(4000)
+  });
+  if (!response.ok) throw new Error(({
+    403:"Use the full private link printed by the running host.",
+    409:"The computer is off.", 413:"Paste up to 4096 bytes at once."
+  })[response.status] || "Request failed (" + response.status + ").");
+  if (response.status === 200) return response.json();
+}
+
+function send(path, body) {
+  // Preserve key order even when several browser requests could race.
+  pending = pending.then(() => request(path, body)).catch(error => toast(error.message));
+  return pending;
+}
+
+function enable(connected, running) {
+  el("connection").classList.toggle("active", connected);
+  el("connection").lastElementChild.textContent = connected ? "Connected" : "Disconnected";
+  el("power").disabled = !connected;
+  el("restart").disabled = !connected || !running;
+  el("power").lastElementChild.textContent = running ? "Power off" : "Power on";
+  input.disabled = !connected || !running;
+  for (const button of commands) button.disabled = input.disabled;
+  const focus = running && !active;
+  active = connected && running;
+  if (focus && matchMedia("(pointer:fine)").matches) input.focus({preventScroll:true});
+}
+
+function identify(button, name, address) {
+  button.disabled = false;
+  button.textContent = address.slice(0, 8);
+  button.title = "Copy " + name + " address · " + address;
+  button.setAttribute("aria-label", button.title);
+  button.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(address);
+      toast("Address copied");
+    } catch {
+      toast(address);
+    }
+  };
+}
+
+function icon(type) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 20;
+  canvas.setAttribute("aria-hidden", "true");
+  const brush = canvas.getContext("2d");
+  const dark = "#243336", steel = "#929f9e", light = "#dbe4df", mint = "#65e3af", gold = "#f3ba60";
+  function box(x,y,w,h,c) {
+    brush.fillStyle = c;
+    brush.fillRect(x,y,w,h);
+  }
+  switch (type) {
+    case "screen":
+      box(7,14,6,3,dark); box(5,17,10,1,dark); box(1,2,18,13,dark);
+      box(2,3,16,11,steel); box(3,4,14,9,dark); box(5,6,1,1,mint);
+      box(6,7,1,1,mint); box(5,8,1,1,mint); box(8,9,4,1,mint);
+      break;
+    case "keyboard":
+      box(9,2,2,4,dark); box(0,6,20,10,dark); box(1,7,18,7,light);
+      for(let y=8;y<13;y+=2) for(let x=2;x<18;x+=3) box(x,y,2,1,dark);
+      box(5,12,9,1,dark); box(16,8,2,1,"#ba5528");
+      break;
+    case "filesystem":
+      box(3,1,14,18,dark); box(4,2,12,14,steel); box(6,4,8,8,light);
+      box(5,6,10,4,light); box(8,6,4,4,dark); box(9,7,2,2,steel);
+      box(12,10,1,3,dark); box(13,12,1,3,dark); box(5,17,6,1,gold);
+      break;
+    case "eeprom":
+      for(let x=4;x<=16;x+=3){box(x,3,1,14,dark);box(x,4,1,12,gold)}
+      box(2,5,16,10,dark); box(3,6,14,7,"#536265"); box(5,7,10,5,light);
+      box(6,8,7,1,steel); box(6,10,4,1,steel);
+      break;
+    default:
+      box(1,4,18,11,dark); box(2,5,16,9,"#45956c"); box(0,3,2,14,steel);
+      for(let x=6;x<17;x+=2) box(x,15,1,2,gold);
+      if (type === "gpu") {
+        box(4,6,8,7,dark); box(5,7,6,5,steel); box(7,8,2,3,dark);
+        box(13,6,4,3,dark); box(13,10,4,3,dark);
+      } else {
+        box(1,6,7,7,light); box(1,7,5,5,dark); box(2,10,3,1,gold);
+        box(10,7,6,5,dark); box(16,5,2,1,mint);
+      }
+  }
+  return canvas;
+}
+
+function hardware(view) {
+  const key = JSON.stringify(view.devices);
+  if (key === inventory) return;
+  inventory = key;
+  identify(el("address"), "computer", view.address);
+  const addresses = Object.entries(view.devices);
+  el("count").textContent = addresses.length;
+  el("hardware").replaceChildren();
+  for (const [type,name] of Object.entries(names)) {
+    const device = addresses.find(entry => entry[1] === type);
+    if (!device) continue;
+    const li = document.createElement("li");
+    const label = document.createElement("strong");
+    label.textContent = name;
+    const copy = document.createElement("button");
+    copy.className = "copy";
+    identify(copy, name, device[0]);
+    li.append(icon(type), label, copy);
+    el("hardware").append(li);
+  }
+}
+
+function color(rgb) { return "#" + rgb.toString(16).padStart(6,"0"); }
+
+function render(view) {
+  const running = ["SLEEPING","RUNNING"].includes(view.state);
+  enable(true, running);
+  hardware(view);
+  el("resolution").textContent = view.width + " × " + view.height;
+  el("uptime").textContent = [Math.floor(view.uptime/3600),Math.floor(view.uptime/60)%60,view.uptime%60]
+    .map(part => String(part).padStart(2,"0")).join(":");
+  el("status").classList.toggle("active", running);
+  el("status").lastElementChild.textContent = running ? "Running" : view.state === "CRASHED" ? "Crashed" : "Off";
+  el("error").hidden = !view.error;
+  el("error").textContent = view.error;
+  el("overlay").hidden = view.on;
+  el("overlay").textContent = running ? "Screen off" : view.state === "CRASHED" ? "Computer halted" : "Powered off";
+  const frame = JSON.stringify(view.rows);
+  if (frame === previousFrame) return;
+  previousFrame = frame;
+  const rows = view.rows.map(runs => {
+    const row = document.createElement("div");
+    for (const run of runs) {
+      const span = document.createElement("span");
+      span.style.color = color(run.fg);
+      span.style.backgroundColor = color(run.bg);
+      span.style.width = Array.from(run.text).length + "ch";
+      span.textContent = run.text;
+      row.append(span);
+    }
+    return row;
+  });
+  display.replaceChildren(...rows);
+}
+
+async function poll() {
+  try {
+    render(await request("state"));
+  } catch (error) {
+    enable(false, false);
+    el("error").hidden = false;
+    el("error").textContent = error instanceof TypeError ? "Host unavailable. Reconnecting…" : error.message;
+    el("status").classList.remove("active");
+    el("status").lastElementChild.textContent = "Offline";
+  }
+  setTimeout(poll, document.hidden || el("power").disabled ? 1200 : 100);
+}
+
+el("power").onclick = () => send("power", active ? "stop" : "start");
+el("restart").onclick = () => send("power", "restart").then(() => input.focus());
+for (const button of commands) button.onclick = () => {
+  send("paste", button.textContent);
+  input.focus({preventScroll:true});
+};
+document.querySelector(".glass").onclick = () => input.focus({preventScroll:true});
+input.onfocus = () => el("hint").textContent = "Keyboard active";
+input.onblur = () => el("hint").textContent = "Click the screen to type";
+const codes = {Enter:28, NumpadEnter:28, Backspace:14, Space:57, ArrowUp:200, ArrowDown:208,
+  ArrowLeft:203, ArrowRight:205, Delete:211, Home:199, End:207};
+for (const [keys,start] of [["1234567890-=",2],["QWERTYUIOP[]",16],["ASDFGHJKL;'",30],["ZXCVBNM,./",44]]) {
+  Array.from(keys).forEach((char,i) => codes[/[A-Z]/.test(char) ? "Key"+char : "Digit"+char] = start+i);
+}
+const pressed = new Map();
+input.onkeydown = event => {
+  if (event.key === "Escape") { input.blur(); return; }
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.key === "Tab") return;
+  const character = event.key === "Enter" ? 13 : event.key === "Backspace" ? 8 :
+      Array.from(event.key).length === 1 ? event.key.codePointAt(0) : 0;
+  if (!character && !codes[event.code]) return;
+  event.preventDefault();
+  const data = character + " " + (codes[event.code] || 0);
+  pressed.set(event.code, data);
+  send("down", data);
+};
+input.onkeyup = event => {
+  if (!pressed.has(event.code)) return;
+  send("up", pressed.get(event.code));
+  pressed.delete(event.code);
+};
+input.addEventListener("blur", () => {
+  if (active) for (const data of pressed.values()) send("up", data);
+  pressed.clear();
+});
+input.onpaste = event => {
+  event.preventDefault();
+  send("paste", event.clipboardData.getData("text/plain"));
+};
+input.oninput = event => {
+  if (event.isComposing) return;
+  if (input.value) send("paste", input.value);
+  input.value = "";
+};
+poll();
