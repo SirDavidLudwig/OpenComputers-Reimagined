@@ -73,7 +73,12 @@ public record Signal(String name, Arguments arguments) {
         switch (value) {
             case null -> out.writeByte(0);
             case Boolean b -> { out.writeByte(1); out.writeBoolean(b); }
-            case Number n -> { out.writeByte(2); out.writeDouble(n.doubleValue()); }
+            case Double n -> { out.writeByte(2); out.writeDouble(n); }
+            case Byte n -> { out.writeByte(6); out.writeByte(n); }
+            case Short n -> { out.writeByte(7); out.writeShort(n); }
+            case Integer n -> { out.writeByte(8); out.writeInt(n); }
+            case Long n -> { out.writeByte(9); out.writeLong(n); }
+            case Float n -> { out.writeByte(10); out.writeFloat(n); }
             case String s -> {
                 out.writeByte(3);
                 byte[] bytes = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -118,6 +123,11 @@ public record Signal(String name, Arguments arguments) {
                 }
                 yield Map.copyOf(map);
             }
+            case 6 -> in.readByte();
+            case 7 -> in.readShort();
+            case 8 -> in.readInt();
+            case 9 -> in.readLong();
+            case 10 -> in.readFloat();
             default -> throw new IOException("Invalid event argument");
         };
     }

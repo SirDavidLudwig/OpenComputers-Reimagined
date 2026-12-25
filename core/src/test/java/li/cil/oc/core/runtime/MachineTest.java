@@ -33,6 +33,17 @@ class MachineTest {
     }
 
     @Test
+    void signalCodecPreservesTypesAndLargeIntegerKeys() throws Exception {
+        var values = new Object[]{(byte)2, (short)3, 4, Long.MAX_VALUE, 0.25f, 1.25, null, "☃",
+                Map.of(Long.MAX_VALUE, "one", Long.MAX_VALUE-1, "two")};
+        var out = new java.io.ByteArrayOutputStream();
+        Signal.snapshot("mixed", values).write(new java.io.DataOutputStream(out));
+        var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(out.toByteArray()));
+        var signal = Signal.read(in, 192 * 1024);
+        for (int i = 0; i < values.length; i++) assertEquals(values[i], signal.arguments().checkAny(i));
+    }
+
+    @Test
     void signalsAlsoHaveAPerMachineByteLimitReleasedByPollingAndRestart() {
         var hardware = new MachineHardware(MachineHardware.Cpu.ONE, MachineHardware.Ram.K192);
         try (var pc = runtime(context -> () -> new Sleep(1)).createMachine("test", id, hardware)) {
