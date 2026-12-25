@@ -51,7 +51,7 @@ final class CobaltArchitecture implements Architecture {
         this.context = context;
         this.temporaryDisk = temporaryDisk;
         memory = new LuaMemory(state, context.hardware().memoryBytes());
-        instructionsPerTick = (int) (10_000 * context.hardware().cpu().speed);
+        instructionsPerTick = context.hardware().cpu().instructionsPerTick();
         deadline = (long) context.config().yieldTimeoutTicks() * instructionsPerTick;
     }
 
@@ -128,6 +128,7 @@ final class CobaltArchitecture implements Architecture {
         var debug = new LuaTable();
         debug.rawset("traceback", state.globals().rawget("debug").checkTable().rawget("traceback"));
         state.globals().rawset("debug", debug);
+        computer.rawset("processor", LibFunction.createV((s, args) -> lua(LuaArchitecture.processor(context))));
         computer.rawset("tmpAddress", LibFunction.createV((s, args) -> string(temporaryDisk.toString())));
         var os = new LuaTable();
         os.rawset("clock", LibFunction.createV((s, args) -> valueOf(instructions / (20.0 * instructionsPerTick))));

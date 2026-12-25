@@ -5,9 +5,9 @@ import li.cil.oc.core.runtime.ExecutionContext;
 import li.cil.oc.core.runtime.ExecutionResult;
 
 import java.io.IOException;
-import java.util.UUID;
-import java.util.Map;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -31,6 +31,19 @@ public final class LuaArchitecture implements Architecture {
         return engine.restore(data, pending);
     }
     @Override public void close() { engine.close(); }
+
+    static Map<String, String> processor(ExecutionContext context) {
+        var cpu = context.hardware().cpu();
+        String tier = switch (cpu) {
+            case ONE -> "1";
+            case TWO -> "2";
+            case THREE -> "3";
+            case CREATIVE -> "Creative";
+            case NONE -> throw new IllegalStateException("no CPU");
+        };
+        return Map.of("class", "processor", "description", "CPU", "vendor", "MightyPirates GmbH & Co. KG",
+                "product", "FlexiArch " + tier + " Processor", "clock", Integer.toString((int)(cpu.speed * 1000)));
+    }
 
     static long resultSize(Object value) {
         return switch (value) {

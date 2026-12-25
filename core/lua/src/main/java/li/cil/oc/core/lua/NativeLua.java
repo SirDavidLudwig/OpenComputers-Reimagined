@@ -66,7 +66,7 @@ final class NativeLua implements Architecture {
         this.context = context;
         this.tmp = tmp;
         limit = context.hardware().memoryBytes();
-        slice = (int) (10_000 * context.hardware().cpu().speed);
+        slice = context.hardware().cpu().instructionsPerTick();
         deadline = (long) context.config().yieldTimeoutTicks() * slice;
     }
 
@@ -189,6 +189,7 @@ final class NativeLua implements Architecture {
                 yield Math.min(limit, (int)(state.getFreeMemory() / ramScale));
             }
             case "address" -> context.address().toString();
+            case "processor" -> LuaArchitecture.processor(context);
             case "tmpAddress" -> tmp.toString();
             case "uptime" -> context.uptimeTicks() / 20.0;
             case "time" -> runner.onOwner(context::worldTime) / 20;

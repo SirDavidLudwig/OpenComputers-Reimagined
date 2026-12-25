@@ -444,6 +444,26 @@ class LuaLimitsTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void openOSReportsProcessorTierAndClockWithoutSpendingAComponentSlot(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
+        temporaryDisk = UUID.randomUUID();
+        for (var cpu : java.util.List.of(ONE,TWO,THREE,CREATIVE)) {
+            int clock = switch (cpu) { case ONE -> 500; case TWO -> 1000; default -> 1500; };
+            String tier = cpu == CREATIVE ? "Creative" : Integer.toString(clock / 500);
+            try (var pc = boot(new MachineHardware(cpu, K512), """
+                    local info = computer.getDeviceInfo()
+                    local cpu = assert(info[computer.address()])
+                    assert(cpu.class == "processor" and cpu.description == "CPU")
+                    assert(cpu.product == "FlexiArch %s Processor" and cpu.clock == "%d")
+                    assert(info[...].class == "eeprom" and not component.type(computer.address()))
+                    """.formatted(tier, clock))) {
+                stopped(pc, 12);
+            }
+        }
+    }
+
     @Test
     void pureNativeComputationStopsInsideTheLoopAfterOneBudgetPerTick() throws Exception {
         nativeEngine = true;

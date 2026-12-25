@@ -12,8 +12,10 @@ function computer.getProgramLocations() return {} end
 function computer.addUser() return nil, "user management unavailable" end
 function computer.removeUser() return false end
 function computer.beep() return false end
+local processor = computer.processor
+computer.processor = nil
 function computer.getDeviceInfo()
-  local devices = {}
+  local devices = {[computer.address()] = processor()}
   for id, kind in component.list() do
     devices[id] = {class=kind, description=kind, product=kind, vendor="OpenComputers"}
   end

@@ -13,6 +13,8 @@ public record MachineHardware(Cpu cpu, List<Ram> memory) {
         public final int maxComponents;
         public final double speed;
 
+        public int instructionsPerTick() { return (int) (10_000 * speed); }
+
         Cpu(int maxComponents, double speed) {
             this.maxComponents = maxComponents;
             this.speed = speed;
