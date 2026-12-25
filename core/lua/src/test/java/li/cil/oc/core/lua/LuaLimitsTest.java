@@ -373,6 +373,18 @@ class LuaLimitsTest {
     }
 
     @Test
+    void replacingGuestErrorDoesNotDisableTheNativeWatchdog() throws Exception {
+        nativeEngine = true;
+        runtime = runtime(new ComputerConfig(1, 256, 1));
+        try (var pc = boot(MachineHardware.DEFAULT,
+                "error = function() end; for i = 1, 250000 do end")) {
+            run(pc, 80);
+            assertEquals(CRASHED, pc.state());
+            assertTrue(pc.lastError().getMessage().contains("too long without yielding"));
+        }
+    }
+
+    @Test
     void nativeAllocatorScales64BitOverheadWithoutChangingInstalledRam() throws Exception {
         nativeEngine = true;
         int expected = "64".equals(System.getProperty("sun.arch.data.model")) ? 50000 : 90000;

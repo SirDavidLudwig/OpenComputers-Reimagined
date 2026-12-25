@@ -2,12 +2,12 @@
 local host, boot, environment, secret, seed = ...
 eris.settings("spkey", secret)
 local setmeta, getmeta = debug.setmetatable, getmetatable
-local sethook, traceback = debug.sethook, debug.traceback
+local sethook, traceback, raise = debug.sethook, debug.traceback, error
 local function deadline()
   local status = host("count")
   if status > 0 then
     if status == 2 then sethook(deadline, "", 1) end
-    error("too long without yielding", 0)
+    raise("too long without yielding", 0)
   end
 end
 local function watch(thread) sethook(thread, deadline, "", 250) end
