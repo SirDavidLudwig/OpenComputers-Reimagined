@@ -7,6 +7,27 @@ import java.util.Map;
 import java.util.Objects;
 
 public record Signal(String name, Arguments arguments) {
+    /** Logical payload size including each copy of a binary string in a flat table. */
+    public long sizeBytes() {
+        long size = sizeOf(name);
+        for (int i = 0; i < arguments.count(); i++) {
+            var arg = arguments.checkAny(i);
+            if (arg instanceof Map<?, ?> table) {
+                size += 40;
+                for (var item : table.entrySet()) size += 8 + sizeOf(item.getKey()) + sizeOf(item.getValue());
+            } else size += sizeOf(arg);
+        }
+        return size;
+    }
+
+    private static long sizeOf(Object value) {
+        return switch (value) {
+            case String text -> 16L + text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            case byte[] bytes -> 16L + bytes.length;
+            case null, default -> 8L;
+        };
+    }
+
     static Signal snapshot(String name, Object[] values) {
         Object[] copy = new Object[values.length];
         for (int i = 0; i < values.length; i++) {

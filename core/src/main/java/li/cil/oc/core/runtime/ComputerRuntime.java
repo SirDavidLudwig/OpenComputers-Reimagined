@@ -50,7 +50,7 @@ public final class ComputerRuntime {
 
     public Architecture openArchitecture(String name, UUID computer, CallContext caller) throws Exception {
         var factory = factory(name);
-        var context = new ExecutionContext(host, computer, name, caller);
+        var context = new ExecutionContext(host, computer, name, caller, config);
         return Objects.requireNonNull(factory.open(context), "Architecture factory returned null");
     }
 

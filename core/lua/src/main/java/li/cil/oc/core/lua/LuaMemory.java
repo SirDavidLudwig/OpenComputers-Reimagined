@@ -73,7 +73,7 @@ final class LuaMemory {
     }
 
     // Recount live objects on pressure, so discarded temporary results can be reused immediately.
-    private void reserve(long size) throws LuaError {
+    void reserve(long size) throws LuaError {
         if (size < 0 || size > limit || (size > available && size > free())) throw new LuaError("not enough memory");
         available -= size;
     }

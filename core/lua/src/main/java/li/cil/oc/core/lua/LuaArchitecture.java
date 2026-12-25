@@ -171,6 +171,7 @@ public final class LuaArchitecture implements Architecture {
             waiting = false;
             var signal = context.pollSignal();
             if (signal != null) {
+                memory.reserve(signal.sizeBytes());
                 var args = signal.arguments();
                 var values = new LuaValue[1 + args.count()];
                 values[0] = string(signal.name());
@@ -239,7 +240,14 @@ public final class LuaArchitecture implements Architecture {
         return new String(bytes(value.checkLuaString()), UTF_8);
     }
 
-    private static Object[] arguments(Varargs args) throws LuaError {
+    private static long copyCost(LuaValue value) {
+        return value instanceof LuaString s ? 16L + s.length() : 8L;
+    }
+
+    private Object[] arguments(Varargs args) throws LuaError {
+        // Repeated references are cheap inside Lua but each binary argument becomes a separate host copy.
+        long remaining = context.hardware().memoryBytes();
+        if (8L * args.count() > remaining) throw new LuaError("not enough memory");
         Object[] result = new Object[args.count()];
         for (int i = 0; i < result.length; i++) {
             var value = args.arg(i + 1);
@@ -250,10 +258,14 @@ public final class LuaArchitecture implements Architecture {
                     var entry = table.next(key);
                     key = entry.first();
                     if (key.isNil()) break;
+                    remaining -= 8 + copyCost(key) + copyCost(entry.arg(2));
+                    if (remaining < 0) throw new LuaError("not enough memory");
                     entries.put(scalar(key), scalar(entry.arg(2)));
                 }
                 result[i] = entries;
             } else {
+                remaining -= copyCost(value);
+                if (remaining < 0) throw new LuaError("not enough memory");
                 result[i] = scalar(value);
             }
         }

@@ -33,6 +33,32 @@ class MachineTest {
     }
 
     @Test
+    void signalsAlsoHaveAPerMachineByteLimitReleasedByPollingAndRestart() {
+        var hardware = new MachineHardware(MachineHardware.Cpu.ONE, MachineHardware.Ram.K192);
+        try (var pc = runtime(context -> () -> new Sleep(1)).createMachine("test", id, hardware)) {
+            pc.start();
+            var data = new byte[100000];
+            assertTrue(pc.signal("packet", Map.of("data", data)));
+            assertFalse(pc.signal("overflow", data));
+            assertEquals("packet", boots.getFirst().pollSignal().name());
+            assertTrue(pc.signal("more", data));
+            pc.stop();
+            assertTrue(pc.start());
+            assertFalse(pc.signal("oversized", "x".repeat(200000)));
+            assertTrue(pc.signal("after", data));
+            assertEquals("after", boots.getLast().pollSignal().name());
+        }
+    }
+
+    @Test
+    void unmanagedEnginesSeeTheirOwnRuntimeSettings() throws Exception {
+        var runtime = runtime(context -> () -> new Sleep(0));
+        try (var raw = runtime.openArchitecture("test", id, (name, args) -> false)) {
+            assertSame(runtime.config(), boots.getFirst().config());
+        }
+    }
+
+    @Test
     void drivesOneStepPerTickAndReleasesTheAddressOnlyOnClose() {
         var runtime = runtime(context -> new Architecture() {
             public ExecutionResult resume() {

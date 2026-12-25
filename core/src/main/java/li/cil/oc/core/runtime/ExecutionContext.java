@@ -28,9 +28,11 @@ public final class ExecutionContext implements CallContext {
     private boolean hostCall;
     private double budget;
     private long uptimeTicks;
+    private final int signalLimit;
+    private long queuedBytes;
 
-    ExecutionContext(RuntimeHost host, UUID computer, String architecture, CallContext caller) {
-        this(host, computer, architecture, Objects.requireNonNull(caller), null, ComputerConfig.DEFAULT, MachineHardware.DEFAULT);
+    ExecutionContext(RuntimeHost host, UUID computer, String architecture, CallContext caller, ComputerConfig config) {
+        this(host, computer, architecture, Objects.requireNonNull(caller), null, config, MachineHardware.DEFAULT);
     }
 
     ExecutionContext(RuntimeHost host, UUID computer, String architecture, CallContext caller,
@@ -39,6 +41,7 @@ public final class ExecutionContext implements CallContext {
         this.config = config;
         this.hardware = hardware;
         callBudget = hardware.callBudget();
+        signalLimit = hardware.memoryBytes();
         this.host = host;
         this.computer = Objects.requireNonNull(computer);
         this.architecture = architecture;
@@ -74,6 +77,7 @@ public final class ExecutionContext implements CallContext {
     synchronized void close() {
         closed = true;
         signals.clear();
+        queuedBytes = 0;
     }
 
     void beginTick(boolean hostCall) {
@@ -109,7 +113,12 @@ public final class ExecutionContext implements CallContext {
     }
 
     private synchronized boolean enqueue(String name, Object[] args) {
-        return !closed && signals.size() < config.maxSignalQueueSize() && signals.offer(Signal.snapshot(name, args));
+        if (closed || signals.size() >= config.maxSignalQueueSize()) return false;
+        var signal = Signal.snapshot(name, args);
+        long size = signal.sizeBytes();
+        if (size > signalLimit - queuedBytes) return false;
+        queuedBytes += size;
+        return signals.offer(signal);
     }
 
     synchronized boolean hasSignals() {
@@ -118,7 +127,9 @@ public final class ExecutionContext implements CallContext {
 
     /** Returns null when no events are pending. */
     public synchronized Signal pollSignal() {
-        return signals.poll();
+        var signal = signals.poll();
+        if (signal != null) queuedBytes -= signal.sizeBytes();
+        return signal;
     }
 
     @Override

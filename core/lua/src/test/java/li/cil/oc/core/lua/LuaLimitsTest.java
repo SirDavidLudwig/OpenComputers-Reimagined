@@ -57,6 +57,40 @@ class LuaLimitsTest {
     }
 
     @Test
+    void oversizedCopiesCannotEscapeThroughSignalsOrComponentArguments() throws Exception {
+        try (var pc = boot(new MachineHardware(TWO, K192), """
+                local value = string.rep("x", 60000)
+                local payload = {value, value, value, value}
+                local ok, result = pcall(computer.pushSignal, "bad", payload)
+                assert(not ok or not result)
+                local chip = component.proxy(...)
+                local ok, reason = pcall(chip.get, payload)
+                assert(not ok and reason:find("not enough memory"))
+                assert(computer.pushSignal("ok", 42))
+                local name, n = computer.pullSignal(0)
+                assert(name == "ok" and n == 42)
+                """)) {
+            stopped(pc, 20);
+        }
+    }
+
+    @Test
+    void signalsMustFitTheRemainingGuestMemory() throws Exception {
+        try (var pc = boot(new MachineHardware(ONE, K192), """
+                local s = string.rep("s", 120000)
+                local name, bytes = computer.pullSignal()
+                assert(#s + #bytes == 240000)
+                """)) {
+            run(pc, 10);
+            assertEquals(SLEEPING, pc.state());
+            assertTrue(pc.signal("large", new byte[120000]));
+            run(pc, 10);
+            assertEquals(CRASHED, pc.state());
+            assertTrue(pc.lastError().getMessage().contains("not enough memory"));
+        }
+    }
+
+    @Test
     void bulkLibraryOperationsCannotBypassCapacity() throws Exception {
         exhausted("local t = table.create(30000)");
         exhausted("local t = string.pack('c200000', '')");
