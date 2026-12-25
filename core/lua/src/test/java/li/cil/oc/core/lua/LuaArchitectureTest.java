@@ -2,6 +2,9 @@ package li.cil.oc.core.lua;
 
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.device.Eeprom;
+import li.cil.oc.core.device.GraphicsCard;
+import li.cil.oc.core.device.TextScreen;
+import li.cil.oc.core.device.Keyboard;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.network.Visibility;
 import li.cil.oc.core.runtime.ComputerRuntime;
@@ -166,5 +169,36 @@ class LuaArchitectureTest {
                 assert(not pcall(computer.pullSignal, {}))
                 """);
         runUntil(STOPPED);
+    }
+
+    @Test
+    void writesKeyboardInputToTheBoundScreen() throws Exception {
+        var screen = new TextScreen(20, 4);
+        attach(new Component<>(TextScreen.TYPE, screen));
+        attach(new Component<>(GraphicsCard.TYPE, new GraphicsCard()));
+        var node = runtime.network().addNode(Visibility.NETWORK);
+        var keyboard = new Keyboard(node);
+        node.attach(new Component<>(Keyboard.TYPE, keyboard), Visibility.NETWORK);
+        machine.node().connect(node);
+        boot("""
+                local gpu = component.proxy(next(component.list("gpu")))
+                assert(gpu.bind(next(component.list("screen"))))
+                gpu.set(1, 1, "Ready")
+                local name, address, char, key = computer.pullSignal()
+                assert(name == "key_down" and address == next(component.list("keyboard")) and key == 30)
+                gpu.set(1, 2, utf8.char(char))
+                local up = computer.pullSignal()
+                assert(up == "key_up")
+                local event, _, text = computer.pullSignal()
+                assert(event == "clipboard")
+                gpu.set(2, 2, text)
+                """);
+        runUntil(SLEEPING);
+        assertEquals("Ready", screen.line(1).stripTrailing());
+        keyboard.keyDown(65, 30);
+        keyboard.keyUp(65, 30);
+        keyboard.paste("BC");
+        runUntil(STOPPED);
+        assertEquals("ABC", screen.line(2).stripTrailing());
     }
 }

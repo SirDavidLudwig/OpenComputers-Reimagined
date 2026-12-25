@@ -1,0 +1,111 @@
+package li.cil.oc.core.device;
+
+import li.cil.oc.core.component.Callback;
+import li.cil.oc.core.component.ComponentType;
+
+import java.util.Arrays;
+import java.util.Map;
+
+/** One-based screen coordinates. Each Unicode code point occupies one cell. */
+public final class TextScreen {
+    public record Cell(int codePoint, int foreground, int background) {}
+
+    public static final ComponentType<TextScreen> TYPE = new ComponentType<>("screen", Map.of(
+            "isOn", new Callback<>("Power state", (s,c,a) -> new Object[]{s.on}),
+            "turnOn", new Callback<>("Enable display", (s,c,a) -> new Object[]{s.power(true)}),
+            "turnOff", new Callback<>("Disable display", (s,c,a) -> new Object[]{s.power(false)})
+    ));
+
+    final int maxWidth;
+    final int maxHeight;
+    int width;
+    int height;
+    int foreground = 0xffffff;
+    int background;
+    private Cell[] cells;
+    private boolean on = true;
+
+    public TextScreen(int width, int height) {
+        if (width < 1 || height < 1 || (long) width * height > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("invalid screen size");
+        }
+        maxWidth = width;
+        maxHeight = height;
+        resize(width, height);
+    }
+
+    public int width() { return width; }
+    public int height() { return height; }
+    public boolean isOn() { return on; }
+
+    private boolean power(boolean value) {
+        boolean changed = value != on;
+        on = value;
+        return changed;
+    }
+
+    public Cell cell(int x, int y) {
+        if (!inside(x, y)) throw new IllegalArgumentException("position outside screen");
+        return cells[index(x, y)];
+    }
+
+    public String line(int y) {
+        var result = new StringBuilder(width);
+        for (int x = 1; x <= width; x++) result.appendCodePoint(cell(x, y).codePoint());
+        return result.toString();
+    }
+
+    private int index(int x, int y) { return (y - 1) * width + x - 1; }
+    private boolean inside(long x, long y) { return x >= 1 && x <= width && y >= 1 && y <= height; }
+
+    boolean resize(int w, int h) {
+        if (w < 1 || h < 1 || w > maxWidth || h > maxHeight) throw new IllegalArgumentException("invalid resolution");
+        if (w == width && h == height) return false;
+        var next = new Cell[w * h];
+        Arrays.fill(next, new Cell(' ', foreground, background));
+        for (int y = 0; y < Math.min(height, h); y++) {
+            System.arraycopy(cells, y * width, next, y * w, Math.min(w, width));
+        }
+        width = w;
+        height = h;
+        cells = next;
+        return true;
+    }
+
+    void set(long x, long y, String text, boolean vertical) {
+        for (int i = 0; i < text.length() && x <= width && y <= height;) {
+            int cp = text.codePointAt(i);
+            if (inside(x, y)) cells[index((int) x, (int) y)] = new Cell(cp, foreground, background);
+            i += Character.charCount(cp);
+            if (vertical) y++;
+            else x++;
+        }
+    }
+
+    void fill(int x, int y, int w, int h, String text) {
+        if (text.codePointCount(0, text.length()) != 1) throw new IllegalArgumentException("expected one character");
+        var cell = new Cell(text.codePointAt(0), foreground, background);
+        for (int row = Math.max(1, y); row <= height && row < (long) y + h; row++) {
+            for (int col = Math.max(1, x); col <= width && col < (long) x + w; col++) {
+                cells[index(col, row)] = cell;
+            }
+        }
+    }
+
+    void copy(int x, int y, int w, int h, long dx, long dy) {
+        // Walk against the direction of travel so overlapping cells retain their original contents.
+        int left = Math.max(1, x);
+        int top = Math.max(1, y);
+        long right = Math.min(width, (long) x + w - 1);
+        long bottom = Math.min(height, (long) y + h - 1);
+        for (long row = top; row <= bottom; row++) {
+            long sy = dy > 0 ? bottom - row + top : row;
+            for (long col = left; col <= right; col++) {
+                long sx = dx > 0 ? right - col + left : col;
+                if (inside(sx + dx, sy + dy)) {
+                    cells[index((int) (sx + dx), (int) (sy + dy))] = cells[index((int) sx, (int) sy)];
+                }
+            }
+        }
+    }
+}

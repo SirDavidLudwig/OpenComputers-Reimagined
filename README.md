@@ -122,6 +122,12 @@ Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a fac
 - The in-memory disk charges 512 bytes per file or directory plus file contents. It uses slash paths, 16 numeric handles per caller and reads of up to 2048 bytes. Directory listings are sorted, with a trailing slash on directories. Removing a tree with open handles or replacing a destination by rename is refused. Machines release handles on shutdown. Raw callers must close them explicitly.
 - Both devices currently live in memory. The host owns their lifetime separately from architecture snapshots.
 
+## Virtual display and input
+
+Install a `GraphicsCard` and a `TextScreen(width, height)` on separate nodes using their `TYPE` contracts. Firmware binds the GPU to a visible screen address. Each operation checks the caller's current view. The host reads `isOn()`, `width()`, `height()`, `line(y)` and `cell(x, y)` on the host thread. Coordinates start at one. The display uses one cell per Unicode code point and 24-bit RGB, without palettes or off-screen buffers. Resizing preserves the overlapping area.
+
+For keyboard input, create a node, construct `new Keyboard(node)` and attach a `Component<>(Keyboard.TYPE, keyboard)` to that node. Call `keyDown(character, keyCode)`, `keyUp(character, keyCode)` or `paste(text)` on the host thread. Each event starts with the emitting device address. The host translates native keys and authorizes input. The [Lua integration tests](core/lua/src/test/java/li/cil/oc/core/lua/LuaArchitectureTest.java) show the wiring and firmware.
+
 ## Standalone Lua
 
 The optional `core/lua` Java library depends on the base core and Cobalt 0.9.10. The loader skeletons bundle the base core only. For a standalone host, include the Lua module with its runtime dependencies and register `.architecture("lua", LuaArchitecture::new)`. Run `./gradlew -p core test` for both suites or `./gradlew -p core :test` for the base alone.

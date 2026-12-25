@@ -12,6 +12,9 @@ public final class Component<T> {
         this.device = Objects.requireNonNull(device);
     }
 
+    /** Trusted host access only. Guest dispatch is limited to the callbacks on type(). */
+    public T device() { return device; }
+
     public ComponentType<T> type() {
         return type;
     }

@@ -222,6 +222,30 @@ public final class ComponentNetwork {
             return nodes.get(address).component;
         }
 
+        /** Resolve a device for another trusted component, rechecking visibility on every call. */
+        public Object device(UUID address) {
+            return components().containsKey(address) ? nodes.get(address).component.device() : null;
+        }
+
+        /** Deliver an event with this device's address prepended to its arguments. */
+        public void emit(String name, Object... args) {
+            checkActive();
+            if (component == null) throw new IllegalStateException("No component attached");
+            Objects.requireNonNull(name);
+            Object[] event = new Object[args.length + 1];
+            event[0] = address.toString();
+            System.arraycopy(args, 0, event, 1, args.length);
+            for (var target : connected()) {
+                if (!target.visible.containsKey(address)) continue;
+                signals.add(() -> {
+                    if (nodes.get(address) == this && target.visible.containsKey(address)) {
+                        target.caller.signal(name, event.clone());
+                    }
+                });
+            }
+            dispatchSignals();
+        }
+
         public ComponentType<?> type(UUID address) {
             return resolve(address).type();
         }

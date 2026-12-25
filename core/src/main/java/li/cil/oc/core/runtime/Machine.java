@@ -40,6 +40,11 @@ public final class Machine implements CallContext, AutoCloseable {
     public Exception lastError() { return lastError; }
 
     @Override
+    public Object device(UUID address) {
+        return state == State.CLOSED ? null : node.device(address);
+    }
+
+    @Override
     public boolean signal(String name, Object... args) {
         var current = context;
         return current != null && current.signal(name, args);

@@ -270,4 +270,28 @@ class ComponentNetworkTest {
     private static List<Object> removed(UUID id) {
         return List.of("component_removed", id.toString(), "counter");
     }
+
+    @Test
+    void deviceEventsAndHostAccessFollowTheLiveComputerView() {
+        var cable = network.addNode(NONE);
+        computer.connect(cable);
+        cable.connect(device);
+        assertThrows(IllegalStateException.class, () -> device.emit("hidden", 1));
+        device.attach(new Component<>(TYPE, state), NEIGHBORS);
+        device.emit("hidden", 2);
+        assertNull(computer.device(DEVICE));
+        assertTrue(events.isEmpty());
+        computer.connect(device);
+        assertSame(state, computer.device(DEVICE));
+        events.clear();
+        device.emit("key_down", 65, 42);
+        assertEquals(List.of(List.of("key_down", DEVICE.toString(), 65)), events);
+        computer.disconnect(device);
+        events.clear();
+        device.emit("hidden", 3);
+        assertNull(computer.device(DEVICE));
+        assertTrue(events.isEmpty());
+        device.remove();
+        assertThrows(IllegalStateException.class, () -> device.emit("stale", 1));
+    }
 }
