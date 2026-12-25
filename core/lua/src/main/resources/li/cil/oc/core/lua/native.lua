@@ -28,9 +28,10 @@ permanent("host",host)
 permanent("ipairs_iter",ipairs({}))
 permanent("utf8_iter",utf8.codes(""))
 local pack, unpack = table.pack, table.unpack
-local resume, status = coroutine.resume, coroutine.status
+local resume, status, gethook = coroutine.resume, coroutine.status, debug.gethook
 function coroutine.resume(thread, ...)
-  if status(thread) == "suspended" then watch(thread) end
+  -- Reinstall only after creation or Eris restore. Resetting the hook drops partial slices.
+  if status(thread) == "suspended" and not gethook(thread) then watch(thread) end
   return resume(thread, ...)
 end
 local rawload = load

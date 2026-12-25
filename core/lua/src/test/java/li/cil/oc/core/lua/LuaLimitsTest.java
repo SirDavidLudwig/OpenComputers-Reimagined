@@ -28,6 +28,7 @@ class LuaLimitsTest {
     private final Thread owner = Thread.currentThread();
     private int timeReads;
     private boolean nativeEngine;
+    private NativeLua nativeCpu;
     private ComputerRuntime runtime = runtime(ComputerConfig.DEFAULT);
 
     private ComputerRuntime runtime(ComputerConfig config) {
@@ -38,7 +39,7 @@ class LuaLimitsTest {
             }
             public Optional<byte[]> load(UUID computer, String architecture) { return Optional.empty(); }
             public void save(UUID computer, String architecture, byte[] data) { fail(); }
-        }).config(config).architecture("lua", context -> nativeEngine ? new NativeLua(context, temporaryDisk) : new CobaltArchitecture(context, temporaryDisk)).build();
+        }).config(config).architecture("lua", context -> nativeEngine ? (nativeCpu = new NativeLua(context, temporaryDisk)) : new CobaltArchitecture(context, temporaryDisk)).build();
     }
 
     private Machine boot(MachineHardware hardware, String source) throws Exception {
@@ -407,6 +408,58 @@ class LuaLimitsTest {
             assertTrue(pc.signal("external"));
             stopped(pc, 50);
             assertEquals(1, timeReads);
+        }
+    }
+
+    @Test
+    void sleepingMachinesReleaseTheirNativeWorkerAndWakeOnInput() throws Exception {
+        nativeEngine = true;
+        var existing = Thread.getAllStackTraces().keySet();
+        try (var pc = boot(MachineHardware.DEFAULT, "assert(computer.pullSignal() == 'wake')")) {
+            run(pc, 5);
+            assertEquals(SLEEPING, pc.state());
+            assertTrue(Thread.getAllStackTraces().keySet().stream()
+                    .noneMatch(t -> t.getName().equals("OpenComputers Lua") && !existing.contains(t)));
+            assertTrue(pc.signal("wake"));
+            stopped(pc, 3);
+        }
+    }
+
+    @Test
+    void smallChildResumesStillConsumeTheirShareOfTheNativeBudget() throws Exception {
+        nativeEngine = true;
+        try (var pc = boot(new MachineHardware(ONE, K512), """
+                local c = coroutine.create(function()
+                  local total = 0
+                  for j=1,1000 do
+                    for i=1,100 do total = total + i end
+                    coroutine.yield()
+                  end
+                end)
+                for j=1,1000 do assert(coroutine.resume(c)) end
+                """)) {
+            int ticks = run(pc, 100);
+            assertEquals(STOPPED, pc.state());
+            assertTrue(ticks >= 40, "200,000 child instructions finished in " + ticks + " ticks");
+        }
+    }
+
+    @Test
+    void pureNativeComputationStopsInsideTheLoopAfterOneBudgetPerTick() throws Exception {
+        nativeEngine = true;
+        for (var cpu : java.util.List.of(ONE, TWO, THREE, CREATIVE)) {
+            try (var pc = boot(new MachineHardware(cpu, K512), "while true do end")) {
+                run(pc, 2);
+                assertEquals(0, nativeCpu.cpuTime());
+                for (int i=1; i<=4; i++) {
+                    pc.tick();
+                    assertEquals(i/20.0, nativeCpu.cpuTime(), 0.00001, cpu.name());
+                }
+                pc.stop();
+                assertTrue(pc.start());
+                run(pc,3);
+                assertEquals(0.05, nativeCpu.cpuTime(), 0.00001);
+            }
         }
     }
 

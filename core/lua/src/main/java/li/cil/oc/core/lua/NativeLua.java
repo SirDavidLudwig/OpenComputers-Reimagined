@@ -6,8 +6,9 @@ import li.cil.oc.core.runtime.ExecutionResult;
 import li.cil.repack.com.naef.jnlua.LuaState;
 import li.cil.repack.com.naef.jnlua.LuaStateFiveThree;
 
-import java.io.IOException;
 import li.cil.oc.core.device.DeviceImage;
+
+import java.io.IOException;
 import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,6 +54,8 @@ final class NativeLua implements Architecture {
     private final int slice;
     private final long deadline;
     private LuaState lua;
+    private NativeSlices runner;
+    private boolean checkpointing;
     private long instructions, sinceYield, debt;
     private boolean waiting;
     private String failure;
@@ -104,6 +107,17 @@ final class NativeLua implements Architecture {
     private static final int FORMAT = 0x45525301;
 
     @Override public byte[] snapshot() throws IOException {
+        // Eris requires a Lua yield, not a suspended Java hook. Finish only to the next
+        // request and carry its remaining cost forward before allowing host effects.
+        if (runner != null && runner.paused()) {
+            checkpointing = true;
+            try {
+                runner.advance();
+                debt = Math.max(1, debt);
+            } finally {
+                checkpointing = false;
+            }
+        }
         return DeviceImage.encode(FORMAT, out -> {
             out.writeUTF(tmp == null ? "" : tmp.toString());
             out.writeBoolean(lua != null);
@@ -154,15 +168,21 @@ final class NativeLua implements Architecture {
         return pending ? this::invoke : null;
     }
 
+    double cpuTime() { return instructions / (20.0 * slice); }
+
     private int host(LuaState state) {
         Object result = switch (state.toString(1)) {
             case "count" -> {
                 instructions += 250;
                 debt += 250;
                 sinceYield += 250;
+                if (!checkpointing && debt >= slice) {
+                    debt -= slice;
+                    if (!runner.pause()) yield 2;
+                }
                 yield sinceYield >= deadline + 10L * slice ? 2 : sinceYield == deadline ? 1 : 0;
             }
-            case "sliceDue" -> debt >= slice;
+            case "sliceDue" -> checkpointing;
             case "totalMemory" -> limit;
             case "freeMemory" -> {
                 state.gc(LuaState.GcAction.COLLECT, 0);
@@ -171,8 +191,8 @@ final class NativeLua implements Architecture {
             case "address" -> context.address().toString();
             case "tmpAddress" -> tmp.toString();
             case "uptime" -> context.uptimeTicks() / 20.0;
-            case "time" -> context.worldTime() / 20;
-            case "clock" -> instructions / (20.0 * slice);
+            case "time" -> runner.onOwner(context::worldTime) / 20;
+            case "clock" -> cpuTime();
             case "calendar" -> {
                 var d = java.time.LocalDateTime.ofEpochSecond(state.checkInteger(2), 0, java.time.ZoneOffset.UTC);
                 yield Map.of("year", d.getYear(), "month", d.getMonthValue(), "day", d.getDayOfMonth(),
@@ -185,24 +205,29 @@ final class NativeLua implements Architecture {
             case "list" -> {
                 String filter = state.isNoneOrNil(2) ? "" : text(2);
                 var devices = new LinkedHashMap<String, String>();
-                context.components().forEach((id, type) -> {
+                runner.onOwner(context::components).forEach((id, type) -> {
                     if (state.toBoolean(3) ? type.equals(filter) : type.contains(filter)) devices.put(id.toString(), type);
                 });
                 yield devices;
             }
             case "methods" -> {
                 var methods = new LinkedHashMap<String, Boolean>();
-                context.type(UUID.fromString(text(2))).methods().forEach((name, cb) -> methods.put(name, cb.direct()));
+                typeOnOwner().methods().forEach((name, cb) -> methods.put(name, cb.direct()));
                 yield methods;
             }
             case "doc" -> {
-                var method = context.type(UUID.fromString(text(2))).methods().get(text(3));
+                var method = typeOnOwner().methods().get(text(3));
                 yield method == null ? null : method.doc();
             }
             default -> throw new IllegalArgumentException("invalid operation");
         };
         push(result);
         return 1;
+    }
+
+    private li.cil.oc.core.component.ComponentType<?> typeOnOwner() {
+        var id = UUID.fromString(text(2));
+        return runner.onOwner(() -> context.type(id));
     }
 
     private String text(int i) { return new String(lua.checkByteArray(i), UTF_8); }
@@ -281,9 +306,17 @@ final class NativeLua implements Architecture {
         return true;
     }
 
+    private void runLua() {
+        try {
+            lua.resume(1, lua.getTop() - 1);
+        } catch (RuntimeException error) {
+            failure = error.getMessage() == null ? "Lua execution failed" : error.getMessage();
+        }
+    }
+
     @Override public ExecutionResult resume() {
         if (lua == null) return (ExecutionResult.HostCall) this::boot;
-        boolean run = debt == 0;
+        boolean run = debt == 0 || (runner != null && runner.paused());
         if (waiting) {
             waiting = false;
             var signal = context.pollSignal();
@@ -295,13 +328,11 @@ final class NativeLua implements Architecture {
         }
         while (true) {
             if (run) {
-                try {
-                    lua.resume(1, lua.getTop() - 1);
-                } catch (RuntimeException error) {
-                    failure = error.getMessage() == null ? "Lua execution failed" : error.getMessage();
-                }
+                if (runner == null) runner = new NativeSlices(this::runLua);
+                runner.advance();
+                if (runner.paused()) return new ExecutionResult.Sleep(0);
             }
-            // Lua hooks cannot yield through a C call. Charge work before exposing the next request.
+            // Only restored or checkpointed workloads can still have work charged in advance.
             if (debt > slice) {
                 debt -= slice;
                 return new ExecutionResult.Sleep(0);
@@ -326,6 +357,7 @@ final class NativeLua implements Architecture {
                     double seconds = lua.isNoneOrNil(3) ? Double.POSITIVE_INFINITY : lua.checkNumber(3);
                     lua.setTop(1);
                     waiting = true;
+                    if (seconds > 0) releaseWorker();
                     sinceYield = debt = 0;
                     return new ExecutionResult.Sleep((int) Math.ceil(seconds * 20));
                 }
@@ -341,5 +373,13 @@ final class NativeLua implements Architecture {
         }
     }
 
-    @Override public void close() { if (lua != null) lua.close(); }
+    private void releaseWorker() {
+        if (runner != null) runner.close();
+        runner = null;
+    }
+
+    @Override public void close() {
+        releaseWorker();
+        if (lua != null) lua.close();
+    }
 }
