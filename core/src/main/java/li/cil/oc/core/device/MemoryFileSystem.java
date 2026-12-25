@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Map.entry;
 
 /** A host-thread disk. Paths are always relative to its root and never touch the host filesystem. */
@@ -87,11 +88,20 @@ public final class MemoryFileSystem {
     private static Object[] error(String reason) { return new Object[]{null, reason}; }
 
     private static String path(Arguments args, int index) {
+        if (args.checkAny(index) instanceof byte[] bytes) {
+            if (bytes.length > MAX_PATH * 3) throw new IllegalArgumentException("path too long");
+            // Replacement characters would let malformed byte strings alias a different file.
+            String path = args.checkString(index);
+            if (!Arrays.equals(bytes, path.getBytes(UTF_8))) throw new IllegalArgumentException("invalid UTF-8 path");
+            return normalize(path);
+        }
         return normalize(args.checkString(index));
     }
 
     private static String normalize(String raw) {
-        if (raw.length() > MAX_PATH || raw.indexOf(0) >= 0) throw new IllegalArgumentException("invalid path");
+        if (raw.length() > MAX_PATH || raw.indexOf(0) >= 0 || !UTF_8.newEncoder().canEncode(raw)) {
+            throw new IllegalArgumentException("invalid path");
+        }
         var parts = new ArrayDeque<String>();
         for (var part : raw.split("/")) {
             switch (part) {

@@ -287,4 +287,17 @@ class LuaArchitectureTest {
             assertEquals(STOPPED, sender.state(), () -> String.valueOf(sender.lastError()));
         }
     }
+
+    @Test
+    void directCallsUseTheCurrentSliceUntilTheBudgetRunsOut() throws Exception {
+        boot("""
+                local rom = component.proxy(...)
+                local before = computer.uptime()
+                for i = 1, 8 do assert(#rom.get() > 0) end
+                assert(computer.uptime() == before)
+                rom.get()
+                assert(computer.uptime() > before)
+                """);
+        runUntil(STOPPED);
+    }
 }

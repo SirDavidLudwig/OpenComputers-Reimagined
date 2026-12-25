@@ -134,24 +134,25 @@ public final class LuaArchitecture implements Architecture {
                 input = varargsOf(values);
             }
         }
-        var output = LuaThread.run(interrupted ? state.getCurrentThread() : thread, input);
-        input = NONE;
-        interrupted = output == null;
-        if (interrupted) return new ExecutionResult.Sleep(0);
-        if (!thread.isAlive()) return new ExecutionResult.Shutdown(false);
-        return switch (output.first().optString("")) {
-            case "shutdown" -> new ExecutionResult.Shutdown(output.arg(2).toBoolean());
-            case "pull" -> {
-                waiting = true;
-                double seconds = output.arg(2).optDouble(Double.POSITIVE_INFINITY);
-                yield new ExecutionResult.Sleep((int) Math.ceil(seconds * 20));
+        while (true) {
+            var output = LuaThread.run(interrupted ? state.getCurrentThread() : thread, input);
+            input = NONE;
+            interrupted = output == null;
+            if (interrupted) return new ExecutionResult.Sleep(0);
+            if (!thread.isAlive()) return new ExecutionResult.Shutdown(false);
+            switch (output.first().optString("")) {
+                case "shutdown" -> { return new ExecutionResult.Shutdown(output.arg(2).toBoolean()); }
+                case "pull" -> {
+                    waiting = true;
+                    double seconds = output.arg(2).optDouble(Double.POSITIVE_INFINITY);
+                    return new ExecutionResult.Sleep((int) Math.ceil(seconds * 20));
+                }
+                case "invoke" -> {
+                    if (!invoke(output)) return (ExecutionResult.HostCall) () -> invoke(output);
+                }
+                default -> throw new LuaError("unexpected firmware yield");
             }
-            case "invoke" -> {
-                if (!invoke(output)) yield (ExecutionResult.HostCall) () -> invoke(output);
-                yield new ExecutionResult.Sleep(0);
-            }
-            default -> throw new LuaError("unexpected firmware yield");
-        };
+        }
     }
 
     private boolean invoke(Varargs request) {

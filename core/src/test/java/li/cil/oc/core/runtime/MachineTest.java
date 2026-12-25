@@ -228,4 +228,28 @@ class MachineTest {
         machine.close();
         assertEquals(1, closes);
     }
+
+    @Test
+    void concurrentSendersCannotOverfillOrLoseAcceptedSignals() throws Exception {
+        try (var machine = runtime(context -> () -> new Sleep(1)).createMachine("test", id)) {
+            machine.start();
+            var accepted = java.util.concurrent.ConcurrentHashMap.<Integer>newKeySet();
+            try (var threads = java.util.concurrent.Executors.newFixedThreadPool(4)) {
+                var jobs = new ArrayList<java.util.concurrent.Future<?>>();
+                for (int i = 0; i < 1000; i++) {
+                    int number = i;
+                    jobs.add(threads.submit(() -> {
+                        if (machine.signal("event", number)) accepted.add(number);
+                    }));
+                }
+                for (var job : jobs) job.get();
+            }
+            assertEquals(257, accepted.size());
+            var context = boots.getFirst();
+            for (Signal signal; (signal = context.pollSignal()) != null;) {
+                assertTrue(accepted.remove(signal.arguments().checkInteger(0)));
+            }
+            assertTrue(accepted.isEmpty());
+        }
+    }
 }

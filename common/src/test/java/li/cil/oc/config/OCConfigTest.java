@@ -41,6 +41,16 @@ class OCConfigTest {
     }
 
     @Test
+    void correctsInvalidSignalLimits() {
+        for (Object invalid : new Object[]{-1, 0, 255, "many"}) {
+            var config = CommentedConfig.inMemory();
+            config.set("computer.maxSignalQueueSize", invalid);
+            OCConfig.SPEC.correct(config);
+            assertTrue(config.getInt("computer.maxSignalQueueSize") >= 256);
+        }
+    }
+
+    @Test
     void correctsInvalidThreadCounts() {
         for (Object invalid : new Object[]{0, -1, 65, "many"}) {
             var config = CommentedConfig.inMemory();

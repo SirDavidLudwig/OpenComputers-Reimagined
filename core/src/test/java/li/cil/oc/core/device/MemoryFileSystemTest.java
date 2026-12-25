@@ -99,4 +99,13 @@ class MemoryFileSystemTest {
         assertEquals(2048, ((byte[]) large.invoke("read", caller, reader, Double.POSITIVE_INFINITY)[0]).length);
         assertEquals(952, ((byte[]) large.invoke("read", caller, reader, 3000)[0]).length);
     }
+
+    @Test
+    void malformedBinaryPathsCannotTruncateAnExistingUnicodeFile() throws Exception {
+        var writer = call("open", "\uFFFD", "w");
+        call("write", writer, "keep");
+        call("close", writer);
+        assertThrows(IllegalArgumentException.class, () -> call("open", new byte[]{-1}, "w"));
+        assertEquals(4, call("size", "\uFFFD"));
+    }
 }
