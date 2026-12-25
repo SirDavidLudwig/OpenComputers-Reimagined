@@ -120,7 +120,7 @@ Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a fac
 
 - The EEPROM holds 4096 firmware bytes and 256 data bytes. `makeReadonly` checks the legacy CRC32 and permanently locks firmware and label. Boot data stays writable. No power costs or programming delays are simulated.
 - The in-memory disk charges 512 bytes per file or directory plus file contents. It uses slash paths, 16 numeric handles per caller and reads of up to 2048 bytes. Directory listings are sorted, with a trailing slash on directories. Removing a tree with open handles or replacing a destination by rename is refused. Machines release handles on shutdown. Raw callers must close them explicitly.
-- Both devices currently live in memory. The host owns their lifetime separately from architecture snapshots.
+- Use `chip.snapshot()` and `disk.snapshot()` on the host thread. Store the images atomically in host storage by device ID, separately from architecture snapshots. Cold boot with `Eeprom.restore(bytes)` and `MemoryFileSystem.restore(capacity, bytes)`. Handles are transient. A damaged, incompatible or oversized image throws `IOException`. Keep the previous image on failure. The CRC detects accidental corruption only.
 
 ## Virtual display and input
 

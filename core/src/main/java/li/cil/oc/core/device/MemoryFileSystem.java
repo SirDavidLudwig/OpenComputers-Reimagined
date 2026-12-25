@@ -5,6 +5,7 @@ import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.ComponentType;
 
+import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -86,7 +87,10 @@ public final class MemoryFileSystem {
     private static Object[] error(String reason) { return new Object[]{null, reason}; }
 
     private static String path(Arguments args, int index) {
-        String raw = args.checkString(index);
+        return normalize(args.checkString(index));
+    }
+
+    private static String normalize(String raw) {
         if (raw.length() > MAX_PATH || raw.indexOf(0) >= 0) throw new IllegalArgumentException("invalid path");
         var parts = new ArrayDeque<String>();
         for (var part : raw.split("/")) {
@@ -235,5 +239,41 @@ public final class MemoryFileSystem {
         System.arraycopy(bytes, 0, file.data, start, bytes.length);
         h.position = (int) end;
         return result(true);
+    }
+
+    private static final int FORMAT = 0x4f434401; // OCD v1
+
+    public byte[] snapshot() throws IOException {
+        return DeviceImage.encode(FORMAT, out -> {
+            for (var entry : files.entrySet()) {
+                if (entry.getKey().isEmpty()) continue;
+                out.writeUTF(entry.getKey());
+                var file = entry.getValue();
+                out.writeInt(file.directory() ? -1 : file.data.length);
+                if (!file.directory()) out.write(file.data);
+            }
+        });
+    }
+
+    public static MemoryFileSystem restore(int capacity, byte[] image) throws IOException {
+        var in = DeviceImage.open(FORMAT, image);
+        var disk = new MemoryFileSystem(capacity);
+        while (in.available() > 0) {
+            String path = in.readUTF();
+            try {
+                if (!path.equals(normalize(path)) || disk.files.containsKey(path) || !disk.directory(parent(path))) {
+                    throw new IOException("Invalid disk entry");
+                }
+            } catch (IllegalArgumentException e) {
+                throw new IOException("Invalid disk path", e);
+            }
+            int remaining = capacity - disk.used - ENTRY_COST;
+            if (remaining < 0) throw new IOException("Disk exceeds capacity");
+            int size = in.readInt();
+            var file = new File(size == -1 ? null : DeviceImage.read(in, size, remaining));
+            disk.files.put(path, file);
+            disk.used += file.cost();
+        }
+        return disk;
     }
 }

@@ -4,6 +4,7 @@ import li.cil.oc.core.component.Arguments;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.ComponentType;
 
+import java.io.IOException;
 import java.util.Map;
 import java.util.zip.CRC32;
 
@@ -61,5 +62,32 @@ public final class Eeprom {
         crc.update(code);
         // Legacy Guava HashCode prints the low byte first.
         return "%08x".formatted(Integer.reverseBytes((int) crc.getValue()));
+    }
+
+    private static final int FORMAT = 0x45455001; // EEP v1
+
+    public byte[] snapshot() throws IOException {
+        return DeviceImage.encode(FORMAT, out -> {
+            out.writeUTF(label);
+            out.writeBoolean(locked);
+            out.writeInt(code.length);
+            out.write(code);
+            out.writeInt(data.length);
+            out.write(data);
+        });
+    }
+
+    public static Eeprom restore(byte[] image) throws IOException {
+        var in = DeviceImage.open(FORMAT, image);
+        var chip = new Eeprom();
+        chip.label = in.readUTF();
+        if (chip.label.isBlank() || chip.label.codePointCount(0, chip.label.length()) > 24) {
+            throw new IOException("Invalid EEPROM label");
+        }
+        chip.locked = in.readBoolean();
+        chip.code = DeviceImage.read(in, in.readInt(), SIZE);
+        chip.data = DeviceImage.read(in, in.readInt(), DATA_SIZE);
+        if (in.available() != 0) throw new IOException("Trailing EEPROM data");
+        return chip;
     }
 }
