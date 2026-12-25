@@ -11,6 +11,8 @@ public final class TextScreen {
     public record Cell(int codePoint, int foreground, int background) {}
 
     public static final ComponentType<TextScreen> TYPE = new ComponentType<>("screen", Map.of(
+            "getAspectRatio", new Callback<>("Single panel", (s,c,a) -> new Object[]{1, 1}),
+            "getKeyboards", new Callback<>("No attached keyboards", (s,c,a) -> new Object[]{java.util.List.of()}),
             "isOn", new Callback<>("Power state", (s,c,a) -> new Object[]{s.on}),
             "turnOn", new Callback<>("Enable display", (s,c,a) -> new Object[]{s.power(true)}),
             "turnOff", new Callback<>("Disable display", (s,c,a) -> new Object[]{s.power(false)})

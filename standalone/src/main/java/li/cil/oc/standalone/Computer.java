@@ -12,8 +12,10 @@ import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.device.WiredModem;
 import li.cil.oc.core.lua.LuaArchitecture;
+import li.cil.oc.core.lua.OpenOS;
 import li.cil.oc.core.network.ComponentNetwork;
 import li.cil.oc.core.runtime.ComputerRuntime;
+import li.cil.oc.core.runtime.ExecutionContext;
 import li.cil.oc.core.runtime.Machine;
 import li.cil.oc.core.runtime.RuntimeHost;
 
@@ -31,6 +33,7 @@ import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -47,10 +50,12 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int LEGACY = 0x4f435301;
     private static final int SINGLE_SCREEN = 0x4f435302;
     private static final int FORMAT = 0x4f435303;
+    private static final int OPEN_OS = 0x4f435304;
     static final int MAX_SCREENS = 8;
     private static final CallContext HOST = (name, args) -> false;
 
     private final Path file;
+    final boolean openOS;
     private final FileChannel lock;
     private final UUID id;
     private final Eeprom chip;
@@ -68,6 +73,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private String saveError = "";
 
     static Computer open(Path folder) throws Exception {
+        return open(folder, false);
+    }
+
+    static Computer open(Path folder, boolean openOS) throws Exception {
         Files.createDirectories(folder);
         var lock = FileChannel.open(folder.resolve("computer.lock"), CREATE, WRITE);
         try {
@@ -76,24 +85,25 @@ final class Computer implements RuntimeHost, AutoCloseable {
             } catch (OverlappingFileLockException e) {
                 throw new IOException("Computer is already open", e);
             }
-            return new Computer(folder.resolve("computer.bin"), lock);
+            return new Computer(folder.resolve("computer.bin"), lock, openOS);
         } catch (Exception e) {
             lock.close();
             throw e;
         }
     }
 
-    private Computer(Path file, FileChannel lock) throws Exception {
+    private Computer(Path file, FileChannel lock, boolean openOS) throws Exception {
         this.file = file;
+        this.openOS = openOS;
         this.lock = lock;
         var tiers = new TreeMap<Integer, DisplayTier>();
         tiers.put(1, DisplayTier.TWO);
         if (Files.notExists(file)) {
             id = UUID.randomUUID();
             chip = new Eeprom();
-            disk = new MemoryFileSystem(CAPACITY);
+            disk = openOS ? OpenOS.disk(CAPACITY) : new MemoryFileSystem(CAPACITY);
             new Component<>(Eeprom.TYPE, chip).invoke("set", HOST, LuaArchitecture.diskFirmware());
-            installConsole(false);
+            if (!openOS) installConsole(false);
         } else {
             // Even 2048 maximum-length paths, the full disk and the EEPROM fit in 8 MiB.
             try (var stream = Files.newInputStream(file)) {
@@ -109,13 +119,16 @@ final class Computer implements RuntimeHost, AutoCloseable {
             }
             try (var in = new DataInputStream(new ByteArrayInputStream(saved, 0, saved.length - Integer.BYTES))) {
                 int version = in.readInt();
-                if (version < LEGACY || version > FORMAT) throw new IOException("Unknown computer image");
+                if (version < LEGACY || version > OPEN_OS) throw new IOException("Unknown computer image");
+                if ((version == OPEN_OS) != openOS) {
+                    throw new IOException("Save belongs to " + (openOS ? "the Lua console" : "OpenOS"));
+                }
                 id = new UUID(in.readLong(), in.readLong());
                 if (version >= SINGLE_SCREEN) {
                     try {
                         tiers.put(1, tier(in.readUnsignedByte()));
                         gpuTier = tier(in.readUnsignedByte());
-                        if (version == FORMAT) {
+                        if (version >= FORMAT) {
                             int extra = in.readUnsignedByte();
                             if (extra >= MAX_SCREENS) throw new IOException("Too many screens");
                             for (int i = 0; i < extra; i++) {
@@ -137,10 +150,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 if (version < FORMAT) installConsole(true);
             }
         }
-        runtime = ComputerRuntime.builder(this).architecture("lua", context -> {
-            started = ticks;
-            return new LuaArchitecture(context);
-        }).build();
+        runtime = ComputerRuntime.builder(this).architecture("lua", this::architecture).build();
         machine = runtime.createMachine("lua", id);
         attach(Eeprom.TYPE, chip);
         attach(MemoryFileSystem.TYPE, disk);
@@ -153,6 +163,17 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var modem = node("modem");
         modem.attach(new Component<>(WiredModem.TYPE, new WiredModem(modem)), NEIGHBORS);
         power("start");
+    }
+
+    private LuaArchitecture architecture(ExecutionContext context) throws Exception {
+        started = ticks;
+        if (!openOS) return new LuaArchitecture(context);
+        // Keep the shell on the panel with the keyboard, independent of Lua table order.
+        machine.node().invoke(gpuNode.address(), "bind", screenAddress(1).toString());
+        var tmp = node("tmp");
+        tmp.attach(new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(256 * 1024)), NEIGHBORS);
+        machine.onShutdown(caller -> tmp.remove());
+        return new LuaArchitecture(context, tmp.address());
     }
 
     private void installConsole(boolean upgrade) throws Exception {
@@ -216,6 +237,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var methods = new HashMap<>(TextScreen.TYPE.methods());
         methods.put("getIndex", new Callback<>("Standalone screen number", 16, Callback.Access.METHOD,
                 (screen, caller, args) -> new Object[]{slot}));
+        methods.put("getKeyboards", new Callback<>("Attached keyboard addresses", 16, Callback.Access.METHOD,
+                (screen, caller, args) -> new Object[]{slot == 1
+                        ? List.of(keyboard.node().address().toString()) : List.of()}));
         node.attach(new Component<>(new ComponentType<>(TextScreen.TYPE.name(), methods), device), NEIGHBORS);
         screens.put(slot, new Monitor(tier, device, node));
     }
@@ -326,7 +350,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var bytes = new ByteArrayOutputStream();
         var crc = new CRC32();
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
-        out.writeInt(FORMAT);
+        out.writeInt(openOS ? OPEN_OS : FORMAT);
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
         out.writeByte(screenTier());
@@ -353,7 +377,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         }
     }
 
-    @Override public long worldTime() { return ticks; }
+    @Override public long worldTime() { return System.currentTimeMillis() / 50; }
     @Override public Optional<byte[]> load(UUID computer, String architecture) { return Optional.empty(); }
     @Override public void save(UUID computer, String architecture, byte[] data) throws IOException {
         throw new IOException("Live Lua snapshots are unavailable");

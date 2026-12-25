@@ -1,0 +1,156 @@
+package li.cil.oc.standalone;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Timeout(15)
+class OpenOSTest {
+    @TempDir Path folder;
+
+    private static String screen(Computer pc) {
+        var display = pc.screen();
+        var lines = new StringBuilder();
+        for (int row = 1; row <= display.height(); row++) {
+            lines.append(display.line(row).stripTrailing()).append('\n');
+        }
+        return lines.toString().stripTrailing();
+    }
+
+    private static String advance(Computer pc, int ticks) {
+        for (int i = 0; i < ticks && pc.running(); i++) pc.tick();
+        assertEquals("", pc.error(), () -> screen(pc));
+        return screen(pc);
+    }
+
+    private static String enter(Computer pc, String line) {
+        pc.paste(line);
+        pc.key(true, 13, 28);
+        pc.key(false, 13, 28);
+        return advance(pc, 120);
+    }
+
+    @Test
+    void bootsOriginalShellRunsCommandsAndKeepsHomeOnDisk() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            var boot = advance(pc, 200);
+            assertTrue(boot.contains("OpenOS 1.8.10") && boot.contains("/home #"), boot);
+            var files = enter(pc, "ls /bin");
+            assertTrue(files.contains("edit.lua") && files.contains("sh.lua"), files);
+            enter(pc, "echo testing > note");
+            var note = enter(pc, "cat note");
+            assertTrue(note.contains("\ntesting\n"), note);
+        }
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            var note = enter(pc, "cat /home/note");
+            assertTrue(note.contains("\ntesting\n"), note);
+        }
+    }
+
+    private static void control(Computer pc, int code) {
+        pc.key(true, 0, 29);
+        pc.key(true, 0, code);
+        pc.key(false, 0, code);
+        pc.key(false, 0, 29);
+        advance(pc, 100);
+    }
+
+    @Test
+    void shellRunsPipesProgramsAndTheEditor() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            var pipe = enter(pc, "echo pipe-test | cat");
+            assertTrue(pipe.contains("\npipe-test\n"), pipe);
+            var editor = enter(pc, "edit test.lua");
+            assertTrue(editor.contains("\"test.lua\" [New File]"), editor);
+            pc.paste("print(6 * 7)");
+            control(pc, 31); // Ctrl+S
+            control(pc, 17); // Ctrl+W
+            var result = enter(pc, "lua test.lua");
+            assertTrue(result.contains("\n42\n"), result);
+            enter(pc, "lua");
+            var unicode = enter(pc, "=unicode.sub('aé🐈b', 2, -2)");
+            assertTrue(unicode.contains("\n\"é🐈\"\n"), unicode);
+            var safe = enter(pc, "=debug.sethook == nil and debug.getregistry == nil and bit32.band(7,3)");
+            assertTrue(safe.contains("\n3\n"), safe);
+            control(pc, 32); // Ctrl+D
+            assertTrue(screen(pc).contains("/home #"), screen(pc));
+        }
+    }
+
+    @Test
+    void rebootsWithExtraScreensAndClearsOnlyTemporaryFiles() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            pc.addScreen(2);
+            pc.addScreen(3);
+            pc.display(1, 1);
+            var boot = advance(pc, 200);
+            assertTrue(boot.contains("/home #"), boot);
+            enter(pc, "echo ephemeral > /tmp/note");
+            var tmp = enter(pc, "cat /tmp/note");
+            assertTrue(tmp.contains("\nephemeral\n"), tmp);
+            enter(pc, "reboot");
+            var restarted = advance(pc, 180);
+            assertTrue(restarted.contains("OpenOS 1.8.10") && restarted.contains("/home #"), restarted);
+            var gone = enter(pc, "cat /tmp/note");
+            assertTrue(gone.contains("cat: /tmp/note: file not found"), gone);
+            enter(pc, "shutdown");
+            assertEquals(li.cil.oc.core.runtime.Machine.State.STOPPED, pc.state());
+        }
+    }
+
+    @Test
+    void checksDeviceFiles() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            var gpu = enter(pc, "cat /dev/components/by-type/gpu/0/maxResolution");
+            assertTrue(gpu.matches("(?s).*\\n80\\s+25.*"), gpu);
+            var screen = enter(pc, "cat /dev/components/by-type/screen/0/keyboards");
+            var keyboard = pc.devices().entrySet().stream().filter(e -> e.getValue().equals("keyboard")).findFirst().orElseThrow();
+            assertTrue(screen.contains(keyboard.getKey().toString()), screen);
+        }
+    }
+
+    @Test
+    void reportsTime() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            var date = enter(pc, "date");
+            assertTrue(date.matches("(?s).*\\n[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}\\n.*"), date);
+        }
+    }
+
+    @Test
+    void unsupportedHostOperationsReturnReasonsAndErrorsAreRecoverable() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            var result = enter(pc, "useradd TestUser");
+            assertTrue(result.contains("user management unavailable"), result);
+            enter(pc, "lua");
+            var time = enter(pc, "=os.date('%F %T', 0)");
+            assertTrue(time.contains("1970-01-01 00:00:00"), time);
+            var failed = enter(pc, "error('recoverable')");
+            assertTrue(failed.contains("stack traceback"), failed);
+            var good = enter(pc, "=unicode.upper('café')");
+            assertTrue(good.contains("CAFÉ"), good);
+        }
+    }
+
+    @Test
+    void refusesAConsoleImageWithoutModifyingIt() throws Exception {
+        try (var pc = Computer.open(folder)) {
+            advance(pc, 100);
+        }
+        var path = folder.resolve("computer.bin");
+        var saved = java.nio.file.Files.readAllBytes(path);
+        assertThrows(java.io.IOException.class, () -> {
+            try (var ignored = Computer.open(folder, true)) {}
+        });
+        assertArrayEquals(saved, java.nio.file.Files.readAllBytes(path));
+    }
+}

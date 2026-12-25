@@ -16,6 +16,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -26,6 +27,7 @@ import static org.squiddev.cobalt.ValueFactory.*;
 /** Cooperative firmware engine for trusted programs. Instruction slicing does not limit heap usage. */
 public final class LuaArchitecture implements Architecture {
     private final ExecutionContext context;
+    private final UUID temporaryDisk;
     private final LuaState state = LuaState.builder().interruptHandler(() -> InterruptAction.SUSPEND).build();
     private LuaThread thread;
     private Varargs input = NONE;
@@ -33,7 +35,13 @@ public final class LuaArchitecture implements Architecture {
     private boolean interrupted;
 
     public LuaArchitecture(ExecutionContext context) {
+        this(context, null);
+    }
+
+    /** Supply a temporary filesystem for the OpenOS guest environment. */
+    public LuaArchitecture(ExecutionContext context, UUID temporaryDisk) {
         this.context = context;
+        this.temporaryDisk = temporaryDisk;
     }
 
     /** Optional EEPROM program. Its data area stores the preferred filesystem address. */
@@ -96,6 +104,33 @@ public final class LuaArchitecture implements Architecture {
             }
         }));
         state.globals().rawset("component", component);
+        LuaValue environment = NIL;
+        if (temporaryDisk != null) {
+            org.squiddev.cobalt.lib.Bit32Lib.add(state);
+            org.squiddev.cobalt.lib.DebugLib.add(state);
+            var debug = new LuaTable();
+            debug.rawset("traceback", state.globals().rawget("debug").checkTable().rawget("traceback"));
+            state.globals().rawset("debug", debug);
+            computer.rawset("tmpAddress", LibFunction.createV((s, args) -> string(temporaryDisk.toString())));
+            var os = new LuaTable();
+            os.rawset("time", LibFunction.createV((s, args) -> valueOf(context.worldTime() / 20)));
+            os.rawset("calendar", LibFunction.createV((s, args) -> {
+                try {
+                    var date = java.time.LocalDateTime.ofEpochSecond(args.first().checkLong(), 0, java.time.ZoneOffset.UTC);
+                    return lua(Map.of("year", date.getYear(), "month", date.getMonthValue(), "day", date.getDayOfMonth(),
+                            "hour", date.getHour(), "min", date.getMinute(), "sec", date.getSecond(),
+                            "wday", date.getDayOfWeek().getValue() % 7 + 1, "yday", date.getDayOfYear(), "isdst", false));
+                } catch (java.time.DateTimeException error) {
+                    throw new LuaError("date out of range");
+                }
+            }));
+            state.globals().rawset("os", os);
+            var unicode = new LuaTable();
+            unicode.rawset("upper", LibFunction.createV((s, args) -> string(text(args.first()).toUpperCase(Locale.ROOT))));
+            unicode.rawset("lower", LibFunction.createV((s, args) -> string(text(args.first()).toLowerCase(Locale.ROOT))));
+            state.globals().rawset("unicode", unicode);
+            environment = LoadState.load(state, new ByteArrayInputStream(resource("openos.lua")), "=OpenOS", state.globals());
+        }
         var bootstrap = LoadState.load(state, new ByteArrayInputStream(resource("boot.lua")), "=boot", state.globals());
         thread = new LuaThread(state, bootstrap);
         thread.getDebugState().setHook(new DebugHook() {
@@ -104,7 +139,7 @@ public final class LuaArchitecture implements Architecture {
                 state.interrupt();
             }
         }, false, false, false, 10_000);
-        input = varargsOf(valueOf(bytes.clone()), string(chip.getKey().toString()));
+        input = varargsOf(valueOf(bytes.clone()), string(chip.getKey().toString()), environment);
     }
 
     @Override

@@ -52,5 +52,6 @@ component.proxy = function(address)
   end
   return proxy
 end
-local firmware, chip = ...
+local firmware, chip, environment = ...
+if environment then environment() end
 return assert(loadstring(firmware, "=EEPROM"))(chip)

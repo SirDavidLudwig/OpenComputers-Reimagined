@@ -1,0 +1,55 @@
+local component, computer = component, computer
+
+function checkArg(index, value, ...)
+  local kind = type(value)
+  for i = 1, select("#", ...) do
+    if kind == select(i, ...) then return end
+  end
+  error("bad argument #" .. index .. " (" .. table.concat({...}, " or ") .. " expected, got " .. kind .. ")", 3)
+end
+
+-- Cobalt has no per-machine heap quota. Give OpenOS a fixed buffer sizing hint.
+function computer.totalMemory() return 1024 * 1024 end
+computer.freeMemory = computer.totalMemory
+function computer.getProgramLocations() return {} end
+function computer.addUser() return nil, "user management unavailable" end
+function computer.removeUser() return false end
+function computer.beep() return false end
+function computer.getDeviceInfo()
+  local devices = {}
+  for id, kind in component.list() do
+    devices[id] = {class=kind, description=kind, product=kind, vendor="OpenComputers"}
+  end
+  return devices
+end
+
+local calendar = os.calendar
+os.calendar = nil
+os.clock = computer.uptime
+function os.date(format, time)
+  local t = calendar(time or os.time())
+  format = (format or "%c"):gsub("^!", "")
+  if format == "*t" then return t end
+  local date = string.format("%04d-%02d-%02d", t.year, t.month, t.day)
+  local clock = string.format("%02d:%02d:%02d", t.hour, t.min, t.sec)
+  local fields = {F=date, T=clock, c=date.." "..clock, Y=date:sub(1,4), m=date:sub(6,7),
+    d=date:sub(9,10), H=clock:sub(1,2), M=clock:sub(4,5), S=clock:sub(7,8), ["%"]="%"}
+  return (format:gsub("%%(.)", fields))
+end
+
+-- TextScreen stores one Unicode code point per cell.
+local unicode = unicode
+unicode.char, unicode.len, unicode.wlen = utf8.char, utf8.len, utf8.len
+function unicode.charWidth(s) return #s > 0 and 1 or 0 end
+function unicode.isWide() return false end
+function unicode.sub(s, i, j)
+  local len = utf8.len(s)
+  j = j or len
+  i = math.max(1, i < 0 and len + i + 1 or i)
+  j = math.min(len, j < 0 and len + j + 1 or j)
+  if i > j then return "" end
+  return s:sub(utf8.offset(s, i), utf8.offset(s, j + 1) - 1)
+end
+function unicode.wtrunc(s, width)
+  return unicode.sub(s, 1, math.max(0, width - 1))
+end

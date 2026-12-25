@@ -11,16 +11,20 @@ import java.util.UUID;
 import static java.util.Map.entry;
 
 public final class GraphicsCard {
+    private static final Callback<GraphicsCard> RESOLUTION =
+            operation("Current dimensions", (g,s,a) -> new Object[]{s.width, s.height});
+
     public static final ComponentType<GraphicsCard> TYPE = new ComponentType<>("gpu", Map.ofEntries(
             entry("bind", new Callback<>("Select a visible screen", (d,c,a) -> {
                 // Lua next(component.list("screen")) also passes the device type. Only false opts out.
                 boolean reset = !a.isDefined(1) || !Boolean.FALSE.equals(a.checkAny(1));
                 return d.bind(c, a.checkString(0), reset);
             })),
-            entry("getScreen", new Callback<>("Bound screen address", (d,c,a) ->
+            entry("getScreen", new Callback<>("Bound screen address", 64, Callback.Access.METHOD, (d,c,a) ->
                     d.screen(c) == null ? unbound() : new Object[]{d.address.toString()})),
             entry("maxResolution", operation("Maximum dimensions", (g,s,a) -> new Object[]{g.width(s), g.height(s)})),
-            entry("getResolution", operation("Current dimensions", (g,s,a) -> new Object[]{s.width, s.height})),
+            entry("getResolution", RESOLUTION),
+            entry("getViewport", RESOLUTION),
             entry("setResolution", operation("Resize", (g,s,a) ->
                     new Object[]{g.resize(s, a.checkInteger(0), a.checkInteger(1))})),
             entry("maxDepth", operation("Maximum color depth", (g,s,a) -> new Object[]{g.depth(s)})),
