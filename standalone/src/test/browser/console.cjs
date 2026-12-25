@@ -7,7 +7,7 @@ const {tmpdir} = require("node:os");
 const {join} = require("node:path");
 const assert = require("node:assert/strict");
 
-const libs = join(__dirname, "../../../build/install/opencomputers-standalone/lib/*");
+const libs = join(process.argv[2] || join(__dirname, "../../../build/install/opencomputers-standalone"), "lib/*");
 const data = mkdtempSync(join(tmpdir(), "oc-browser-"));
 let host;
 
@@ -38,6 +38,7 @@ async function test() {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({viewport:{width:390,height:844}});
+    page.setDefaultTimeout(10000);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     const screen = page.locator("#display");
@@ -74,11 +75,28 @@ async function test() {
     await page.getByText("Powered off", {exact:true}).waitFor();
     await page.click("#power");
     await line("> █");
+    const screenTier = page.getByLabel("Screen tier", {exact:true});
+    const gpuTier = page.getByLabel("Graphics card tier", {exact:true});
+    const apply = page.getByRole("button", {name:"Apply and restart"});
+    const mode = async (monitor, card, expected) => {
+      await screenTier.selectOption(monitor);
+      await gpuTier.selectOption(card);
+      await apply.click();
+      await page.getByText(expected, {exact:true}).waitFor();
+      await line("> █");
+      assert(await screen.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    };
+    await mode("3", "1", "50 × 16 · 1-bit");
+    await page.waitForFunction(() => document.querySelector("#display span")?.style.color === "rgb(255, 255, 255)");
+    await mode("3", "3", "160 × 50 · 8-bit");
+    await mode("2", "3", "80 × 25 · 4-bit");
     await page.goto("about:blank");
     await stop();
 
     await open(page);
     await screen.click();
+    assert.equal(await screenTier.inputValue(), "2");
+    assert.equal(await gpuTier.inputValue(), "3");
     await page.keyboard.insertText("disk.read(disk.open('n'), 99)");
     await page.keyboard.press("Enter");
     await line("saved");

@@ -81,7 +81,7 @@ final class ConsoleServer implements AutoCloseable {
             }
             String method = switch (path) {
                 case "/state" -> "GET";
-                case "/power", "/paste", "/down", "/up" -> "POST";
+                case "/display", "/power", "/paste", "/down", "/up" -> "POST";
                 default -> null;
             };
             if (method == null) {
@@ -130,12 +130,18 @@ final class ConsoleServer implements AutoCloseable {
 
     private record Run(String text, int fg, int bg) {}
     private record View(String address, Machine.State state, long uptime, String error,
-                        Map<UUID, String> devices, int width, int height, boolean on, List<List<Run>> rows) {}
+                        Map<UUID, String> devices, int screenTier, int gpuTier, int width, int height,
+                        int depth, boolean on, List<List<Run>> rows) {}
 
     private View handle(String path, String text) {
         switch (path) {
             case "/power" -> pc.power(text);
             case "/paste" -> pc.paste(text);
+            case "/display" -> {
+                String[] parts = text.split(" ", -1);
+                if (parts.length != 2) throw new IllegalArgumentException();
+                pc.display(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+            }
             case "/down", "/up" -> {
                 String[] parts = text.split(" ", -1);
                 if (parts.length != 2) throw new IllegalArgumentException();
@@ -149,7 +155,7 @@ final class ConsoleServer implements AutoCloseable {
                 var screen = pc.screen();
                 boolean on = pc.running() && screen.isOn();
                 return new View(pc.address(), pc.state(), pc.uptime(), pc.error(), pc.devices(),
-                        screen.width(), screen.height(), on, on ? rows(screen) : List.of());
+                        pc.screenTier(), pc.gpuTier(), screen.width(), screen.height(), screen.depth(), on, on ? rows(screen) : List.of());
             }
             default -> throw new IllegalArgumentException();
         }

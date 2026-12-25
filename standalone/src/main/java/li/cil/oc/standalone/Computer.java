@@ -3,6 +3,7 @@ package li.cil.oc.standalone;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.device.DisplayTier;
 import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.device.GraphicsCard;
 import li.cil.oc.core.device.Keyboard;
@@ -38,7 +39,8 @@ import static li.cil.oc.core.network.Visibility.*;
 
 final class Computer implements RuntimeHost, AutoCloseable {
     private static final int CAPACITY = 1024 * 1024;
-    private static final int FORMAT = 0x4f435301; // OCS v1
+    private static final int LEGACY = 0x4f435301;
+    private static final int FORMAT = 0x4f435302; // OCS v2
     private static final CallContext HOST = (name, args) -> false;
 
     private final Path file;
@@ -49,7 +51,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private final ComputerRuntime runtime;
     private final Machine machine;
     private final Keyboard keyboard;
-    private final TextScreen screen = new TextScreen(80, 24);
+    private ComponentNetwork.Node screenNode;
+    private ComponentNetwork.Node gpuNode;
+    private DisplayTier screenTier = DisplayTier.TWO;
+    private DisplayTier gpuTier = DisplayTier.TWO;
+    private TextScreen screen;
     private long ticks;
     private long started;
     private byte[] saved;
@@ -79,15 +85,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
             chip = new Eeprom();
             disk = new MemoryFileSystem(CAPACITY);
             new Component<>(Eeprom.TYPE, chip).invoke("set", HOST, LuaArchitecture.diskFirmware());
-            var fs = new Component<>(MemoryFileSystem.TYPE, disk);
-            try (var in = Computer.class.getResourceAsStream("/init.lua")) {
-                if (in == null) throw new IOException("Missing init.lua");
-                var handle = fs.invoke("open", HOST, "/init.lua", "w")[0];
-                if (!Boolean.TRUE.equals(fs.invoke("write", HOST, handle, in.readAllBytes())[0])) {
-                    throw new IOException("Cannot install init.lua");
-                }
-                fs.invoke("close", HOST, handle);
-            }
+            installConsole(false);
             saveDevices();
         } else {
             // Even 2048 maximum-length paths, the full disk and the EEPROM fit in 8 MiB.
@@ -103,12 +101,22 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 }
             }
             try (var in = new DataInputStream(new ByteArrayInputStream(saved, 0, saved.length - Integer.BYTES))) {
-                if (in.readInt() != FORMAT) throw new IOException("Unknown computer image");
+                int version = in.readInt();
+                if (version != FORMAT && version != LEGACY) throw new IOException("Unknown computer image");
                 id = new UUID(in.readLong(), in.readLong());
+                if (version == FORMAT) {
+                    try {
+                        screenTier = tier(in.readUnsignedByte());
+                        gpuTier = tier(in.readUnsignedByte());
+                    } catch (IllegalArgumentException e) {
+                        throw new IOException("Invalid display hardware", e);
+                    }
+                }
                 int length = in.readInt();
                 if (length < 0 || length > 8192) throw new IOException("Invalid EEPROM size");
                 chip = Eeprom.restore(in.readNBytes(length));
                 disk = MemoryFileSystem.restore(CAPACITY, in.readAllBytes());
+                if (version == LEGACY) installConsole(true);
             }
         }
         runtime = ComputerRuntime.builder(this).architecture("lua", context -> {
@@ -118,14 +126,70 @@ final class Computer implements RuntimeHost, AutoCloseable {
         machine = runtime.createMachine("lua", id);
         attach(Eeprom.TYPE, chip);
         attach(MemoryFileSystem.TYPE, disk);
-        attach(TextScreen.TYPE, screen);
-        attach(GraphicsCard.TYPE, new GraphicsCard());
+        installDisplay();
         var keys = node("keyboard");
         keyboard = new Keyboard(keys);
         keys.attach(new Component<>(Keyboard.TYPE, keyboard), NEIGHBORS);
         var modem = node("modem");
         modem.attach(new Component<>(WiredModem.TYPE, new WiredModem(modem)), NEIGHBORS);
         power("start");
+    }
+
+    private void installConsole(boolean upgrade) throws Exception {
+        var fs = new Component<>(MemoryFileSystem.TYPE, disk);
+        byte[] script;
+        try (var in = Computer.class.getResourceAsStream("/init.lua")) {
+            if (in == null) throw new IOException("Missing init.lua");
+            script = in.readAllBytes();
+        }
+        if (upgrade) {
+            // Nonzero backgrounds render white in one-bit mode. Only patch the exact stock v1 file.
+            var prior = new String(script, UTF_8).replace("gpu.setBackground(0x000000)",
+                    "gpu.setBackground(0x0a1012)").replace("0x44ee88", "0x73efba").getBytes(UTF_8);
+            if (!fs.invoke("size", HOST, "/init.lua")[0].equals(prior.length)) return;
+            var handle = fs.invoke("open", HOST, "/init.lua", "r")[0];
+            try {
+                var contents = new ByteArrayOutputStream();
+                while (fs.invoke("read", HOST, handle, 2048)[0] instanceof byte[] chunk) contents.write(chunk);
+                if (!Arrays.equals(prior, contents.toByteArray())) return;
+            } finally {
+                fs.invoke("close", HOST, handle);
+            }
+        }
+        var handle = fs.invoke("open", HOST, "/init.lua", "w")[0];
+        if (!Boolean.TRUE.equals(fs.invoke("write", HOST, handle, script)[0])) {
+            throw new IOException("Cannot install init.lua");
+        }
+        fs.invoke("close", HOST, handle);
+    }
+
+    private static DisplayTier tier(int level) {
+        if (level < 1 || level > DisplayTier.values().length) throw new IllegalArgumentException("Invalid tier");
+        return DisplayTier.values()[level - 1];
+    }
+
+    int screenTier() { return screenTier.ordinal() + 1; }
+    int gpuTier() { return gpuTier.ordinal() + 1; }
+
+    private void installDisplay() {
+        screen = new TextScreen(screenTier);
+        screenNode = attach(TextScreen.TYPE, screen);
+        gpuNode = attach(GraphicsCard.TYPE, new GraphicsCard(gpuTier));
+    }
+
+    void display(int monitor, int graphics) {
+        var nextScreen = tier(monitor);
+        var nextGpu = tier(graphics);
+        if (screenTier == nextScreen && gpuTier == nextGpu) return;
+        boolean restart = running();
+        machine.stop();
+        screenNode.remove();
+        gpuNode.remove();
+        screenTier = nextScreen;
+        gpuTier = nextGpu;
+        installDisplay();
+        checkpoint();
+        if (restart) machine.start();
     }
 
     private ComponentNetwork.Node node(String name) {
@@ -135,8 +199,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
         return node;
     }
 
-    private <T> void attach(ComponentType<T> type, T device) {
-        node(type.name()).attach(new Component<>(type, device), NEIGHBORS);
+    private <T> ComponentNetwork.Node attach(ComponentType<T> type, T device) {
+        var node = node(type.name());
+        node.attach(new Component<>(type, device), NEIGHBORS);
+        return node;
     }
 
     Machine.State state() { return machine.state(); }
@@ -199,6 +265,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
         out.writeInt(FORMAT);
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
+        out.writeByte(screenTier());
+        out.writeByte(gpuTier());
         byte[] firmware = chip.snapshot();
         out.writeInt(firmware.length);
         out.write(firmware);

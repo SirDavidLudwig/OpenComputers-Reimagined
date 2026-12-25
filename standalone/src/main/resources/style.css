@@ -57,8 +57,8 @@ svg:not(.brand) { width:18px; height:18px; fill:none; stroke:currentColor; strok
   cursor:text; scrollbar-width:thin; outline:1px solid transparent;
 }
 .glass:focus-within { outline-color:#699c87 }
-#display { container-type:inline-size; min-width:426px; min-height:1em; white-space:pre; font-family:var(--mono) }
-#display div { font-size:2.04cqw; line-height:1.32; min-height:1.32em; font-variant-ligatures:none; width:max-content }
+#display { container-type:inline-size; min-width:min(640px,calc(var(--cols,80) * 5.25px)); min-height:1em; white-space:pre; font-family:var(--mono) }
+#display div { font-size:min(30px,calc(163cqw / var(--cols,80))); line-height:1.32; min-height:1.32em; font-variant-ligatures:none; width:max-content }
 #display span { display:inline-block; overflow:hidden; vertical-align:top }
 #input { position:absolute; left:16px; top:20px; opacity:0; resize:none; width:1px; height:1px; font-size:16px; padding:0; border:0; pointer-events:none }
 #overlay { position:absolute; inset:44% 0 auto; text-align:center; color:#a4b9b0; font:15px var(--mono) }
@@ -75,6 +75,16 @@ li:last-child { padding-bottom:0 }
 li canvas { width:40px; height:40px; image-rendering:pixelated }
 li strong { font-size:14px; letter-spacing:-.01em; font-weight:600 }
 li .copy { margin-left:auto; font-size:12px }
+li select {
+  grid-column:2 / -1; margin-top:-6px; width:100%; border:1px solid var(--border);
+  border-radius:6px; background:#f3f6f2; font:12px var(--mono); color:#35443d;
+  padding:5px; cursor:pointer;
+}
+li select:focus-visible { outline:2px solid #31966d; outline-offset:2px }
+#changes { margin-top:16px; border-top:1px solid var(--border); padding-top:14px }
+#limit { font-size:13px; color:var(--muted); margin-bottom:10px }
+#apply { width:100%; justify-content:center; background:#20382f; color:white; padding:9px }
+#apply:hover:enabled { background:#305343 }
 .shortcuts p,.notes { color:var(--muted); font-size:13px }
 .shortcuts p { margin:8px 0 15px; line-height:1.45 }
 #commands { gap:6px; flex-wrap:wrap }

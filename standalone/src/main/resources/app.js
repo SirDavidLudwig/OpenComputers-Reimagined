@@ -43,6 +43,8 @@ function enable(connected, running) {
   el("restart").disabled = !connected || !running;
   el("power").lastElementChild.textContent = running ? "Power off" : "Power on";
   input.disabled = !connected || !running;
+  for (const select of document.querySelectorAll("#hardware select")) select.disabled = !connected;
+  if (!connected) el("changes").hidden = true;
   for (const button of commands) button.disabled = input.disabled;
   const focus = running && !active;
   active = connected && running;
@@ -109,6 +111,46 @@ function icon(type) {
   return canvas;
 }
 
+const tiers = [
+  {width:50, height:16, bits:1},
+  {width:80, height:25, bits:4},
+  {width:160, height:50, bits:8}
+];
+let installed = "";
+
+function mode(width, height, bits) {
+  return width + " × " + height + " · " + bits + "-bit";
+}
+
+function selector(type, name) {
+  const select = document.createElement("select");
+  select.id = type + "Tier";
+  select.setAttribute("aria-label", name + " tier");
+  tiers.forEach(({width,height,bits}, i) => {
+    select.add(new Option("Tier " + (i+1) + " · " + mode(width,height,bits), String(i+1)));
+  });
+  select.onchange = preview;
+  return select;
+}
+
+function choices() {
+  return el("screenTier").value + " " + el("gpuTier").value;
+}
+
+function preview() {
+  el("changes").hidden = installed === choices();
+  const tier = tiers[Math.min(el("screenTier").value, el("gpuTier").value) - 1];
+  el("limit").textContent = "Combined limit · " + mode(tier.width, tier.height, tier.bits);
+  el("apply").textContent = active ? "Apply and restart" : "Apply hardware";
+}
+
+el("apply").onclick = async () => {
+  el("apply").disabled = true;
+  await send("display", choices());
+  el("apply").disabled = false;
+  if (active) input.focus({preventScroll:true});
+};
+
 function hardware(view) {
   const key = JSON.stringify(view.devices);
   if (key === inventory) return;
@@ -127,6 +169,7 @@ function hardware(view) {
     copy.className = "copy";
     identify(copy, name, device[0]);
     li.append(icon(type), label, copy);
+    if (type === "screen" || type === "gpu") li.append(selector(type, name));
     el("hardware").append(li);
   }
 }
@@ -137,7 +180,15 @@ function render(view) {
   const running = ["SLEEPING","RUNNING"].includes(view.state);
   enable(true, running);
   hardware(view);
-  el("resolution").textContent = view.width + " × " + view.height;
+  const pair = view.screenTier + " " + view.gpuTier;
+  if (pair !== installed) {
+    installed = pair;
+    el("screenTier").value = view.screenTier;
+    el("gpuTier").value = view.gpuTier;
+  }
+  preview();
+  el("resolution").textContent = mode(view.width, view.height, view.depth);
+  display.style.setProperty("--cols", view.width);
   el("uptime").textContent = [Math.floor(view.uptime/3600),Math.floor(view.uptime/60)%60,view.uptime%60]
     .map(part => String(part).padStart(2,"0")).join(":");
   el("status").classList.toggle("active", running);

@@ -4,9 +4,9 @@ screen.turnOn()
 gpu.bind(screen.address)
 local w, h = gpu.maxResolution()
 gpu.setResolution(w, h)
-gpu.setBackground(0x0a1012)
+gpu.setBackground(0x000000)
 gpu.fill(1, 1, w, h, " ")
-local mint, white, muted, gold = 0x73efba, 0xdbe7e6, 0x8da8ae, 0xffbf76
+local mint, white, muted, gold = 0x44ee88, 0xdbe7e6, 0x8da8ae, 0xffbf76
 local row = 1
 local function advance()
   if row == h then

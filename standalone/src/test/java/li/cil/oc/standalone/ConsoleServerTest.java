@@ -54,6 +54,15 @@ class ConsoleServerTest {
                 assertTrue(System.nanoTime() < deadline, response.body());
                 Thread.sleep(100);
             }
+            var display = home.resolve("display");
+            assertEquals(403, request(client, display, null, "1 3").statusCode());
+            assertEquals(400, request(client, display, token, "0 2").statusCode());
+            assertEquals(400, request(client, display, token, "1").statusCode());
+            assertEquals(204, request(client, display, token, "1 3").statusCode());
+            var changed = JsonParser.parseString(request(client, state, token, null).body()).getAsJsonObject();
+            assertEquals(1, changed.get("screenTier").getAsInt());
+            assertEquals(3, changed.get("gpuTier").getAsInt());
+            assertEquals(1, changed.get("depth").getAsInt());
             assertEquals(204, request(client, home.resolve("power"), token, "stop").statusCode());
             assertTrue(request(client, state, token, null).body().contains("STOPPED"));
             assertEquals(409, request(client, home.resolve("paste"), token, "no").statusCode());

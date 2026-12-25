@@ -12,6 +12,16 @@ From this directory, use JDK 25 or newer and run the following command. On Windo
 
 Open the full link printed by the host, including the part after `#`. The server listens only on `127.0.0.1` and generates a new private link each launch. Anyone with access to that link on this computer can control the same machine. **Run trusted Lua only.** The VM limits instruction slices but has no heap quota. Closing a tab leaves the host running. Stop it with Ctrl+C in the terminal.
 
+Under **Hardware**, choose a screen and graphics card independently. The lower tier sets the resolution and color limit. Both default to Tier 2. **Apply and restart** keeps the disk and EEPROM but closes running programs. Changing hardware while powered off leaves the computer off. The selections persist across launches.
+
+| Tier | Maximum resolution | Color depth |
+| --- | --- | --- |
+| 1 | 50 × 16 | 1 bit, black and white |
+| 2 | 80 × 25 | 4 bits, 16 editable colors |
+| 3 | 160 × 50 | 8 bits, 240 fixed and 16 editable colors |
+
+Try `gpu.maxResolution()`, `gpu.maxDepth()` and `gpu.getDepth()` at the prompt. Older standalone saves upgrade on the next save. Only the original, unedited console gets the new colors. For custom programs, use zero for black on Tier 1. Every nonzero RGB value displays as white.
+
 The bundled BIOS loads [the Lua console](standalone/src/main/resources/init.lua) from a 1 MiB virtual disk. Click the screen, type `6 * 7` and press Enter. The result should be `42`. Use ↑ and ↓ for history and Esc to release focus. Quick commands insert text at the prompt. Pasted lines are joined with spaces and wait for Enter. Each paste is limited to 4096 UTF-8 bytes.
 
 - Try `help`, `devices`, `ls`, `clear`, `reboot` and `shutdown`. The console also evaluates single-line Lua expressions and statements. It provides `gpu` and `disk` proxies. Use **Restart** to interrupt a busy program.
@@ -150,7 +160,9 @@ Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a fac
 
 ## Virtual display and input
 
-Install a `GraphicsCard` and a `TextScreen(width, height)` on separate nodes using their `TYPE` contracts. Firmware binds the GPU to a visible screen address. Each operation checks the caller's current view. The host reads `isOn()`, `width()`, `height()`, `line(y)` and `cell(x, y)` on the host thread. Coordinates start at one. The display uses one cell per Unicode code point and 24-bit RGB, without palettes or off-screen buffers. Resizing preserves the overlapping area.
+Install a `GraphicsCard(DisplayTier.TWO)` and a `TextScreen(DisplayTier.THREE)` on separate nodes using their `TYPE` contracts for an 80 × 25, 4-bit display. Hosts can also use `GraphicsCard()` with `TextScreen(width, height)` for custom true-color surfaces. Firmware binds the GPU to a visible screen address. Each operation checks the caller's current view. The host reads `isOn()`, `width()`, `height()`, `line(y)` and `cell(x, y)` on the host thread. Coordinates start at one. Each Unicode code point occupies one cell. Resizing preserves the overlapping area. The maximum width and height are independent bounds. Off-screen buffers are unavailable.
+
+Binding resets resolution and color depth to the highest common mode. Pass `false` as the second argument to keep compatible settings. If another card selects an incompatible mode, bind again to resume drawing. Use `setDepth(bits)` to change the active depth. In 4-bit and 8-bit modes, `getPaletteColor(index)` and `setPaletteColor(index, rgb)` use indices 0–15. To draw with a palette entry, pass `true` as the second argument to `setForeground` or `setBackground`. Editing an entry recolors existing cells using it. Changing depth converts existing pixels and resets the palette.
 
 For keyboard input, create a node, construct `new Keyboard(node)` and attach a `Component<>(Keyboard.TYPE, keyboard)` to that node. Call `keyDown(character, keyCode)`, `keyUp(character, keyCode)` or `paste(text)` on the host thread. Each event starts with the emitting device address. The host translates native keys and authorizes input. The [Lua integration tests](core/lua/src/test/java/li/cil/oc/core/lua/LuaArchitectureTest.java) show the wiring and firmware.
 
