@@ -3,14 +3,19 @@ local host, boot, environment, secret, seed = ...
 eris.settings("spkey", secret)
 local setmeta, getmeta = debug.setmetatable, getmetatable
 local sethook, traceback, raise = debug.sethook, debug.traceback, error
+-- A single counter for the whole VM. Per-thread counters forget work when a short coroutine exits.
+local remaining = 250
 local function deadline()
+  remaining = remaining - 1
+  if remaining > 0 then return end
+  remaining = 250
   local status = host("count")
   if status > 0 then
-    if status == 2 then sethook(deadline, "", 1) end
+    if status == 2 then remaining = 1 end
     raise("too long without yielding", 0)
   end
 end
-local function watch(thread) sethook(thread, deadline, "", 250) end
+local function watch(thread) sethook(thread, deadline, "", 1) end
 local perms, inverse = {}, {}
 local function permanent(name, fn)
   perms[fn], inverse[name] = name, fn
@@ -25,12 +30,13 @@ for name, value in pairs(_G) do
   end
 end
 permanent("host",host)
+permanent("deadline",deadline)
 permanent("ipairs_iter",ipairs({}))
 permanent("utf8_iter",utf8.codes(""))
 local pack, unpack = table.pack, table.unpack
 local resume, status, gethook = coroutine.resume, coroutine.status, debug.gethook
 function coroutine.resume(thread, ...)
-  -- Reinstall only after creation or Eris restore. Resetting the hook drops partial slices.
+  -- Restored children need their native hook reattached.
   if status(thread) == "suspended" and not gethook(thread) then watch(thread) end
   return resume(thread, ...)
 end
@@ -114,10 +120,11 @@ end
 local start = assert(load(boot, "=boot"))
 local setup = environment and assert(load(environment, "=OpenOS"))
 local function save(...)
-  return persistence.persist(perms, {getmeta(""), pack(...)})
+  return persistence.persist(perms, {getmeta(""), pack(...), remaining})
 end
 local function restore(data)
   local restored = persistence.unpersist(inverse, data)
+  remaining = restored[3] or 250
   setmeta("", restored[1])
   local values = restored[2]
   watch(values[1])

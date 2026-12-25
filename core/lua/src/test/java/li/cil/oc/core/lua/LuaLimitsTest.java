@@ -426,6 +426,50 @@ class LuaLimitsTest {
     }
 
     @Test
+    void nativeCheckpointPreservesPartialInstructionCounts() throws Exception {
+        nativeEngine = true;
+        temporaryDisk = UUID.randomUUID();
+        try (var pc = boot(MachineHardware.DEFAULT, """
+                for i=1,50 do
+                  local n=0
+                  for j=1,64 do n=n+j end
+                  computer.pullSignal(0.05)
+                end
+                computer.pullSignal()
+                """)) {
+            run(pc, 2);
+            for (int i=0; i<50; i++) {
+                pc.tick();
+                assertEquals(SLEEPING, pc.state());
+                var image = pc.snapshot();
+                pc.stop();
+                pc.restore(image);
+            }
+            assertTrue(nativeCpu.cpuTime() >= 0.03, "Too little CPU time: " + nativeCpu.cpuTime());
+        }
+    }
+
+    @Test
+    void creatingShortLivedNativeCoroutinesCannotDiscardPartialBudgets() throws Exception {
+        nativeEngine = true;
+        try (var pc = boot(new MachineHardware(ONE, K512), """
+                local total = 0
+                for j=1,1000 do
+                  assert(coroutine.resume(coroutine.create(function()
+                    local n = 0
+                    for i=1,100 do n = n + i end
+                    total = total + n
+                  end)))
+                end
+                assert(total == 5050000)
+                """)) {
+            int ticks = run(pc, 100);
+            assertEquals(STOPPED, pc.state(), () -> String.valueOf(pc.lastError()));
+            assertTrue(ticks >= 40, "new coroutines finished in " + ticks + " ticks");
+        }
+    }
+
+    @Test
     void smallChildResumesStillConsumeTheirShareOfTheNativeBudget() throws Exception {
         nativeEngine = true;
         try (var pc = boot(new MachineHardware(ONE, K512), """
