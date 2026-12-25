@@ -18,6 +18,8 @@ public final class TextScreen {
 
     final int maxWidth;
     final int maxHeight;
+    final int maxDepth;
+    ScreenColors colors;
     int width;
     int height;
     int foreground = 0xffffff;
@@ -25,16 +27,28 @@ public final class TextScreen {
     private Cell[] cells;
     private boolean on = true;
 
+    public TextScreen(DisplayTier tier) {
+        this(tier.width, tier.height, tier.depth);
+    }
+
+    /** Custom true-color surface for hosts that do not simulate a hardware tier. */
     public TextScreen(int width, int height) {
+        this(width, height, 24);
+    }
+
+    private TextScreen(int width, int height, int depth) {
         if (width < 1 || height < 1 || (long) width * height > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("invalid screen size");
         }
         maxWidth = width;
         maxHeight = height;
+        maxDepth = depth;
+        colors = new ScreenColors(depth);
         resize(width, height);
     }
 
     public int width() { return width; }
+    public int depth() { return colors.depth; }
     public int height() { return height; }
     public boolean isOn() { return on; }
 
@@ -45,6 +59,12 @@ public final class TextScreen {
     }
 
     public Cell cell(int x, int y) {
+        var cell = stored(x, y);
+        if (cell.foreground >= 0 && cell.background >= 0) return cell;
+        return new Cell(cell.codePoint, colors.rgb(cell.foreground), colors.rgb(cell.background));
+    }
+
+    Cell stored(int x, int y) {
         if (!inside(x, y)) throw new IllegalArgumentException("position outside screen");
         return cells[index(x, y)];
     }
@@ -58,11 +78,30 @@ public final class TextScreen {
     private int index(int x, int y) { return (y - 1) * width + x - 1; }
     private boolean inside(long x, long y) { return x >= 1 && x <= width && y >= 1 && y <= height; }
 
+    int setDepth(int depth) {
+        int previous = depth();
+        if (depth == previous) return previous;
+        var next = new ScreenColors(depth);
+        for (int i = 0; i < cells.length; i++) {
+            var old = cells[i];
+            cells[i] = new Cell(old.codePoint, next.encode(colors.rgb(old.foreground)),
+                    next.encode(colors.rgb(old.background)));
+        }
+        foreground = colors.rgb(foreground);
+        background = colors.rgb(background);
+        colors = next;
+        return previous;
+    }
+
+    private Cell paint(int codePoint) {
+        return new Cell(codePoint, colors.encode(foreground), colors.encode(background));
+    }
+
     boolean resize(int w, int h) {
         if (w < 1 || h < 1 || w > maxWidth || h > maxHeight) throw new IllegalArgumentException("invalid resolution");
         if (w == width && h == height) return false;
         var next = new Cell[w * h];
-        Arrays.fill(next, new Cell(' ', foreground, background));
+        Arrays.fill(next, paint(' '));
         for (int y = 0; y < Math.min(height, h); y++) {
             System.arraycopy(cells, y * width, next, y * w, Math.min(w, width));
         }
@@ -73,9 +112,11 @@ public final class TextScreen {
     }
 
     void set(long x, long y, String text, boolean vertical) {
+        int fg = colors.encode(foreground);
+        int bg = colors.encode(background);
         for (int i = 0; i < text.length() && x <= width && y <= height;) {
             int cp = text.codePointAt(i);
-            if (inside(x, y)) cells[index((int) x, (int) y)] = new Cell(cp, foreground, background);
+            if (inside(x, y)) cells[index((int) x, (int) y)] = new Cell(cp, fg, bg);
             i += Character.charCount(cp);
             if (vertical) y++;
             else x++;
@@ -84,7 +125,7 @@ public final class TextScreen {
 
     void fill(int x, int y, int w, int h, String text) {
         if (text.codePointCount(0, text.length()) != 1) throw new IllegalArgumentException("expected one character");
-        var cell = new Cell(text.codePointAt(0), foreground, background);
+        var cell = paint(text.codePointAt(0));
         for (int row = Math.max(1, y); row <= height && row < (long) y + h; row++) {
             for (int col = Math.max(1, x); col <= width && col < (long) x + w; col++) {
                 cells[index(col, row)] = cell;

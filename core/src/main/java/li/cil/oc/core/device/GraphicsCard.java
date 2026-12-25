@@ -12,41 +12,80 @@ import static java.util.Map.entry;
 
 public final class GraphicsCard {
     public static final ComponentType<GraphicsCard> TYPE = new ComponentType<>("gpu", Map.ofEntries(
-            entry("bind", new Callback<>("Select a visible screen", (d,c,a) -> d.bind(c, a.checkString(0)))),
+            entry("bind", new Callback<>("Select a visible screen", (d,c,a) -> {
+                // Lua next(component.list("screen")) also passes the device type. Only false opts out.
+                boolean reset = !a.isDefined(1) || !Boolean.FALSE.equals(a.checkAny(1));
+                return d.bind(c, a.checkString(0), reset);
+            })),
             entry("getScreen", new Callback<>("Bound screen address", (d,c,a) ->
                     d.screen(c) == null ? unbound() : new Object[]{d.address.toString()})),
-            entry("maxResolution", operation("Maximum dimensions", (s,a) -> new Object[]{s.maxWidth, s.maxHeight})),
-            entry("getResolution", operation("Current dimensions", (s,a) -> new Object[]{s.width, s.height})),
-            entry("setResolution", operation("Resize", (s,a) ->
-                    new Object[]{s.resize(a.checkInteger(0), a.checkInteger(1))})),
-            entry("getForeground", operation("Text RGB", (s,a) -> new Object[]{s.foreground, false})),
-            entry("getBackground", operation("Background RGB", (s,a) -> new Object[]{s.background, false})),
-            entry("setForeground", operation("Set text RGB", (s,a) -> color(s, a, true))),
-            entry("setBackground", operation("Set background RGB", (s,a) -> color(s, a, false))),
-            entry("get", operation("Read cell", (s,a) -> {
-                var cell = s.cell(a.checkInteger(0), a.checkInteger(1));
-                return new Object[]{Character.toString(cell.codePoint()), cell.foreground(), cell.background()};
+            entry("maxResolution", operation("Maximum dimensions", (g,s,a) -> new Object[]{g.width(s), g.height(s)})),
+            entry("getResolution", operation("Current dimensions", (g,s,a) -> new Object[]{s.width, s.height})),
+            entry("setResolution", operation("Resize", (g,s,a) ->
+                    new Object[]{g.resize(s, a.checkInteger(0), a.checkInteger(1))})),
+            entry("maxDepth", operation("Maximum color depth", (g,s,a) -> new Object[]{g.depth(s)})),
+            entry("getDepth", operation("Current color depth", (g,s,a) -> new Object[]{s.depth()})),
+            entry("setDepth", operation("Change color depth", (g,s,a) -> {
+                int depth = a.checkInteger(0);
+                if (depth > g.depth(s)) throw new IllegalArgumentException("unsupported depth");
+                return new Object[]{s.setDepth(depth)};
             })),
-            entry("set", operation("Write text", (s,a) -> {
+            entry("getPaletteColor", operation("Read palette RGB", (g,s,a) ->
+                    new Object[]{s.colors.palette(a.checkInteger(0))})),
+            entry("setPaletteColor", operation("Change palette RGB", (g,s,a) ->
+                    new Object[]{s.colors.setPalette(a.checkInteger(0), a.checkInteger(1))})),
+            entry("getForeground", operation("Text RGB", (g,s,a) -> selected(s.foreground))),
+            entry("getBackground", operation("Background RGB", (g,s,a) -> selected(s.background))),
+            entry("setForeground", operation("Set text RGB", (g,s,a) -> color(s, a, true))),
+            entry("setBackground", operation("Set background RGB", (g,s,a) -> color(s, a, false))),
+            entry("get", operation("Read cell", (g,s,a) -> {
+                var cell = s.stored(a.checkInteger(0), a.checkInteger(1));
+                int fg = cell.foreground(), bg = cell.background();
+                String text = Character.toString(cell.codePoint());
+                if (s.depth() == 24) return new Object[]{text, fg, bg};
+                return new Object[]{text, s.colors.rgb(fg), s.colors.rgb(bg),
+                        fg < 0 ? ~fg : null, bg < 0 ? ~bg : null};
+            })),
+            entry("set", operation("Write text", (g,s,a) -> {
                 s.set(a.checkInteger(0), a.checkInteger(1), a.checkString(2), a.isDefined(3) && a.checkBoolean(3));
                 return new Object[]{true};
             })),
-            entry("fill", operation("Paint rectangle", (s,a) -> {
+            entry("fill", operation("Paint rectangle", (g,s,a) -> {
                 s.fill(a.checkInteger(0), a.checkInteger(1), a.checkInteger(2), a.checkInteger(3), a.checkString(4));
                 return new Object[]{true};
             })),
-            entry("copy", operation("Copy rectangle by offset", (s,a) -> {
+            entry("copy", operation("Copy rectangle by offset", (g,s,a) -> {
                 s.copy(a.checkInteger(0), a.checkInteger(1), a.checkInteger(2), a.checkInteger(3),
                         a.checkInteger(4), a.checkInteger(5));
                 return new Object[]{true};
             }))
     ));
 
+    private final DisplayTier tier;
     private UUID address;
 
-    private Object[] bind(CallContext caller, String id) {
+    public GraphicsCard() { tier = null; }
+
+    public GraphicsCard(DisplayTier tier) { this.tier = java.util.Objects.requireNonNull(tier); }
+
+    private int width(TextScreen s) { return tier == null ? s.maxWidth : Math.min(s.maxWidth, tier.width); }
+    private int height(TextScreen s) { return tier == null ? s.maxHeight : Math.min(s.maxHeight, tier.height); }
+    private int depth(TextScreen s) { return tier == null ? s.maxDepth : Math.min(s.maxDepth, tier.depth); }
+
+    private boolean resize(TextScreen s, int width, int height) {
+        if (width > width(s) || height > height(s)) throw new IllegalArgumentException("unsupported resolution");
+        return s.resize(width, height);
+    }
+
+    private Object[] bind(CallContext caller, String id, boolean reset) {
         var target = UUID.fromString(id);
-        if (!(caller.device(target) instanceof TextScreen)) return new Object[]{null, "no such screen"};
+        if (!(caller.device(target) instanceof TextScreen s)) return new Object[]{null, "no such screen"};
+        if (reset || s.width > width(s) || s.height > height(s)) s.resize(width(s), height(s));
+        if (reset || s.depth() > depth(s)) s.setDepth(depth(s));
+        if (reset) {
+            s.foreground = 0xffffff;
+            s.background = 0;
+        }
         address = target;
         return new Object[]{true};
     }
@@ -57,20 +96,28 @@ public final class GraphicsCard {
 
     private static Object[] unbound() { return new Object[]{null, "no screen"}; }
 
-    private static Callback<GraphicsCard> operation(String doc, java.util.function.BiFunction<TextScreen, Arguments, Object[]> op) {
+    @FunctionalInterface
+    private interface Operation {
+        Object[] apply(GraphicsCard gpu, TextScreen screen, Arguments args);
+    }
+
+    private static Callback<GraphicsCard> operation(String doc, Operation op) {
         return new Callback<>(doc, 16, Callback.Access.METHOD, (gpu, caller, args) -> {
             var screen = gpu.screen(caller);
-            return screen == null ? unbound() : op.apply(screen, args);
+            return screen == null ? unbound() : op.apply(gpu, screen, args);
         });
     }
 
+    private static Object[] selected(int value) {
+        return new Object[]{value < 0 ? ~value : value, value < 0};
+    }
+
     private static Object[] color(TextScreen screen, Arguments args, boolean foreground) {
-        int value = args.checkInteger(0);
-        if (value < 0 || value > 0xffffff) throw new IllegalArgumentException("invalid RGB");
-        if (args.isDefined(1) && args.checkBoolean(1)) throw new IllegalArgumentException("palette unavailable");
+        int value = screen.colors.checked(args.checkInteger(0), args.isDefined(1) && args.checkBoolean(1));
         int previous = foreground ? screen.foreground : screen.background;
         if (foreground) screen.foreground = value;
         else screen.background = value;
-        return new Object[]{previous, false};
+        if (screen.depth() == 24) return new Object[]{previous, false};
+        return new Object[]{screen.colors.rgb(previous), previous < 0 ? ~previous : null};
     }
 }

@@ -1,0 +1,119 @@
+package li.cil.oc.core.device;
+
+import li.cil.oc.core.component.CallContext;
+import li.cil.oc.core.component.Component;
+import org.junit.jupiter.api.Test;
+
+import java.util.UUID;
+
+import static li.cil.oc.core.device.DisplayTier.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class DisplayTierTest {
+    private final UUID id = UUID.randomUUID();
+    private TextScreen screen;
+    private Component<GraphicsCard> gpu;
+    private final CallContext caller = new CallContext() {
+        public Object device(UUID address) { return id.equals(address) ? screen : null; }
+        public boolean signal(String name, Object... args) { return false; }
+    };
+
+    private Object[] call(String name, Object... args) throws Exception {
+        return gpu.invoke(name, caller, args);
+    }
+
+    private void bind(DisplayTier monitor, DisplayTier card) throws Exception {
+        screen = new TextScreen(monitor);
+        gpu = new Component<>(GraphicsCard.TYPE, new GraphicsCard(card));
+        assertEquals(true, call("bind", id.toString())[0]);
+    }
+
+    @Test
+    void allNinePairsUseTheLowerTierAndRejectUnsupportedModesAtomically() throws Exception {
+        for (var monitor : DisplayTier.values()) {
+            for (var card : DisplayTier.values()) {
+                bind(monitor, card);
+                int tier = Math.min(monitor.ordinal(), card.ordinal());
+                int w = new int[]{50, 80, 160}[tier];
+                int h = new int[]{16, 25, 50}[tier];
+                int bits = new int[]{1, 4, 8}[tier];
+                assertArrayEquals(new Object[]{w, h}, call("maxResolution"));
+                assertEquals(bits, call("maxDepth")[0]);
+                assertThrows(IllegalArgumentException.class, () -> call("setResolution", w + 1, h));
+                assertThrows(IllegalArgumentException.class, () -> call("setResolution", w, h + 1));
+                assertThrows(IllegalArgumentException.class, () -> call("setDepth", bits == 1 ? 4 : bits * 2));
+                assertThrows(IllegalArgumentException.class, () -> call("setDepth", 2));
+                assertArrayEquals(new Object[]{w, h}, call("getResolution"));
+                assertEquals(bits, call("getDepth")[0]);
+                assertEquals(bits, screen.depth());
+                call("set", w, h, "Z");
+                assertEquals('Z', screen.cell(w, h).codePoint());
+            }
+        }
+    }
+
+    @Test
+    void preservesCompatibleModesOnlyWhenResetIsDisabled() throws Exception {
+        bind(THREE, TWO);
+        call("setResolution", 42, 12);
+        assertEquals(4, call("setDepth", 1)[0]);
+        call("bind", id.toString(), false);
+        assertArrayEquals(new Object[]{42, 12}, call("getResolution"));
+        assertEquals(1, call("getDepth")[0]);
+        call("bind", id.toString());
+        assertArrayEquals(new Object[]{80, 25}, call("getResolution"));
+        assertEquals(4, call("getDepth")[0]);
+        gpu = new Component<>(GraphicsCard.TYPE, new GraphicsCard(ONE));
+        call("bind", id.toString(), false);
+        assertArrayEquals(new Object[]{50, 16}, call("getResolution"));
+        assertEquals(1, call("getDepth")[0]);
+    }
+
+    @Test
+    void monochromeMapsAnyNonzeroRgbToWhiteAndRejectsPalettes() throws Exception {
+        bind(ONE, THREE);
+        call("setForeground", 1);
+        call("setBackground", 0);
+        call("set", 1, 1, "A");
+        assertEquals(new TextScreen.Cell('A', 0xffffff, 0), screen.cell(1, 1));
+        assertThrows(IllegalArgumentException.class, () -> call("setForeground", 1, true));
+        assertThrows(IllegalArgumentException.class, () -> call("getPaletteColor", 0));
+        call("setBackground", 0x008000);
+        call("setForeground", 0);
+        call("fill", 2, 2, 1, 1, "B");
+        assertEquals(new TextScreen.Cell('B', 0, 0xffffff), screen.cell(2, 2));
+    }
+
+    @Test
+    void fourBitCellsKeepPaletteReferencesThroughCopyAndResize() throws Exception {
+        bind(THREE, TWO);
+        call("setForeground", 0xfe3333);
+        call("setBackground", 6, true);
+        assertArrayEquals(new Object[]{6, true}, call("getBackground"));
+        call("set", 1, 1, "A");
+        assertArrayEquals(new Object[]{"A", 0xff3333, 0xff6699, 14, 6}, call("get", 1, 1));
+        call("copy", 1, 1, 1, 1, 1, 0);
+        call("setResolution", 40, 10);
+        assertEquals(0xff3333, call("setPaletteColor", 14, 0x112233)[0]);
+        assertEquals(0x112233, screen.cell(2, 1).foreground());
+        assertThrows(IllegalArgumentException.class, () -> call("setPaletteColor", 16, 123));
+        assertThrows(IllegalArgumentException.class, () -> call("setPaletteColor", 14, -1));
+        assertEquals(0x112233, call("getPaletteColor", 14)[0]);
+    }
+
+    @Test
+    void eightBitUsesTheColorCubeAndSixteenCustomColors() throws Exception {
+        bind(THREE, THREE);
+        assertEquals(0x0f0f0f, call("getPaletteColor", 0)[0]);
+        call("setForeground", 0x00ff01);
+        call("setBackground", 0x0f0f0f);
+        call("set", 2, 1, "B");
+        assertArrayEquals(new Object[]{"B", 0x00ff00, 0x0f0f0f, null, 0}, call("get", 2, 1));
+        call("setPaletteColor", 0, 0x123456);
+        assertEquals(0x123456, screen.cell(2, 1).background());
+        call("setDepth", 1);
+        assertEquals(new TextScreen.Cell('B', 0xffffff, 0xffffff), screen.cell(2, 1));
+        call("setDepth", 8);
+        assertEquals(0x0f0f0f, call("getPaletteColor", 0)[0]);
+    }
+}
