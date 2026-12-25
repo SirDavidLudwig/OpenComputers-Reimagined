@@ -283,4 +283,3 @@ function text.wrappedLines(value, width, maxWidth)
     end
   end
 end
-

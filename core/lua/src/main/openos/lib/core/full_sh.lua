@@ -600,5 +600,3 @@ function sh.internal.parse_sub(input, quotes)
 
   return table.concat(packed)
 end
-
-

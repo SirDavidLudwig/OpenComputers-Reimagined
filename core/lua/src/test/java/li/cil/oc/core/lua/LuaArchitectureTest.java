@@ -23,11 +23,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(5)
 class LuaArchitectureTest {
+    private UUID temporaryDisk;
     private final ComputerRuntime runtime = ComputerRuntime.builder(new RuntimeHost() {
         public long worldTime() { return 42; }
         public Optional<byte[]> load(UUID id, String name) { return Optional.empty(); }
         public void save(UUID id, String name, byte[] bytes) { fail(); }
-    }).architecture("lua", LuaArchitecture::new).build();
+    }).architecture("lua", ctx -> new LuaArchitecture(ctx, temporaryDisk)).build();
 
     private final Machine machine = runtime.createMachine("lua", UUID.randomUUID());
     private final Component<Eeprom> chip = new Component<>(Eeprom.TYPE, new Eeprom());
@@ -47,6 +48,35 @@ class LuaArchitectureTest {
     private void runUntil(Machine.State expected) {
         for (int i = 0; i < 100 && machine.state() != expected && machine.state() != CRASHED; i++) machine.tick();
         assertEquals(expected, machine.state(), () -> String.valueOf(machine.lastError()));
+    }
+
+    @Test
+    void openOSEnvironmentUsesTheHostClockAndExposesOnlyGuestServices() throws Exception {
+        var tmp = runtime.network().addNode(Visibility.NETWORK);
+        tmp.attach(new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(8192)), Visibility.NETWORK);
+        machine.node().connect(tmp);
+        temporaryDisk = tmp.address();
+        boot("""
+                assert(component.type(computer.tmpAddress()) == "filesystem")
+                assert(os.time() == 2 and os.date("%F %T") == "1970-01-01 00:00:02")
+                assert(os.date("*t", 86400).day == 2)
+                assert(type(debug.traceback) == "function" and debug.sethook == nil)
+                assert(io == nil and os.execute == nil and package == nil and luajava == nil)
+                assert(not pcall(checkArg, 1, 1, "string"))
+                checkArg(1, nil, "string", "nil")
+                assert(unicode.sub("éa", 3) == "" and unicode.wtrunc("abc", 1) == "")
+                """);
+        runUntil(STOPPED);
+    }
+
+    @Test
+    void openOSDisksAreIndependentAndFailIfTooSmall() throws Exception {
+        assertThrows(java.io.IOException.class, () -> OpenOS.disk(1024));
+        var first = new Component<>(MemoryFileSystem.TYPE, OpenOS.disk(1024 * 1024));
+        var second = new Component<>(MemoryFileSystem.TYPE, OpenOS.disk(1024 * 1024));
+        assertEquals(true, first.invoke("remove", machine, "bin")[0]);
+        assertEquals(true, second.invoke("exists", machine, "bin/sh.lua")[0]);
+        assertEquals("OpenOS", second.invoke("getLabel", machine)[0]);
     }
 
     @Test

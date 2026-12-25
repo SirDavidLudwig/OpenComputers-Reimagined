@@ -328,4 +328,3 @@ end
 if not opts.C then
   writeCount(dirs, files)
 end
-

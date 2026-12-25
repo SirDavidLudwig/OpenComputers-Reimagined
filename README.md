@@ -31,15 +31,48 @@ The original recipe set skips the intermediate Circuit Board. It remains availab
 
 ## Run a standalone computer
 
-From this directory, use JDK 25 or newer and run the following command. On Windows, use `gradlew.bat`.
+Use JDK 25 or newer. On Windows, use `gradlew.bat`.
+
+### OpenOS 1.8.10
+
+```sh
+./gradlew -p standalone run --args="--openos" --console=plain
+```
+
+Open the private link printed by the host and wait for the `/home #` prompt on Screen 1. Try these commands, pressing Enter after each.
+
+```sh
+ls /bin
+components
+df
+echo hello > note
+cat note
+lua
+```
+
+At `lua>`, try `6*7` and press **Ctrl+D** to return to the shell. To write a program, run `edit hello.lua`, type `print("Hello!")`, save with **Ctrl+S**, close with **Ctrl+W**, then run `lua hello.lua`. The shortcut buttons work even when the browser reserves those keys. Tab completes commands and Esc releases the keyboard. Pasted lines are joined with spaces so you can review them before pressing Enter.
+
+The first launch installs [OpenOS](core/lua/src/main/openos) from the supplied OpenComputers 1.16.5 distribution ([license](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). It includes the original shell, programs, libraries and manuals. The long listing in `ls` uses a minimum column width for Cobalt when file dates are unknown.
+
+OpenOS uses its own persistent 1 MiB drive in `standalone/run/openos/computer.bin`. The 256 KiB drive at `/tmp` resets on every boot. Existing images are never reinstalled. Use `--args="--openos other-directory"` for another computer. The two modes reject each other's saves.
+
+OpenOS runs on the installed virtual devices. Internet, redstone, user management and speaker output are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The VM reports a fixed 1 MiB to OpenOS for buffer sizing and cannot measure or limit guest heap usage. Only run trusted programs.
+
+### Basic Lua console
+
+The original console still uses its own save and accepts Lua expressions immediately.
 
 ```sh
 ./gradlew -p standalone run --console=plain
 ```
 
-Open the full link printed by the host, including the part after `#`. The server listens only on `127.0.0.1` and generates a new private link each launch. Anyone with access to that link on this computer can control the same machine. **Run trusted Lua only.** The VM limits instruction slices but has no heap quota. Closing a tab leaves the host running. Stop it with Ctrl+C in the terminal.
+### Shared controls
+
+In either mode, open the full link printed by the host, including the part after `#`. The server listens only on `127.0.0.1` and generates a new private link each launch. Anyone with access to that link on this computer can control the same machine. **Run trusted Lua only.** The VM limits instruction slices but has no heap quota. Closing a tab leaves the host running. Stop it with Ctrl+C in the terminal.
 
 Use **Add screen** to attach up to eight screens in total. Click a numbered button to switch views. Each browser tab chooses its own view. All views share one computer, keyboard and GPU. Switching views leaves the GPU binding and running program alone. **Remove screen** disconnects the selected extra screen and discards its contents. The remaining screens keep their numbers.
+
+### Lua console examples
 
 The bundled console runs on **Screen 1**. After adding Screen 2, run this line on Screen 1, then switch to Screen 2 to see the result.
 
@@ -49,6 +82,8 @@ gpu.bind(screenAddress(2)); gpu.set(1, 1, "Hello from Screen 2")
 
 The console returns the GPU to Screen 1 after each command. Use `gpu.bind(screenAddress(2), false)` to keep a compatible display mode when switching back to Screen 2. Custom programs can use `component.list("screen", true)` and each screen's standalone `getIndex()` method to match addresses to buttons.
 
+### Display hardware
+
 Under **Hardware**, set the selected screen's tier and the shared graphics card's tier independently. The lower tier sets the resolution and color limit. Both default to Tier 2. **Apply and restart** keeps the disk and EEPROM but closes running programs. Changing hardware while powered off leaves the computer off. The selections persist across launches.
 
 | Tier | Maximum resolution | Color depth |
@@ -57,7 +92,7 @@ Under **Hardware**, set the selected screen's tier and the shared graphics card'
 | 2 | 80 × 25 | 4 bits, 16 editable colors |
 | 3 | 160 × 50 | 8 bits, 240 fixed and 16 editable colors |
 
-Try `gpu.maxResolution()`, `gpu.maxDepth()` and `gpu.getDepth()` at the prompt. The next save upgrades older images to the new format. Back up the image first if you need to use it with an older host. Only the unedited stock console gets updated, and only if the disk has room. For custom programs, use zero for black on Tier 1. Every nonzero RGB value displays as white.
+In the basic Lua console, try `gpu.maxResolution()`, `gpu.maxDepth()` and `gpu.getDepth()` at the prompt. The next save upgrades older images to the new format. Back up the image first if you need to use it with an older host. Only the unedited stock console gets updated, and only if the disk has room. For custom programs, use zero for black on Tier 1. Every nonzero RGB value displays as white.
 
 The bundled BIOS loads [the Lua console](standalone/src/main/resources/init.lua) from a 1 MiB virtual disk. Click the screen, type `6 * 7` and press Enter. The result should be `42`. Use ↑ and ↓ for history and Esc to release focus. Quick commands insert text at the prompt. Pasted lines are joined with spaces and wait for Enter. Each paste is limited to 4096 UTF-8 bytes.
 
@@ -66,7 +101,7 @@ The bundled BIOS loads [the Lua console](standalone/src/main/resources/init.lua)
 - Gradle uses `standalone/run/computer.bin`. The host checkpoints the virtual disk, EEPROM and machine identity every 100 ticks, on power off and on normal exit. Screen contents, Lua variables and open handles are transient. Use `--args="other-run"` to launch a separate save. Back up the image before editing `/init.lua` or flashing the EEPROM. A damaged image or a locked save prevents startup.
 - To distribute the host, run `./gradlew -p standalone installDist`. Start `standalone/build/install/opencomputers-standalone/bin/opencomputers-standalone` (or its `.bat` launcher) with an optional data directory. The launcher defaults to `run/` under the current working directory.
 
-Run `./gradlew -p standalone test` to test the host and core independently of Minecraft. The optional browser test uses Node.js with Playwright and its Chromium browser installed. After `installDist`, run `node standalone/src/test/browser/console.cjs`. It uses temporary storage and checks mobile editing, keyboard events, command entry, power controls, independent screen views across tabs and a cold start.
+Run `./gradlew -p standalone test` to test the host and core independently of Minecraft. The optional browser test uses Node.js with Playwright and its Chromium browser installed. After `installDist`, run `node standalone/src/test/browser/console.cjs`. It uses temporary storage and checks mobile editing, keyboard events, command entry, power controls, independent screen views across tabs, a cold start, and the OpenOS shell and editor.
 
 ## Development
 
@@ -231,7 +266,9 @@ See [LuaArchitectureTest](core/lua/src/test/java/li/cil/oc/core/lua/LuaArchitect
 
 - `component.list([filter, exact])` returns an address-to-type table. Use `next` or `pairs`. Use `component.type`, `methods`, `proxy` and `invoke` for discovery and calls.
 - `computer.address()`, `uptime()`, `pullSignal([seconds])`, `pushSignal(name, ...)` and `shutdown([reboot])` use a 20-tick second. Component calls, shutdown and waiting yield from the firmware coroutine. Binary strings cross the Java boundary as byte arrays, including flat table keys.
-- Use trusted firmware only. The engine omits host I/O, package loading and debug libraries. Its instruction hook slices Lua loops across ticks. It cannot bound heap use or time inside a library or device call. It does not persist a live Lua stack or supply OpenOS.
+- Use trusted firmware only. The engine omits host I/O, package loading and debug libraries. Its instruction hook slices Lua loops across ticks. It cannot bound heap use or time inside a library or device call. It does not persist a live Lua stack.
+
+To host OpenOS, attach `OpenOS.disk(capacity)` on first installation and restore the saved drive thereafter. Provide a fresh temporary filesystem each boot and construct `new LuaArchitecture(context, temporaryDiskAddress)`. This enables guest clock, Unicode, bit32 and traceback support. Only the guest OS supplies file I/O, process and package APIs. See [Computer](standalone/src/main/java/li/cil/oc/standalone/Computer.java) for the host wiring.
 
 ## Installation
 

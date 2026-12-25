@@ -28,4 +28,3 @@ EXAMPLES
 
   head -n 32 file.txt
     Print first 32 lines of file.txt and print to stdout
-

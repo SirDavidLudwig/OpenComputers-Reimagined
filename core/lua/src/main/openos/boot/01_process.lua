@@ -81,4 +81,3 @@ fs.open = function(...)
   end
   return table.unpack(fs_open_result, 1, fs_open_result.n)
 end
-

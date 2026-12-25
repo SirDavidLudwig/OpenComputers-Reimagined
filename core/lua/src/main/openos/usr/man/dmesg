@@ -10,4 +10,3 @@ EXAMPLES
 
   dmesg touch
     Shows only "touch" events.
-

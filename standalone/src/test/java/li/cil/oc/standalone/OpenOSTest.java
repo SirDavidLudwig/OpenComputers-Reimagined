@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -32,6 +33,54 @@ class OpenOSTest {
         pc.key(true, 13, 28);
         pc.key(false, 13, 28);
         return advance(pc, 120);
+    }
+
+    @Test
+    void treatsMultilineClipboardAsInputUntilEnter() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            pc.paste("echo first\r\nsecond");
+            String input = advance(pc, 100);
+            assertTrue(input.contains("/home # echo first second"), input);
+            assertFalse(input.contains("\nfirst\n"), input);
+            var output = enter(pc, "");
+            assertTrue(output.contains("\nfirst second\n"), output);
+        }
+    }
+
+    @Test
+    void runsShellUtilitiesAndThreadedPrograms() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            for (var check : java.util.Map.of("components -l gpu", "Current dimensions", "df", "Mounted on",
+                    "mount", "(rw)", "ps", "PID", "free", "Total", "lshw", "Description").entrySet()) {
+                var output = enter(pc, check.getKey());
+                assertTrue(output.contains(check.getValue()) && !output.contains("stack traceback"), output);
+            }
+            for (var command : new String[]{"mkdir work", "touch work/old", "cp work/old work/copy", "mv work/copy work/new",
+                    "rm work/old", "ls -l work"}) {
+                var output = enter(pc, command);
+                assertTrue(output.contains("/home #") && !output.contains("stack traceback"), command + "\n" + output);
+            }
+            var listing = screen(pc).substring(screen(pc).lastIndexOf("/home # ls -l work"));
+            assertTrue(listing.contains("new") && !listing.contains("old") && !listing.contains("copy"), listing);
+            enter(pc, "lua");
+            var result = enter(pc, "local t=thread.create(function() os.sleep(0.1); print(127*3) end); t:join(2)");
+            assertTrue(result.contains("\n381\n"), result);
+            var boot = enter(pc, "=computer.setBootAddress(computer.getBootAddress())");
+            assertTrue(boot.contains("\ntrue\n"), boot);
+        }
+    }
+
+    @Test
+    void binaryTerminalOutputCannotBreakTheNextPrompt() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            enter(pc, "lua");
+            enter(pc, "print(string.char(255))");
+            var result = enter(pc, "=123+4");
+            assertTrue(result.contains("\n127\n"), result);
+        }
     }
 
     @Test
@@ -79,7 +128,7 @@ class OpenOSTest {
             var safe = enter(pc, "=debug.sethook == nil and debug.getregistry == nil and bit32.band(7,3)");
             assertTrue(safe.contains("\n3\n"), safe);
             control(pc, 32); // Ctrl+D
-            assertTrue(screen(pc).contains("/home #"), screen(pc));
+            assertTrue(screen(pc).endsWith("/home #"), screen(pc));
         }
     }
 
@@ -147,10 +196,10 @@ class OpenOSTest {
             advance(pc, 100);
         }
         var path = folder.resolve("computer.bin");
-        var saved = java.nio.file.Files.readAllBytes(path);
+        var saved = Files.readAllBytes(path);
         assertThrows(java.io.IOException.class, () -> {
             try (var ignored = Computer.open(folder, true)) {}
         });
-        assertArrayEquals(saved, java.nio.file.Files.readAllBytes(path));
+        assertArrayEquals(saved, Files.readAllBytes(path));
     }
 }

@@ -98,4 +98,3 @@ function lib.setDeviceLabel(proxy, label)
 end
 
 return lib
-

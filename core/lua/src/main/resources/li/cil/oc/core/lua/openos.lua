@@ -39,11 +39,15 @@ end
 
 -- TextScreen stores one Unicode code point per cell.
 local unicode = unicode
-unicode.char, unicode.len, unicode.wlen = utf8.char, utf8.len, utf8.len
+unicode.char = utf8.char
+-- For binary output, preserve the byte offsets used by the terminal parser.
+function unicode.len(s) return utf8.len(s) or #s end
+unicode.wlen = unicode.len
 function unicode.charWidth(s) return #s > 0 and 1 or 0 end
 function unicode.isWide() return false end
 function unicode.sub(s, i, j)
   local len = utf8.len(s)
+  if not len then return s:sub(i, j) end
   j = j or len
   i = math.max(1, i < 0 and len + i + 1 or i)
   j = math.min(len, j < 0 and len + j + 1 or j)

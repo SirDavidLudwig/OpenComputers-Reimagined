@@ -43,4 +43,3 @@ event.listen("component_removed",     components_changed)
 event.listen("component_added",       components_changed)
 event.listen("component_available",   components_changed)
 event.listen("component_unavailable", components_changed)
-

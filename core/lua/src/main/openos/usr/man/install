@@ -105,5 +105,3 @@ EXAMPLES
 
   install openos
     Searches candidates source filesystems that have .prop's that define label="OpenOS" and prompts the user to confirm install to candidate target filesystems.
-
-

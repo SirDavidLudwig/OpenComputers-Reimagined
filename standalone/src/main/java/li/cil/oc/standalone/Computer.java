@@ -322,7 +322,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     void paste(String text) {
         if (!running()) throw new IllegalStateException("Computer is off");
-        keyboard.paste(text);
+        // A clipboard newline would execute shell commands before the user presses Enter.
+        keyboard.paste(openOS ? text.replaceAll("[\\r\\n]+", " ") : text);
     }
 
     void power(String action) {

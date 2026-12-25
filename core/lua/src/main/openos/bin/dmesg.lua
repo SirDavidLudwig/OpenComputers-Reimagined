@@ -35,4 +35,3 @@ end)
 if interactive then
   gpu.setForeground(color, isPal)
 end
-

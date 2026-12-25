@@ -1,6 +1,10 @@
+local computer = computer
 local eeprom = component.proxy(...)
 computer.getBootAddress = function() return eeprom.getData() end
-computer.setBootAddress = function(address) eeprom.setData(address or "") end
+computer.setBootAddress = function(address)
+  eeprom.setData(address or "")
+  return computer.getBootAddress() == (address or "")
+end
 
 local drives = component.list("filesystem", true)
 local preferred = computer.getBootAddress()
