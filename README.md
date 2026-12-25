@@ -56,7 +56,7 @@ The first launch installs [OpenOS](core/lua/src/main/openos) from the supplied O
 
 OpenOS uses its own persistent 1 MiB drive in `standalone/run/openos/computer.bin`. The 256 KiB drive at `/tmp` resets on every boot. Existing images are never reinstalled. Use `--args="--openos other-directory"` for another computer. The two modes reject each other's saves.
 
-OpenOS runs on the installed virtual devices. Internet, redstone, user management and speaker output are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The VM reports a fixed 1 MiB to OpenOS for buffer sizing and cannot measure or limit guest heap usage. Only run trusted programs.
+OpenOS runs on the installed virtual devices. Internet, redstone, user management and speaker output are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU and 1 MiB of guest RAM. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
 
 ### Basic Lua console
 
@@ -68,7 +68,7 @@ The original console still uses its own save and accepts Lua expressions immedia
 
 ### Shared controls
 
-In either mode, open the full link printed by the host, including the part after `#`. The server listens only on `127.0.0.1` and generates a new private link each launch. Anyone with access to that link on this computer can control the same machine. **Run trusted Lua only.** The VM limits instruction slices but has no heap quota. Closing a tab leaves the host running. Stop it with Ctrl+C in the terminal.
+In either mode, open the full link printed by the host, including the part after `#`. The server listens only on `127.0.0.1` and generates a new private link each launch. Anyone with access to that link on this computer can control the same machine. **Run trusted Lua only.** Guest memory estimates and instruction limits cannot isolate untrusted code from the host JVM. Closing a tab leaves the host running. Stop it with Ctrl+C in the terminal.
 
 Use **Add screen** to attach up to eight screens in total. Click a numbered button to switch views. Each browser tab chooses its own view. All views share one computer, keyboard and GPU. Switching views leaves the GPU binding and running program alone. **Remove screen** disconnects the selected extra screen and discards its contents. The remaining screens keep their numbers.
 
@@ -164,6 +164,28 @@ Use `try (var machine = runtime.createMachine("clock", computerId))` for a compu
 - Each tick executes at most one resume or one deferred host call. Sleeping counts host ticks independently of world time. Queued events wake the engine early. A stopped or full machine rejects new events. Poll with `context.pollSignal()` until it returns null. Supported values are nil, booleans, primitive numbers, strings, binary strings and flat tables of non-null scalars.
 - Use `context.components()` to find already connected devices. Later changes enqueue signals. `context.tryInvoke(address, method, ...)` charges direct calls against one shared budget per tick. A null result requests a retry inside an `ExecutionResult.HostCall`, which checks visibility again. A completed callback always returns an array.
 - A reboot creates a new engine and clears pending work. On failure check `lastError()`, repair the cause and call `start()` again. The low-level `openArchitecture` API above leaves lifecycle, signals and device access to its caller.
+
+### Machine limits
+
+The two-argument factory uses a tier-two CPU and two 512 KiB modules. Pass [MachineHardware](core/src/main/java/li/cil/oc/core/runtime/MachineHardware.java) to select the parts for one computer. Hosts own that selection across restarts.
+
+```java
+var hardware = new MachineHardware(MachineHardware.Cpu.ONE, MachineHardware.Ram.K192, MachineHardware.Ram.K256);
+var machine = runtime.createMachine("lua", computerId, hardware);
+```
+
+| CPU | Visible component limit | CPU budget | Lua instructions per tick |
+| --- | ---: | ---: | ---: |
+| ONE | 8 | 0.5 | 5,000 |
+| TWO | 12 | 1 | 10,000 |
+| THREE | 16 | 1.5 | 15,000 |
+| CREATIVE | 1,024 | 1.5 | 15,000 |
+
+- A machine needs a CPU and at least one RAM module. Four visible filesystems count as one component, rounded down. The machine checks its limit at startup and on every tick, including while asleep.
+- The shared direct-call budget is the average of the CPU and every RAM module's budget, following OpenComputers 1.16.5. Modules of 192 or 256 KiB contribute 0.5 each, 384 or 512 KiB contribute 1 each, and 768 or 1,024 KiB contribute 1.5 each. A direct call costs one divided by its callback limit. A call that exceeds the remaining budget waits for a host call.
+- Cobalt uses deterministic instruction counts for processor speed and the OpenOS CPU clock. The instruction rates above are specific to this rewrite. All coroutines share one slice. After 100 slices of work without a guest wait or deferred host call, Lua raises `too long without yielding`. This represents five seconds of virtual CPU time at 20 ticks per second. Hosts can change the threshold with `new ComputerConfig(threads, queueSize, yieldTimeoutTicks)`. A program that keeps looping through protected calls gets ten more slices to unwind. Forced pauses and ordinary child coroutine yields never reset this timer. `computer.pullSignal(0)` yields to the host.
+- `computer.totalMemory()` reports installed bytes up to 64 MiB. `computer.freeMemory()` estimates remaining space from reachable Lua data, including tables, strings, closures and coroutine stacks. The VM checks live usage at scheduling boundaries and on allocation pressure. Bulk operations can raise `not enough memory` inside a protected call. Unhandled errors and excess live data at a scheduling boundary stop the machine. The signal queue also has a separate byte allowance equal to installed RAM. Delivery must fit the guest's remaining memory.
+- Cobalt has no native Lua allocator hook. The estimate uses logical 32-bit Lua sizes and excludes the VM baseline. Temporary allocations, library internals and JVM overhead can differ from the estimate. The instruction hook cannot interrupt Java library or device calls. Run trusted code only.
 
 ## Component framework
 
@@ -266,7 +288,7 @@ See [LuaArchitectureTest](core/lua/src/test/java/li/cil/oc/core/lua/LuaArchitect
 
 - `component.list([filter, exact])` returns an address-to-type table. Use `next` or `pairs`. Use `component.type`, `methods`, `proxy` and `invoke` for discovery and calls.
 - `computer.address()`, `uptime()`, `pullSignal([seconds])`, `pushSignal(name, ...)` and `shutdown([reboot])` use a 20-tick second. Component calls, shutdown and waiting yield from the firmware coroutine. Binary strings cross the Java boundary as byte arrays, including flat table keys.
-- Use trusted firmware only. The engine omits host I/O, package loading and debug libraries. Its instruction hook slices Lua loops across ticks. It cannot bound heap use or time inside a library or device call. It does not persist a live Lua stack.
+- Use trusted firmware only. The engine omits host I/O, package loading and debug libraries. See [machine limits](#machine-limits) for scheduling and memory accounting. It does not persist a live Lua stack.
 
 To host OpenOS, attach `OpenOS.disk(capacity)` on first installation and restore the saved drive thereafter. Provide a fresh temporary filesystem each boot and construct `new LuaArchitecture(context, temporaryDiskAddress)`. This enables guest clock, Unicode, bit32 and traceback support. Only the guest OS supplies file I/O, process and package APIs. See [Computer](standalone/src/main/java/li/cil/oc/standalone/Computer.java) for the host wiring.
 
