@@ -49,10 +49,19 @@ public final class ComputerRuntime {
     }
 
     public Architecture openArchitecture(String name, UUID computer, CallContext caller) throws Exception {
-        var factory = architectures.get(Objects.requireNonNull(name));
-        if (factory == null) throw new NoSuchElementException("Unknown architecture: " + name);
+        var factory = factory(name);
         var context = new ExecutionContext(host, computer, name, caller);
         return Objects.requireNonNull(factory.open(context), "Architecture factory returned null");
+    }
+
+    public Machine createMachine(String name, UUID computer) {
+        return new Machine(host, name, factory(name), network, computer, config.maxSignalQueueSize());
+    }
+
+    private Architecture.Factory factory(String name) {
+        var factory = architectures.get(Objects.requireNonNull(name));
+        if (factory == null) throw new NoSuchElementException("Unknown architecture: " + name);
+        return factory;
     }
 
     public static final class Builder {

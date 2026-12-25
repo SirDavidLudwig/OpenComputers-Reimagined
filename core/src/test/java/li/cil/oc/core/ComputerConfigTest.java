@@ -18,6 +18,14 @@ class ComputerConfigTest {
         assertEquals(4, ComputerConfig.DEFAULT.workerThreads());
     }
 
+    @Test
+    void usesTheLegacySignalCapacityAsDefaultAndMinimum() {
+        assertEquals(256, ComputerConfig.DEFAULT.maxSignalQueueSize());
+        assertEquals(256, new ComputerConfig(2).maxSignalQueueSize());
+        assertEquals(512, new ComputerConfig(2, 512).maxSignalQueueSize());
+        assertThrows(IllegalArgumentException.class, () -> new ComputerConfig(2, 255));
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {-1, 0, 65})
     void rejectsInvalidThreadCounts(int count) {

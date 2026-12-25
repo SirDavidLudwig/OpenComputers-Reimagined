@@ -1,0 +1,197 @@
+package li.cil.oc.core.runtime;
+
+import li.cil.oc.core.ComputerConfig;
+import li.cil.oc.core.component.Callback;
+import li.cil.oc.core.component.Component;
+import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.network.Visibility;
+import li.cil.oc.core.runtime.ExecutionResult.HostCall;
+import li.cil.oc.core.runtime.ExecutionResult.Shutdown;
+import li.cil.oc.core.runtime.ExecutionResult.Sleep;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.UUID;
+
+import static li.cil.oc.core.runtime.Machine.State.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class MachineTest {
+    private final UUID id = UUID.randomUUID();
+    private final ArrayList<ExecutionContext> boots = new ArrayList<>();
+    private int steps;
+    private int closes;
+
+    private ComputerRuntime runtime(Architecture.Factory factory) {
+        return ComputerRuntime.builder(new ComputerRuntimeTest.Host())
+                .config(new ComputerConfig(1, 257)).architecture("test", context -> {
+                    boots.add(context);
+                    return factory.open(context);
+                }).build();
+    }
+
+    @Test
+    void drivesOneStepPerTickAndReleasesTheAddressOnlyOnClose() {
+        var runtime = runtime(context -> new Architecture() {
+            public ExecutionResult resume() {
+                return switch (++steps) {
+                    case 1 -> new Sleep(2);
+                    case 2 -> (HostCall) () -> steps++;
+                    case 4 -> new Shutdown(true);
+                    default -> new Shutdown(false);
+                };
+            }
+            public void close() { closes++; }
+        });
+        assertThrows(NoSuchElementException.class, () -> runtime.createMachine("missing", id));
+        var machine = runtime.createMachine("test", id);
+        assertEquals(STOPPED, machine.state());
+        assertFalse(machine.signal("ignored"));
+        assertTrue(machine.start());
+        assertFalse(machine.start());
+        machine.tick();
+        assertEquals(SLEEPING, machine.state());
+        machine.tick();
+        assertEquals(1, steps);
+        machine.tick();
+        assertEquals(2, steps);
+        machine.tick();
+        assertEquals(3, steps);
+        assertTrue(machine.signal("old"));
+        machine.tick();
+        assertEquals(2, boots.size());
+        assertEquals(1, closes);
+        assertEquals(RUNNING, machine.state());
+        assertNull(boots.getLast().pollSignal());
+        assertFalse(boots.getFirst().signal("stale"));
+        assertThrows(IllegalStateException.class, () -> boots.getFirst().save(new byte[0]));
+        machine.tick();
+        assertEquals(STOPPED, machine.state());
+        assertEquals(2, closes);
+        machine.close();
+        machine.close();
+        assertEquals(CLOSED, machine.state());
+        assertFalse(machine.start());
+        runtime.createMachine("test", id).close();
+    }
+
+    @Test
+    void signalsWakeSleepAndSnapshotBinaryAndTableDataInFifoOrder() throws Exception {
+        var machine = runtime(context -> () -> { steps++; return new Sleep(100); }).createMachine("test", id);
+        machine.start();
+        machine.tick();
+        var context = boots.getFirst();
+        byte[] bytes = {5};
+        var table = new java.util.HashMap<>(Map.of("a", "b"));
+        assertTrue(machine.signal("first", true, null, bytes, table));
+        bytes[0] = 0;
+        table.clear();
+        for (int i = 1; i <= 256; i++) assertTrue(context.signal("more", i));
+        assertFalse(machine.signal("overflow"));
+        machine.tick();
+        assertEquals(2, steps);
+        var event = context.pollSignal();
+        assertEquals("first", event.name());
+        var args = event.arguments();
+        assertTrue(args.checkBoolean(0));
+        assertFalse(args.isDefined(1));
+        assertEquals(5, args.checkByteArray(2)[0]);
+        assertEquals(Map.of("a", "b"), args.checkTable(3));
+        for (int i = 1; i <= 256; i++) assertEquals(i, context.pollSignal().arguments().checkInteger(0));
+        assertThrows(IllegalArgumentException.class, () -> machine.signal("bad", new Object()));
+        assertNull(context.pollSignal());
+        assertTrue(machine.signal("last"));
+        machine.stop();
+        assertFalse(machine.signal("later"));
+        assertTrue(machine.start());
+        assertNull(boots.getLast().pollSignal());
+        machine.close();
+    }
+
+    @Test
+    void failedOpenResumeAndHostCallAreRecoverableAndCloseExactlyOnce() {
+        var failure = new Exception("failure");
+        var machine = runtime(context -> {
+            if (boots.size() == 1) throw failure;
+            return new Architecture() {
+                public ExecutionResult resume() throws Exception {
+                    if (boots.size() == 2) throw failure;
+                    return (HostCall) () -> { throw failure; };
+                }
+                public void close() {
+                    closes++;
+                    if (boots.size() == 2) throw new IllegalStateException();
+                }
+            };
+        }).createMachine("test", id);
+        assertFalse(machine.start());
+        assertEquals(CRASHED, machine.state());
+        assertFalse(boots.getFirst().signal("stale"));
+        assertSame(failure, machine.lastError());
+        assertTrue(machine.start());
+        assertNull(machine.lastError());
+        machine.tick();
+        assertEquals(CRASHED, machine.state());
+        assertSame(failure, machine.lastError());
+        assertEquals(1, failure.getSuppressed().length);
+        assertTrue(machine.start());
+        machine.tick();
+        machine.tick();
+        assertEquals(CRASHED, machine.state());
+        assertEquals(2, closes);
+        assertTrue(machine.start());
+        machine.tick();
+        machine.stop();
+        machine.tick();
+        assertEquals(STOPPED, machine.state());
+        machine.close();
+        assertEquals(3, closes);
+    }
+
+    @Test
+    void chargesSharedDirectBudgetAndRechecksVisibilityOnDeferredCalls() {
+        var device = UUID.randomUUID();
+        var runtime = runtime(context -> () -> {
+            assertEquals("card", context.components().get(device));
+            assertTrue(context.type(device).methods().containsKey("slow"));
+            assertEquals(1, context.tryInvoke(device, "fast")[0]);
+            assertEquals(2, context.tryInvoke(device, "fast")[0]);
+            assertNull(context.tryInvoke(device, "fast"));
+            assertNull(context.tryInvoke(device, "slow"));
+            return (HostCall) () -> context.tryInvoke(device, "slow");
+        });
+        var node = runtime.network().addNode(device, Visibility.NETWORK);
+        node.attach(new Component<>(new ComponentType<>("card", Map.of(
+                "fast", new Callback<>("", 2, Callback.Access.METHOD, (d,c,a) -> new Object[]{++steps}),
+                "slow", new Callback<>("", (d,c,a) -> new Object[]{++steps}))), "card"), Visibility.NETWORK);
+        try (var machine = runtime.createMachine("test", id)) {
+            machine.start();
+            machine.node().connect(node);
+            assertEquals("component_added", boots.getFirst().pollSignal().name());
+            machine.tick();
+            assertEquals(2, steps);
+            machine.tick();
+            assertEquals(3, steps);
+            steps = 0;
+            machine.tick();
+            node.remove();
+            machine.tick();
+            assertInstanceOf(NoSuchElementException.class, machine.lastError());
+            assertEquals(2, steps);
+            assertThrows(IllegalStateException.class, () -> boots.getFirst().components());
+        }
+    }
+
+    @Test
+    void rawEngineDelegatesSignalsEvenWhenItsReceiverIsAMachine() throws Exception {
+        var runtime = runtime(context -> () -> new Sleep(0));
+        try (var machine = runtime.createMachine("test", id);
+             var raw = runtime.openArchitecture("test", UUID.randomUUID(), machine)) {
+            machine.start();
+            assertTrue(boots.getFirst().signal("forward"));
+            assertEquals("forward", boots.getLast().pollSignal().name());
+        }
+    }
+}

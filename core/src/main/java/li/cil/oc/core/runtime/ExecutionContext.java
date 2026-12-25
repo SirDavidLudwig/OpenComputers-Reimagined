@@ -2,7 +2,12 @@ package li.cil.oc.core.runtime;
 
 import li.cil.oc.core.component.CallContext;
 
+import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.network.ComponentNetwork;
+
 import java.io.IOException;
+import java.util.Map;
+import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -14,27 +19,98 @@ public final class ExecutionContext implements CallContext {
     private final String architecture;
     private final CallContext caller;
 
+    private final ArrayDeque<Signal> signals = new ArrayDeque<>();
+    private final ComponentNetwork.Node node;
+    private final int capacity;
+    private boolean closed;
+    private boolean hostCall;
+    private double budget;
+
     ExecutionContext(RuntimeHost host, UUID computer, String architecture, CallContext caller) {
+        this(host, computer, architecture, Objects.requireNonNull(caller), null, 0);
+    }
+
+    ExecutionContext(RuntimeHost host, UUID computer, String architecture, CallContext caller,
+                     ComponentNetwork.Node node, int capacity) {
+        this.node = node;
+        this.capacity = capacity;
         this.host = host;
         this.computer = Objects.requireNonNull(computer);
         this.architecture = architecture;
-        this.caller = Objects.requireNonNull(caller);
+        this.caller = caller;
     }
 
     public long worldTime() {
+        checkOpen();
         return host.worldTime();
     }
 
     public Optional<byte[]> load() throws IOException {
+        checkOpen();
         return host.load(computer, architecture).map(byte[]::clone);
     }
 
     public void save(byte[] data) throws IOException {
+        checkOpen();
         host.save(computer, architecture, data.clone());
+    }
+
+    private void checkOpen() {
+        if (closed) throw new IllegalStateException("Execution context closed");
+    }
+
+    synchronized void close() {
+        closed = true;
+        signals.clear();
+    }
+
+    void beginTick(boolean hostCall) {
+        this.hostCall = hostCall;
+        budget = 1;
+    }
+
+    private ComponentNetwork.Node network() {
+        checkOpen();
+        if (node == null) throw new IllegalStateException("Requires a managed machine");
+        return node;
+    }
+
+    public Map<UUID, String> components() {
+        return network().components();
+    }
+
+    public ComponentType<?> type(UUID address) {
+        return network().type(address);
+    }
+
+    /** Null means defer to a HostCall. A completed call always returns an array. */
+    public Object[] tryInvoke(UUID address, String method, Object... args) throws Exception {
+        var callback = type(address).methods().get(method);
+        if (callback == null) throw new NoSuchMethodException(method);
+        if (!hostCall) {
+            if (!callback.direct()) return null;
+            double cost = 1.0 / callback.directLimit();
+            if (cost > budget + 1e-12) return null;
+            budget -= cost;
+        }
+        return node.invoke(address, method, args);
+    }
+
+    private synchronized boolean enqueue(String name, Object[] args) {
+        return !closed && signals.size() < capacity && signals.offer(Signal.snapshot(name, args));
+    }
+
+    synchronized boolean hasSignals() {
+        return !signals.isEmpty();
+    }
+
+    /** Returns null when no events are pending. */
+    public synchronized Signal pollSignal() {
+        return signals.poll();
     }
 
     @Override
     public boolean signal(String name, Object... args) {
-        return caller.signal(name, args);
+        return caller == null ? enqueue(name, args) : caller.signal(name, args);
     }
 }

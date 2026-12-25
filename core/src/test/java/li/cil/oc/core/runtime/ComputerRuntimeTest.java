@@ -24,7 +24,7 @@ class ComputerRuntimeTest {
     private static final UUID COMPUTER = new UUID(0, 1);
     private static final CallContext CALLER = (name, args) -> false;
 
-    private static class Host implements RuntimeHost {
+    static class Host implements RuntimeHost {
         private record Key(UUID computer, String architecture) {}
         final Map<Key, byte[]> states = new HashMap<>();
         long tick;

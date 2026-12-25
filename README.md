@@ -47,10 +47,18 @@ try (var engine = runtime.openArchitecture("clock", computerId, caller)) {
 ```
 
 - Registration is local to the runtime. Each factory must open a fresh engine. The machine owns that engine and closes it on shutdown. Only trusted host code should register factories.
-- A resume step can request sleep, shutdown, reboot or a deferred host call. Run a host call once on the host thread before resuming. The runtime starts no threads and supplies no scheduler or Lua interpreter.
+- A resume step can request sleep, shutdown, reboot or a deferred host call. Run a host call once on the host thread before resuming. A managed machine handles these requests automatically.
 - Engines can explicitly load and save opaque bytes through their context. Use a separate storage namespace for each world, keyed by computer UUID and architecture name. Keep those names stable across upgrades. The host must replace snapshots atomically and report I/O errors. The runtime copies buffers in both directions.
 
 See [ComputerRuntimeTest](core/src/test/java/li/cil/oc/core/runtime/ComputerRuntimeTest.java) for a working in-memory host, engine isolation, component calls and recovery after failed writes.
+
+## Managed machines
+
+Use `try (var machine = runtime.createMachine("clock", computerId))` for a computer with its own network node and signal queue. Connect devices to `machine.node()`, call `start()` and drive `tick()` once per host tick. The machine owns its node. Call `close()` to release the address. Only `signal(name, ...)` is safe from other threads. Engines must bound each resume step and request shutdown through their return value.
+
+- Each tick executes at most one resume or one deferred host call. Sleeping counts host ticks independently of world time. Queued events wake the engine early. A stopped or full machine rejects new events. Poll with `context.pollSignal()` until it returns null. Supported values are nil, booleans, primitive numbers, strings, binary strings and flat tables of non-null scalars.
+- Use `context.components()` to find already connected devices. Later changes enqueue signals. `context.tryInvoke(address, method, ...)` charges direct calls against one shared budget per tick. A null result requests a retry inside an `ExecutionResult.HostCall`, which checks visibility again. A completed callback always returns an array.
+- A reboot creates a new engine and clears pending work. On failure check `lastError()`, repair the cause and call `start()` again. The low-level `openArchitecture` API above leaves lifecycle, signals and device access to its caller.
 
 ## Component framework
 
@@ -80,7 +88,7 @@ Object[] result = card.invoke("getInput", caller, 2); // [15]
 - `card.type().name()` gives the guest name. For example, wired and wireless cards can both appear as `modem`. Only callbacks in `card.type().methods()` are exposed. See the [registry tests](core/src/test/java/li/cil/oc/core/component/ComponentRegistryTest.java) for host substitution and hardware variants.
 - Guest method names are independent of Java method names. A compatibility alias can point to the same `Callback` as the preferred name, sharing documentation, execution limits and behavior.
 - Java argument indexes start at zero. Guest errors count from one. Use `isDefined` for optional values and `checkByteArray` for binary strings. Callbacks return an array of values. A null array means no results. A null element represents one `nil`. Return `new Object[]{null, reason}` for an expected operational failure.
-- `Component.invoke` runs synchronously on the calling thread and passes exceptions to the host. Use the computer node for network calls so it can check visibility. The future machine layer handles scheduling and per-computer budgets.
+- `Component.invoke` runs synchronously on the calling thread and passes exceptions to the host. Use the computer node for network calls so it can check visibility. Use the managed execution context for guest calls to enforce budgets.
 
 ## Wired component networks
 
@@ -119,8 +127,9 @@ Both loaders generate `config/opencomputers-local.toml` on first launch. Each in
 ```toml
 [computer]
 threads = 4
+maxSignalQueueSize = 256
 ```
 
-`threads` accepts integers from 1 to 64. It reserves a setting for the future computer scheduler. The skeleton does not start any worker threads.
+`maxSignalQueueSize` sets the number of pending events per machine (minimum 256). `threads` accepts integers from 1 to 64. It reserves a setting for the future computer scheduler. The skeleton does not start any worker threads.
 
 [ComputerConfig](core/src/main/java/li/cil/oc/core/ComputerConfig.java) defines the immutable settings, defaults, and bounds shared by all hosts. A Java host can use `ComputerConfig.DEFAULT` or supply its own instance. In Minecraft, [OCConfig](common/src/main/java/li/cil/oc/config/OCConfig.java) maps local TOML settings to this value. Call `OCConfig.computerConfig()` after configuration loading, for example at server start. NeoForge loads local settings after mod construction, so avoid reading them in static initializers or `OpenComputers.init()`. Local settings are never synchronized to clients.

@@ -16,6 +16,7 @@ class OCConfigTest {
         var config = CommentedConfig.inMemory();
         OCConfig.SPEC.correct(config);
         assertEquals(4, config.getInt("computer.threads"));
+        assertEquals(256, config.getInt("computer.maxSignalQueueSize"));
     }
 
     @ParameterizedTest
@@ -23,6 +24,7 @@ class OCConfigTest {
     void readsConfiguredThreadCount(int threads) {
         var config = CommentedConfig.inMemory();
         config.set("computer.threads", threads);
+        config.set("computer.maxSignalQueueSize", 512);
         OCConfig.SPEC.correct(config);
         OCConfig.SPEC.acceptConfig(new IConfigSpec.ILoadedConfig() {
             public CommentedConfig config() { return config; }
@@ -31,6 +33,7 @@ class OCConfigTest {
         try {
             assertEquals(threads, OCConfig.COMPUTER_THREADS.getAsInt());
             assertEquals(threads, OCConfig.computerConfig().workerThreads());
+            assertEquals(512, OCConfig.computerConfig().maxSignalQueueSize());
         } finally {
             OCConfig.SPEC.acceptConfig(null);
             OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);

@@ -7,6 +7,8 @@ public final class OCConfig {
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.IntValue COMPUTER_THREADS;
 
+    private static final ModConfigSpec.IntValue MAX_SIGNAL_QUEUE_SIZE;
+
     static {
         var builder = new ModConfigSpec.Builder();
         builder.push("computer");
@@ -15,6 +17,11 @@ public final class OCConfig {
                 .gameRestart()
                 .defineInRange("threads", ComputerConfig.DEFAULT.workerThreads(),
                         ComputerConfig.MIN_THREADS, ComputerConfig.MAX_THREADS);
+        MAX_SIGNAL_QUEUE_SIZE = builder
+                .comment("Maximum number of pending signals per computer.")
+                .gameRestart()
+                .defineInRange("maxSignalQueueSize", ComputerConfig.DEFAULT.maxSignalQueueSize(),
+                        ComputerConfig.MIN_SIGNAL_QUEUE_SIZE, Integer.MAX_VALUE);
         builder.pop();
         SPEC = builder.build();
     }
@@ -22,6 +29,6 @@ public final class OCConfig {
     private OCConfig() {}
 
     public static ComputerConfig computerConfig() {
-        return new ComputerConfig(COMPUTER_THREADS.getAsInt());
+        return new ComputerConfig(COMPUTER_THREADS.getAsInt(), MAX_SIGNAL_QUEUE_SIZE.getAsInt());
     }
 }
