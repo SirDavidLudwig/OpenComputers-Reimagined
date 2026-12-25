@@ -1,12 +1,14 @@
 package li.cil.oc.core.component;
 
 import java.util.Objects;
+import java.util.function.ToIntFunction;
 
 /**
  * An unbound guest operation. A zero limit requests host-thread execution.
  * For direct calls the machine charges 1 / directLimit against its own tick budget.
  */
-public record Callback<T>(String doc, int directLimit, Access access, Handler<T> handler) {
+public record Callback<T>(String doc, int directLimit, Access access, Handler<T> handler,
+                          ToIntFunction<T> deviceLimit) {
     public enum Access { METHOD, GETTER, SETTER, GETTER_SETTER }
 
     @FunctionalInterface
@@ -19,6 +21,14 @@ public record Callback<T>(String doc, int directLimit, Access access, Handler<T>
         Objects.requireNonNull(access);
         Objects.requireNonNull(handler);
         if (directLimit < 0) throw new IllegalArgumentException("Negative direct call limit");
+    }
+
+    public Callback(String doc, int directLimit, Access access, Handler<T> handler) {
+        this(doc, directLimit, access, handler, null);
+    }
+
+    Callback<T> bind(T device) {
+        return deviceLimit == null ? this : new Callback<>(doc, deviceLimit.applyAsInt(device), access, handler);
     }
 
     public Callback(String doc, Handler<T> handler) {

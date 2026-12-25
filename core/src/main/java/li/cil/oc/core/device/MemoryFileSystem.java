@@ -47,17 +47,21 @@ public final class MemoryFileSystem {
             entry("makeDirectory", new Callback<>("Create directories", (d,c,a) -> result(d.mkdir(path(a, 0))))),
             entry("remove", new Callback<>("Remove tree", (d,c,a) -> result(d.remove(path(a, 0))))),
             entry("rename", new Callback<>("Move tree", (d,c,a) -> result(d.rename(path(a, 0), path(a, 1))))),
-            entry("open", direct("Open r, w or a", (d,c,a) -> d.open(c, path(a, 0),
+            entry("open", direct(4, "Open r, w or a", (d,c,a) -> d.open(c, path(a, 0),
                     a.isDefined(1) ? a.checkString(1) : "r"))),
             entry("close", direct("Release descriptor", (d,c,a) -> d.close(c, a.checkInteger(0)))),
-            entry("read", direct("Read bytes", (d,c,a) -> d.read(d.handle(c,a), a.checkInteger(1)))),
+            entry("read", direct(15, "Read bytes", (d,c,a) -> d.read(d.handle(c,a), a.checkInteger(1)))),
             entry("write", new Callback<>("Write bytes", (d,c,a) -> d.write(d.handle(c,a), a.checkByteArray(1)))),
             entry("seek", direct("Seek set, cur or end", (d,c,a) ->
                     d.seek(d.handle(c,a), a.checkString(1), a.checkInteger(2))))
     ));
 
     private static Callback<MemoryFileSystem> direct(String doc, Callback.Handler<MemoryFileSystem> handler) {
-        return new Callback<>(doc, 64, Callback.Access.METHOD, handler);
+        return direct(64, doc, handler);
+    }
+
+    private static Callback<MemoryFileSystem> direct(int limit, String doc, Callback.Handler<MemoryFileSystem> handler) {
+        return new Callback<>(doc, limit, Callback.Access.METHOD, handler);
     }
 
     private static final class File {

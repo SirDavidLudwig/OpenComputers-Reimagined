@@ -8,8 +8,13 @@ public final class Component<T> {
     private final T device;
 
     public Component(ComponentType<T> type, T device) {
-        this.type = Objects.requireNonNull(type);
         this.device = Objects.requireNonNull(device);
+        if (type.methods().values().stream().anyMatch(callback -> callback.deviceLimit() != null)) {
+            var methods = new java.util.HashMap<>(type.methods());
+            methods.replaceAll((name, callback) -> callback.bind(device));
+            type = new ComponentType<>(type.name(), methods);
+        }
+        this.type = type;
     }
 
     /** Trusted host access only. Guest dispatch is limited to the callbacks on type(). */

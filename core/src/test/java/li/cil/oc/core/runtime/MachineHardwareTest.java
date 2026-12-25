@@ -4,6 +4,10 @@ import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.network.Visibility;
+import li.cil.oc.core.device.DisplayTier;
+import li.cil.oc.core.device.GraphicsCard;
+import li.cil.oc.core.device.TextScreen;
+import li.cil.oc.core.device.MemoryFileSystem;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
@@ -93,5 +97,50 @@ class MachineHardwareTest {
             }
         }
         assertEquals(1024, CREATIVE.maxComponents);
+    }
+
+    @Test
+    void gpuTierSetsDrawCostsAndExhaustionLeavesTheDisplayAlone() throws Exception {
+        for (var tier : DisplayTier.values()) {
+            int factor = 1 << tier.ordinal();
+            var screen = new TextScreen(DisplayTier.THREE);
+            var graphics = new Component<>(GraphicsCard.TYPE, new GraphicsCard(tier));
+            var test = ComputerRuntime.builder(new ComputerRuntimeTest.Host())
+                    .architecture("gpu", ctx -> () -> {
+                        var gpu = ctx.components().entrySet().stream().filter(e -> e.getValue().equals("gpu")).findFirst().orElseThrow().getKey();
+                        for (int i = 0; i < 16 * factor; i++) {
+                            assertNotNull(ctx.tryInvoke(gpu, "fill", 1,1,1,1,"x"));
+                            assertNotNull(ctx.tryInvoke(gpu, "set", 1,1,"a"));
+                            assertNotNull(ctx.tryInvoke(gpu, "set", 1,1,"b"));
+                        }
+                        assertNull(ctx.tryInvoke(gpu, "set", 1,1,"!"));
+                        assertEquals('b', screen.cell(1,1).codePoint());
+                        return new ExecutionResult.Shutdown(false);
+                    }).build();
+            try (var pc = test.createMachine("gpu", UUID.randomUUID())) {
+                var methods = graphics.type().methods();
+                assertEquals(16 * factor, methods.get("copy").directLimit());
+                assertEquals(32 * factor, methods.get("setBackground").directLimit());
+                assertEquals(32 * factor, methods.get("setForeground").directLimit());
+                assertEquals(List.of(2,8,16).get(tier.ordinal()), methods.get("setPaletteColor").directLimit());
+                var panel = test.network().addNode(Visibility.NETWORK);
+                panel.attach(new Component<>(TextScreen.TYPE,screen), Visibility.NETWORK);
+                var card = test.network().addNode(Visibility.NETWORK);
+                card.attach(graphics,Visibility.NETWORK);
+                pc.node().connect(panel);
+                pc.node().connect(card);
+                graphics.invoke("bind",pc,panel.address().toString());
+                assertTrue(pc.start());
+                pc.tick();
+                assertEquals(Machine.State.STOPPED,pc.state(),()->String.valueOf(pc.lastError()));
+            }
+        }
+    }
+
+    @Test
+    void filesystemBulkCallsUseOriginalPerOperationLimits() {
+        var methods = MemoryFileSystem.TYPE.methods();
+        assertEquals(4, methods.get("open").directLimit());
+        assertEquals(15, methods.get("read").directLimit());
     }
 }

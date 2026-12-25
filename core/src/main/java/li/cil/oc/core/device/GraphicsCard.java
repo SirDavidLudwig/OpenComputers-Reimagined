@@ -36,12 +36,12 @@ public final class GraphicsCard {
             })),
             entry("getPaletteColor", operation("Read palette RGB", (g,s,a) ->
                     new Object[]{s.colors.palette(a.checkInteger(0))})),
-            entry("setPaletteColor", operation("Change palette RGB", (g,s,a) ->
+            entry("setPaletteColor", operation(2, 8, 16, "Change palette RGB", (g,s,a) ->
                     new Object[]{s.colors.setPalette(a.checkInteger(0), a.checkInteger(1))})),
             entry("getForeground", operation("Text RGB", (g,s,a) -> selected(s.foreground))),
             entry("getBackground", operation("Background RGB", (g,s,a) -> selected(s.background))),
-            entry("setForeground", operation("Set text RGB", (g,s,a) -> color(s, a, true))),
-            entry("setBackground", operation("Set background RGB", (g,s,a) -> color(s, a, false))),
+            entry("setForeground", operation(32, 64, 128, "Set text RGB", (g,s,a) -> color(s, a, true))),
+            entry("setBackground", operation(32, 64, 128, "Set background RGB", (g,s,a) -> color(s, a, false))),
             entry("get", operation("Read cell", (g,s,a) -> {
                 var cell = s.stored(a.checkInteger(0), a.checkInteger(1));
                 int fg = cell.foreground(), bg = cell.background();
@@ -50,15 +50,15 @@ public final class GraphicsCard {
                 return new Object[]{text, s.colors.rgb(fg), s.colors.rgb(bg),
                         fg < 0 ? ~fg : null, bg < 0 ? ~bg : null};
             })),
-            entry("set", operation("Write text", (g,s,a) -> {
+            entry("set", operation(64, 128, 256, "Write text", (g,s,a) -> {
                 s.set(a.checkInteger(0), a.checkInteger(1), a.checkString(2), a.isDefined(3) && a.checkBoolean(3));
                 return new Object[]{true};
             })),
-            entry("fill", operation("Paint rectangle", (g,s,a) -> {
+            entry("fill", operation(32, 64, 128, "Paint rectangle", (g,s,a) -> {
                 s.fill(a.checkInteger(0), a.checkInteger(1), a.checkInteger(2), a.checkInteger(3), a.checkString(4));
                 return new Object[]{true};
             })),
-            entry("copy", operation("Copy rectangle by offset", (g,s,a) -> {
+            entry("copy", operation(16, 32, 64, "Copy rectangle by offset", (g,s,a) -> {
                 s.copy(a.checkInteger(0), a.checkInteger(1), a.checkInteger(2), a.checkInteger(3),
                         a.checkInteger(4), a.checkInteger(5));
                 return new Object[]{true};
@@ -109,10 +109,23 @@ public final class GraphicsCard {
     }
 
     private static Callback<GraphicsCard> operation(String doc, Operation op) {
-        return new Callback<>(doc, 16, Callback.Access.METHOD, (gpu, caller, args) -> {
+        return new Callback<>(doc, 16, Callback.Access.METHOD, onScreen(op));
+    }
+
+    private static Callback<GraphicsCard> operation(int one, int two, int three, String doc, Operation op) {
+        return new Callback<>(doc, 16, Callback.Access.METHOD, onScreen(op), gpu -> switch (gpu.tier) {
+            case ONE -> one;
+            case TWO -> two;
+            case THREE -> three;
+            case null -> 16; // Custom untiered displays retain the original rate.
+        });
+    }
+
+    private static Callback.Handler<GraphicsCard> onScreen(Operation op) {
+        return (gpu, caller, args) -> {
             var screen = gpu.screen(caller);
             return screen == null ? unbound() : op.apply(gpu, screen, args);
-        });
+        };
     }
 
     private static Object[] selected(int value) {
