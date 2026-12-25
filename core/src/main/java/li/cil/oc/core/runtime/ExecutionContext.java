@@ -114,9 +114,9 @@ public final class ExecutionContext implements CallContext {
 
     private synchronized boolean enqueue(String name, Object[] args) {
         if (closed || signals.size() >= config.maxSignalQueueSize()) return false;
-        var signal = Signal.snapshot(name, args);
-        long size = signal.sizeBytes();
+        long size = Signal.sizeBytes(name, args);
         if (size > signalLimit - queuedBytes) return false;
+        var signal = Signal.snapshot(name, args);
         queuedBytes += size;
         return signals.offer(signal);
     }

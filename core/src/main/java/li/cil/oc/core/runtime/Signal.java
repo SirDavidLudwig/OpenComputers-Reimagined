@@ -10,17 +10,24 @@ public record Signal(String name, Arguments arguments) {
     /** Logical payload size including each copy of a binary string in a flat table. */
     public long sizeBytes() {
         long size = sizeOf(name);
-        for (int i = 0; i < arguments.count(); i++) {
-            var arg = arguments.checkAny(i);
-            if (arg instanceof Map<?, ?> table) {
-                size += 40;
-                for (var item : table.entrySet()) size += 8 + sizeOf(item.getKey()) + sizeOf(item.getValue());
-            } else size += sizeOf(arg);
-        }
+        for (int i = 0; i < arguments.count(); i++) size += sizeOf(arguments.checkAny(i));
         return size;
     }
 
-    private static long sizeOf(Object value) {
+    static long sizeBytes(String name, Object[] args) {
+        long size = sizeOf(name);
+        for (var value : args) size += sizeOf(value);
+        return size;
+    }
+
+    private static long sizeOf(Object arg) {
+        if (!(arg instanceof Map<?, ?> table)) return scalarSize(arg);
+        long size = 40;
+        for (var item : table.entrySet()) size += 8 + scalarSize(item.getKey()) + scalarSize(item.getValue());
+        return size;
+    }
+
+    private static long scalarSize(Object value) {
         return switch (value) {
             case String text -> 16L + text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
             case byte[] bytes -> 16L + bytes.length;

@@ -2,14 +2,13 @@ package li.cil.oc.core.lua;
 
 import org.squiddev.cobalt.*;
 import org.squiddev.cobalt.debug.DebugFrame;
-import org.squiddev.cobalt.function.LuaClosure;
-
 import org.squiddev.cobalt.function.LibFunction;
+import org.squiddev.cobalt.function.LuaClosure;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
-import java.util.WeakHashMap;
 import java.util.IdentityHashMap;
+import java.util.WeakHashMap;
 
 import static org.squiddev.cobalt.Constants.NIL;
 import static org.squiddev.cobalt.Lua.*;
@@ -18,7 +17,7 @@ import static org.squiddev.cobalt.ValueFactory.valueOf;
 /** Logical 32-bit Lua heap, independent of JVM object layouts and other running computers. */
 final class LuaMemory {
     private final LuaState state;
-    private final int limit;
+    final int limit;
     private final IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
     private final ArrayDeque<Object> pending = new ArrayDeque<>();
     // Cobalt exposes neither the initial function of a coroutine nor a table's reserved capacity.

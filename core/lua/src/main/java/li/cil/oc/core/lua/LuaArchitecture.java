@@ -249,7 +249,7 @@ public final class LuaArchitecture implements Architecture {
 
     private Object[] arguments(Varargs args) throws LuaError {
         // Repeated references are cheap inside Lua but each binary argument becomes a separate host copy.
-        long remaining = context.hardware().memoryBytes();
+        long remaining = memory.limit;
         if (8L * args.count() > remaining) throw new LuaError("not enough memory");
         Object[] result = new Object[args.count()];
         for (int i = 0; i < result.length; i++) {

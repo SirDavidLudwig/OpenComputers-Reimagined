@@ -38,6 +38,14 @@ class MachineTest {
         try (var pc = runtime(context -> () -> new Sleep(1)).createMachine("test", id, hardware)) {
             pc.start();
             var data = new byte[100000];
+            var repeated = java.util.Collections.nCopies(100, data).toArray();
+            assertFalse(pc.signal("many", repeated));
+            if (java.lang.management.ManagementFactory.getThreadMXBean() instanceof com.sun.management.ThreadMXBean bean
+                    && bean.isThreadAllocatedMemorySupported() && bean.isThreadAllocatedMemoryEnabled()) {
+                long before = bean.getCurrentThreadAllocatedBytes();
+                assertFalse(pc.signal("many", repeated));
+                assertTrue(bean.getCurrentThreadAllocatedBytes() - before < hardware.memoryBytes());
+            }
             assertTrue(pc.signal("packet", Map.of("data", data)));
             assertFalse(pc.signal("overflow", data));
             assertEquals("packet", boots.getFirst().pollSignal().name());
