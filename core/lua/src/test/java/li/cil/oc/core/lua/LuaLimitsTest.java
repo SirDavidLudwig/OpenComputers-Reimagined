@@ -549,6 +549,32 @@ class LuaLimitsTest {
     }
 
     @Test
+    void restoringBetweenHardwareRowsListsEveryDeviceOnce() throws Exception {
+        nativeEngine = true;
+        temporaryDisk = UUID.randomUUID();
+        try (var pc = boot(MachineHardware.DEFAULT, """
+                for i=1,8 do
+                  local seen = {}
+                  for address, info in pairs(computer.getDeviceInfo()) do
+                    assert(not seen[address], "duplicate device")
+                    seen[address] = info.class
+                    computer.pullSignal(0)
+                  end
+                  assert(seen[computer.address()] == "processor" and seen[...] == "eeprom", "missing device")
+                end
+                """)) {
+            for (int i=0; i<30 && pc.state() == RUNNING; i++) {
+                pc.tick();
+                if (pc.state() != RUNNING) break;
+                var image = pc.snapshot();
+                pc.stop();
+                pc.restore(image);
+            }
+            assertEquals(STOPPED, pc.state(), () -> String.valueOf(pc.lastError()));
+        }
+    }
+
+    @Test
     void pureNativeComputationStopsInsideTheLoopAfterOneBudgetPerTick() throws Exception {
         nativeEngine = true;
         for (var cpu : java.util.List.of(ONE, TWO, THREE, CREATIVE)) {

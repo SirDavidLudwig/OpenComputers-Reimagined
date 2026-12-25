@@ -14,12 +14,22 @@ function computer.removeUser() return false end
 function computer.beep() return false end
 local processor = computer.processor
 computer.processor = nil
+-- Eris can reorder hash keys while lshw is suspended between rows.
+local function devicePairs(devices)
+  local keys, index = {}, 0
+  for id in next, devices do keys[#keys + 1] = id end
+  return function()
+    index = index + 1
+    local id = keys[index]
+    if id then return id, devices[id] end
+  end
+end
 function computer.getDeviceInfo()
   local devices = {[computer.address()] = processor()}
   for id, kind in component.list() do
     devices[id] = {class=kind, description=kind, product=kind, vendor="OpenComputers"}
   end
-  return devices
+  return setmetatable(devices, {__pairs = devicePairs})
 end
 
 local calendar = os.calendar
