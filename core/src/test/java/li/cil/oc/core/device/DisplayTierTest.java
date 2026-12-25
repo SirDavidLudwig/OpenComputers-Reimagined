@@ -116,4 +116,18 @@ class DisplayTierTest {
         call("setDepth", 8);
         assertEquals(0x0f0f0f, call("getPaletteColor", 0)[0]);
     }
+
+    @Test
+    void aSecondCardCannotGiveAMonochromeCardAccessToTheHighResolutionBuffer() throws Exception {
+        bind(THREE, ONE);
+        var other = new Component<>(GraphicsCard.TYPE, new GraphicsCard(THREE));
+        other.invoke("bind", caller, id.toString());
+        assertNull(call("set", 120, 1, "A")[0]);
+        assertNull(call("setPaletteColor", 0, 0)[0]);
+        assertEquals(' ', screen.cell(120, 1).codePoint());
+        assertEquals(0x0f0f0f, other.invoke("getPaletteColor", caller, 0)[0]);
+        call("bind", id.toString());
+        assertEquals(true, call("set", 1, 1, "B")[0]);
+        assertEquals(1, screen.depth());
+    }
 }

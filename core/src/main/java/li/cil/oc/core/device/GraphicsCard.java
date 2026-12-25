@@ -91,7 +91,10 @@ public final class GraphicsCard {
     }
 
     private TextScreen screen(CallContext caller) {
-        return address != null && caller.device(address) instanceof TextScreen screen ? screen : null;
+        if (address == null || !(caller.device(address) instanceof TextScreen s)) return null;
+        // A different card can switch this screen to a mode the bound card cannot drive.
+        if (s.width > width(s) || s.height > height(s) || s.depth() > depth(s)) return null;
+        return s;
     }
 
     private static Object[] unbound() { return new Object[]{null, "no screen"}; }
