@@ -51,6 +51,8 @@ class MachineTest {
         assertFalse(machine.signal("ignored"));
         assertTrue(machine.start());
         assertFalse(machine.start());
+        assertEquals(id, boots.getFirst().address());
+        assertEquals(0, boots.getFirst().uptimeTicks());
         machine.tick();
         assertEquals(SLEEPING, machine.state());
         machine.tick();
@@ -62,6 +64,8 @@ class MachineTest {
         assertTrue(machine.signal("old"));
         machine.tick();
         assertEquals(2, boots.size());
+        assertEquals(5, boots.getFirst().uptimeTicks());
+        assertEquals(0, boots.getLast().uptimeTicks());
         assertEquals(1, closes);
         assertEquals(RUNNING, machine.state());
         assertNull(boots.getLast().pollSignal());

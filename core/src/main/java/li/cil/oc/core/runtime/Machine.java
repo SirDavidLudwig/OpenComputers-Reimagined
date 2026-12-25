@@ -71,6 +71,7 @@ public final class Machine implements CallContext, AutoCloseable {
     /** Advance at most one engine slice or one deferred host call. */
     public void tick() {
         if (busy || engine == null) return;
+        context.advanceClock();
         if (state == State.SLEEPING && --delay > 0 && !context.hasSignals()) return;
         state = State.RUNNING;
         boolean reboot = false;

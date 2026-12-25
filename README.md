@@ -122,6 +122,16 @@ Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a fac
 - The in-memory disk charges 512 bytes per file or directory plus file contents. It uses slash paths, 16 numeric handles per caller and reads of up to 2048 bytes. Directory listings are sorted, with a trailing slash on directories. Removing a tree with open handles or replacing a destination by rename is refused. Machines release handles on shutdown. Raw callers must close them explicitly.
 - Both devices currently live in memory. The host owns their lifetime separately from architecture snapshots.
 
+## Standalone Lua
+
+The optional `core/lua` Java library depends on the base core and Cobalt 0.9.10. The loader skeletons bundle the base core only. For a standalone host, include the Lua module with its runtime dependencies and register `.architecture("lua", LuaArchitecture::new)`. Run `./gradlew -p core test` for both suites or `./gradlew -p core :test` for the base alone.
+
+A machine boots the first visible EEPROM and starts fresh on reboot. Firmware can discover a disk and run its contents. See [LuaArchitectureTest](core/lua/src/test/java/li/cil/oc/core/lua/LuaArchitectureTest.java) for a complete example. The firmware can use these low-level APIs.
+
+- `component.list([filter, exact])` returns an address-to-type table. Use `next` or `pairs`. Use `component.type`, `methods`, `proxy` and `invoke` for discovery and calls.
+- `computer.address()`, `uptime()`, `pullSignal([seconds])`, `pushSignal(name, ...)` and `shutdown([reboot])` use a 20-tick second. Component calls, shutdown and waiting yield from the firmware coroutine. Binary strings cross the Java boundary as byte arrays, including flat table keys.
+- Use trusted firmware only. The engine omits host I/O, package loading and debug libraries. Its instruction hook slices Lua loops across ticks. It cannot bound heap use or time inside a library or device call. It does not persist a live Lua stack or supply OpenOS.
+
 ## Installation
 
 Use the jar for your loader from `fabric/build/libs/` or `neoforge/build/libs/`. Install the matching [Architectury API](https://modrinth.com/mod/architectury-api) for either loader. Fabric also needs [Fabric API](https://modrinth.com/mod/fabric-api) and [Forge Config API Port](https://modrinth.com/mod/forge-config-api-port) 26.4.4 or later on both client and server. NeoForge has built-in configuration support. The pinned NeoForge version is a beta.

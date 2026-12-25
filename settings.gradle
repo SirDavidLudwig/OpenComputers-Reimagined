@@ -9,3 +9,4 @@ pluginManagement {
 
 rootProject.name = 'OpenComputers-Reimagined'
 include 'core', 'common', 'fabric', 'neoforge'
+include 'core:lua'

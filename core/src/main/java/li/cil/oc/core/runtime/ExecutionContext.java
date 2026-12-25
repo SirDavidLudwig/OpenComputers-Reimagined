@@ -24,6 +24,7 @@ public final class ExecutionContext implements CallContext {
     private boolean closed;
     private boolean hostCall;
     private double budget;
+    private long uptimeTicks;
 
     ExecutionContext(RuntimeHost host, UUID computer, String architecture, CallContext caller) {
         this(host, computer, architecture, Objects.requireNonNull(caller), null, 0);
@@ -38,6 +39,11 @@ public final class ExecutionContext implements CallContext {
         this.architecture = architecture;
         this.caller = caller;
     }
+
+    public UUID address() { return computer; }
+    public long uptimeTicks() { return uptimeTicks; }
+
+    void advanceClock() { uptimeTicks++; }
 
     public long worldTime() {
         checkOpen();

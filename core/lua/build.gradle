@@ -1,0 +1,23 @@
+plugins {
+    id 'java-library'
+}
+
+repositories {
+    mavenCentral()
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.squiddev.cc/' } }
+        filter { includeModule 'cc.tweaked', 'cobalt' }
+    }
+}
+
+dependencies {
+    api project(parent.path)
+    implementation 'cc.tweaked:cobalt:0.9.10'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+apply from: '../../gradle/junit.gradle'

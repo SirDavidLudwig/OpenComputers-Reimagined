@@ -1,0 +1,170 @@
+package li.cil.oc.core.lua;
+
+import li.cil.oc.core.component.Component;
+import li.cil.oc.core.device.Eeprom;
+import li.cil.oc.core.device.MemoryFileSystem;
+import li.cil.oc.core.network.Visibility;
+import li.cil.oc.core.runtime.ComputerRuntime;
+import li.cil.oc.core.runtime.Machine;
+import li.cil.oc.core.runtime.RuntimeHost;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import java.util.Optional;
+import java.util.UUID;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static li.cil.oc.core.runtime.Machine.State.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+@Timeout(5)
+class LuaArchitectureTest {
+    private final ComputerRuntime runtime = ComputerRuntime.builder(new RuntimeHost() {
+        public long worldTime() { return 42; }
+        public Optional<byte[]> load(UUID id, String name) { return Optional.empty(); }
+        public void save(UUID id, String name, byte[] bytes) { fail(); }
+    }).architecture("lua", LuaArchitecture::new).build();
+
+    private final Machine machine = runtime.createMachine("lua", UUID.randomUUID());
+    private final Component<Eeprom> chip = new Component<>(Eeprom.TYPE, new Eeprom());
+
+    private void attach(Component<?> component) {
+        var node = runtime.network().addNode(Visibility.NETWORK);
+        node.attach(component, Visibility.NETWORK);
+        machine.node().connect(node);
+    }
+
+    private void boot(String code) throws Exception {
+        chip.invoke("set", machine, code);
+        attach(chip);
+        assertTrue(machine.start());
+    }
+
+    private void runUntil(Machine.State expected) {
+        for (int i = 0; i < 100 && machine.state() != expected && machine.state() != CRASHED; i++) machine.tick();
+        assertEquals(expected, machine.state(), () -> String.valueOf(machine.lastError()));
+    }
+
+    @Test
+    void bootsFirmwareAndRunsDiskProgramAcrossCallsAndSignals() throws Exception {
+        var disk = new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(8192));
+        li.cil.oc.core.component.CallContext host = (name, args) -> false;
+        var file = disk.invoke("open", host, "init.lua", "w")[0];
+        disk.invoke("write", host, file, """
+                local name, key, missing, bytes = computer.pullSignal()
+                assert(name == "key_down" and key == 123 and missing == nil)
+                assert(bytes == string.char(0, 255))
+                local chip = next(component.list("eeprom"))
+                component.invoke(chip, "setData", "ok ✓")
+                computer.shutdown()
+                """);
+        disk.invoke("close", host, file);
+        attach(disk);
+        boot("""
+                assert(io == nil and os == nil and package == nil and debug == nil and luajava == nil)
+                local fs = assert(next(component.list("filesystem")))
+                assert(component.type(fs) == "filesystem")
+                local file = assert(component.invoke(fs, "open", "/init.lua"))
+                local source = assert(component.invoke(fs, "read", file, math.huge))
+                component.invoke(fs, "close", file)
+                assert(loadstring(source))()
+                """);
+        runUntil(SLEEPING);
+        assertTrue(machine.signal("key_down", 123, null, new byte[]{0, -1}));
+        runUntil(STOPPED);
+        assertArrayEquals("ok ✓".getBytes(UTF_8), (byte[]) chip.invoke("getData", machine)[0]);
+    }
+
+    @Test
+    void faultsOnBadOrMissingFirmwareAndCanRestart() throws Exception {
+        assertTrue(machine.start());
+        runUntil(CRASHED);
+        assertTrue(machine.lastError().getMessage().contains("EEPROM"));
+        boot("this is invalid");
+        runUntil(CRASHED);
+        chip.invoke("set", machine, "computer.shutdown()");
+        assertTrue(machine.start());
+        runUntil(STOPPED);
+    }
+
+    @Test
+    void preemptsLoopsWithoutLosingContinuationOrBlockingOtherTicks() throws Exception {
+        boot("""
+                local n = 0
+                while n < 100000 do n = n + 1 end
+                assert(n == 100000)
+                computer.shutdown()
+                """);
+        for (int i = 0; i < 4; i++) machine.tick();
+        assertEquals(RUNNING, machine.state());
+        runUntil(STOPPED);
+        chip.invoke("set", machine, "while true do end");
+        assertTrue(machine.start());
+        for (int i = 0; i < 8; i++) machine.tick();
+        assertEquals(RUNNING, machine.state());
+        machine.close();
+    }
+
+    @Test
+    void handlesTimeoutAndPushSignalWithoutExposingHostObjects() throws Exception {
+        boot("""
+                assert(computer.pullSignal(0.05) == nil)
+                assert(computer.pushSignal("event", 42, true, "hello"))
+                local name, num, flag, text = computer.pullSignal(1)
+                assert(name == "event" and num == 42 and flag and text == "hello")
+                local ok = pcall(component.invoke, "bogus", "read")
+                assert(not ok)
+                """);
+        runUntil(STOPPED);
+    }
+
+    @Test
+    void supportsDiscoveryProxiesAndFlatTablesAndResetsGlobalsOnReboot() throws Exception {
+        boot("""
+                local chip = component.proxy(assert(next(component.list("eeprom", true))))
+                assert(next(component.list("eep", true)) == nil)
+                assert(component.methods(chip.address).get == true and chip.type == "eeprom")
+                assert(#computer.address() == 36 and computer.uptime() >= 0)
+                if chip.getData() == "" then
+                  marker = 1
+                  chip.setData(computer.address())
+                  computer.shutdown(true)
+                end
+                assert(marker == nil and chip.getData() == computer.address())
+                local t = {a = "é", [3] = 42, flag = false}
+                assert(computer.pushSignal("event", t))
+                t.a = "changed"
+                local name, data = computer.pullSignal(0)
+                assert(name == "event" and data.a == "é" and data[3] == 42 and data.flag == false)
+                t.cycle = t
+                assert(not pcall(computer.pushSignal, "bad", t))
+                """);
+        runUntil(STOPPED);
+        assertEquals(machine.node().address().toString(), new String((byte[]) chip.invoke("getData", machine)[0], UTF_8));
+    }
+
+    @Test
+    void resumesAnInterruptedNestedCoroutineInPlace() throws Exception {
+        boot("""
+                local child = coroutine.create(function()
+                  for i = 1, 100000 do end
+                  return 42
+                end)
+                local ok, value = coroutine.resume(child)
+                assert(ok and value == 42)
+                """);
+        runUntil(STOPPED);
+    }
+
+    @Test
+    void preservesDistinctBinaryTableKeysAndAllowsCatchingBadTimeouts() throws Exception {
+        boot("""
+                local a, b = string.char(254), string.char(255)
+                assert(computer.pushSignal("binary", {[a] = 1, [b] = 2}))
+                local _, data = computer.pullSignal(0)
+                assert(data[a] == 1 and data[b] == 2)
+                assert(not pcall(computer.pullSignal, {}))
+                """);
+        runUntil(STOPPED);
+    }
+}
