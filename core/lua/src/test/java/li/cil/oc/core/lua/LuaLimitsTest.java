@@ -274,6 +274,7 @@ class LuaLimitsTest {
         this.nativeEngine = nativeEngine;
         for (var loop : new String[]{
                 "while true do end",
+                "for i=1,180000 do coroutine.resume(coroutine.running()) end",
                 "local c = coroutine.create(function() while true do coroutine.yield() end end); while true do coroutine.resume(c) end",
                 "while true do pcall(function() while true do end end) end",
                 "local c = coroutine.create(function() while true do end end); while true do coroutine.resume(c) end"}) {

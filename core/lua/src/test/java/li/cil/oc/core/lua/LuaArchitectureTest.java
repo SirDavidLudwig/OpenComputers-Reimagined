@@ -51,6 +51,43 @@ class LuaArchitectureTest {
     }
 
     @Test
+    void restoresStringMethodsPatternIteratorsAndRandomState() throws Exception {
+        boot("""
+                local chip = component.proxy(...)
+                string.extra = function(s) return s.."!" end
+                local iter = string.gmatch("ab",".")
+                assert(iter() == "a")
+                math.randomseed(123)
+                math.random()
+                computer.pullSignal(1)
+                assert(("x"):extra() == "x!" and iter() == "b")
+                chip.setData(tostring(math.random(1,100000000)))
+                """);
+        runUntil(SLEEPING);
+        var saved = machine.snapshot();
+        runUntil(STOPPED);
+        var expected = (byte[])chip.invoke("getData", machine)[0];
+        chip.invoke("setData", machine, "");
+        machine.restore(saved);
+        runUntil(STOPPED);
+        assertArrayEquals(expected, (byte[])chip.invoke("getData", machine)[0]);
+    }
+
+    @Test
+    void savingDoesNotExecuteGuestPersistenceMetamethods() throws Exception {
+        boot("""
+                local value = setmetatable({}, {__persist=function() error("guest persistence executed") end})
+                computer.pullSignal(1)
+                assert(value)
+                """);
+        runUntil(SLEEPING);
+        var saved = machine.snapshot();
+        machine.stop();
+        machine.restore(saved);
+        runUntil(STOPPED);
+    }
+
+    @Test
     void nativeCheckpointsPreserveCyclesClosuresAndQueuedBinaryEvents() throws Exception {
         boot("""
                 local chip = component.proxy(...)

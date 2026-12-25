@@ -1,5 +1,7 @@
 -- Only this bootstrap sees the debug hooks, persistence controls and Java bridge.
-local host, boot, environment = ...
+local host, boot, environment, secret, seed = ...
+eris.settings("spkey", secret)
+local setmeta, getmeta = debug.setmetatable, getmetatable
 local sethook, traceback = debug.sethook, debug.traceback
 local function deadline()
   local status = host("count")
@@ -26,9 +28,9 @@ permanent("host",host)
 permanent("ipairs_iter",ipairs({}))
 permanent("utf8_iter",utf8.codes(""))
 local pack, unpack = table.pack, table.unpack
-local resume = coroutine.resume
+local resume, status = coroutine.resume, coroutine.status
 function coroutine.resume(thread, ...)
-  watch(thread)
+  if status(thread) == "suspended" then watch(thread) end
   return resume(thread, ...)
 end
 local rawload = load
@@ -66,13 +68,50 @@ function string.format(fmt, value, ...)
   end
   return format(fmt, value, ...)
 end
+-- Lua 5.3's gmatch iterator owns an opaque C buffer that Eris cannot save.
+local find, sub = string.find, string.sub
+function string.gmatch(s, pattern)
+  if sub(pattern, 1, 1) == "^" then pattern = "%"..pattern end
+  local pos, last = 1
+  return function()
+    while pos <= #s + 1 do
+      local match = pack(find(s, pattern, pos))
+      if not match[1] then return end
+      if match[2] ~= last then
+        last, pos = match[2], match[2] + 1
+        if match.n == 2 then return sub(s, match[1], last) end
+        return unpack(match, 3, match.n)
+      end
+      pos = pos + 1
+    end
+  end
+end
+-- Lua 5.3 uses the process RNG. Keep a private xorshift64* state in the saved closure.
+local integer, check = math.tointeger, assert
+function math.randomseed(n)
+  seed = check(integer(n), "integer seed expected")
+  if seed == 0 then seed = 1 end
+end
+function math.random(low, high)
+  seed = seed ~ (seed >> 12)
+  seed = seed ~ (seed << 25)
+  seed = seed ~ (seed >> 27)
+  local sample = (seed * 2685821657736338717) >> 11
+  if low == nil then return sample / 2^53 end
+  if high == nil then low, high = 1, low end
+  low, high = integer(low), integer(high)
+  check(low and high and high >= low and high-low+1 > 0, "invalid random interval")
+  return low + sample % (high-low+1)
+end
 local start = assert(load(boot, "=boot"))
 local setup = environment and assert(load(environment, "=OpenOS"))
 local function save(...)
-  return persistence.persist(perms, pack(...))
+  return persistence.persist(perms, {getmeta(""), pack(...)})
 end
 local function restore(data)
-  local values = persistence.unpersist(inverse, data)
+  local restored = persistence.unpersist(inverse, data)
+  setmeta("", restored[1])
+  local values = restored[2]
   watch(values[1])
   return unpack(values, 1, values.n)
 end

@@ -87,7 +87,9 @@ final class NativeLua implements Architecture {
         lua.pushJavaFunction(this::host);
         lua.pushByteArray(LuaArchitecture.resource("boot.lua"));
         if (tmp == null) lua.pushNil(); else lua.pushByteArray(LuaArchitecture.resource("openos.lua"));
-        lua.call(3, 5);
+        lua.pushString(UUID.randomUUID().toString());
+        lua.pushInteger(java.util.concurrent.ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE));
+        lua.call(5, 5);
         restoreRef = lua.ref(lua.getRegistryIndex());
         saveRef = lua.ref(lua.getRegistryIndex());
         lua.pushValue(1);
