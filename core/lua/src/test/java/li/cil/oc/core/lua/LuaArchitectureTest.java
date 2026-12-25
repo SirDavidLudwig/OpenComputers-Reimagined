@@ -50,6 +50,35 @@ class LuaArchitectureTest {
     }
 
     @Test
+    void packagesTheCompleteOpenOSBootDisk() throws Exception {
+        try (var zip = new java.util.zip.ZipInputStream(
+                new java.io.ByteArrayInputStream(LuaArchitecture.resource("openos.zip")))) {
+            var names = new java.util.HashSet<String>();
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                names.add(entry.getName());
+            }
+            for (var path : java.util.List.of("init.lua", ".prop", "home/.shrc", "lib/core/boot.lua",
+                    "etc/motd", "bin/sh.lua", "bin/lua.lua", "bin/edit.lua", "usr/man/ls")) {
+                assertTrue(names.contains(path), path);
+            }
+        }
+    }
+
+    @Test
+    void filesystemReadsShareTheTickBudget() throws Exception {
+        attach(new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(2048)));
+        boot("""
+                local disk = component.proxy(component.list("filesystem")())
+                local before = computer.uptime()
+                for i = 1, 8 do assert(disk.exists("/")) end
+                assert(computer.uptime() == before)
+                for i = 1, 128 do assert(disk.exists("/")) end
+                assert(computer.uptime() > before)
+                """);
+        runUntil(STOPPED);
+    }
+
+    @Test
     void nestedProcessesKeepHostCallsAndSignalsSeparateFromGuestYields() throws Exception {
         boot("""
                 local rom = component.proxy(...)

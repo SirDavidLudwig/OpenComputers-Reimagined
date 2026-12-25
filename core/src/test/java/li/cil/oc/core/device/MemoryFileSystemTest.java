@@ -17,6 +17,20 @@ class MemoryFileSystemTest {
     }
 
     @Test
+    void diskMetadataSurvivesSnapshotsAndOldUnlabelledImagesStillOpen() throws Exception {
+        var old = fs.device().snapshot();
+        assertNull(call("getLabel"));
+        assertEquals("OpenOS", call("setLabel", "OpenOS"));
+        assertThrows(IllegalArgumentException.class, () -> call("setLabel", "x".repeat(33)));
+        var copy = new Component<>(MemoryFileSystem.TYPE, MemoryFileSystem.restore(2048, fs.device().snapshot()));
+        assertEquals("OpenOS", copy.invoke("getLabel", caller)[0]);
+        assertEquals(0, copy.invoke("lastModified", caller, "/")[0]);
+        assertNull(copy.invoke("setLabel", caller)[0]);
+        assertArrayEquals(old, copy.device().snapshot());
+        assertArrayEquals(old, MemoryFileSystem.restore(2048, old).snapshot());
+    }
+
+    @Test
     void handlesArePrivateAndBinarySafeAndDoNotSurviveClose() throws Exception {
         var writer = call("open", "/file", "wb");
         assertNotNull(writer);

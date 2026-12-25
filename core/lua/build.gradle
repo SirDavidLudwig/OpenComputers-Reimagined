@@ -21,3 +21,13 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 apply from: '../../gradle/junit.gradle'
+
+def openOS = tasks.register('openOS', Zip) {
+    from 'src/main/openos'
+    archiveFileName = 'openos.zip'
+    destinationDirectory = layout.buildDirectory.dir('generated')
+}
+
+processResources {
+    from(openOS) { into 'li/cil/oc/core/lua' }
+}

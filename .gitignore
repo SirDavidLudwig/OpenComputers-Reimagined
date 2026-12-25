@@ -11,3 +11,5 @@ out/
 .settings/
 bin/
 .DS_Store
+
+!core/lua/src/main/openos/bin/

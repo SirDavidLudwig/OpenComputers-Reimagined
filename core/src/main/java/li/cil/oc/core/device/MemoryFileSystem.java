@@ -24,27 +24,41 @@ public final class MemoryFileSystem {
     private static final int MAX_HANDLES = 16;
     private static final int MAX_READ = 2048;
     public static final ComponentType<MemoryFileSystem> TYPE = new ComponentType<>("filesystem", Map.ofEntries(
-            entry("spaceTotal", new Callback<>("Capacity", (d,c,a) -> result(d.capacity))),
-            entry("spaceUsed", new Callback<>("Allocated bytes", (d,c,a) -> result(d.used))),
-            entry("isReadOnly", new Callback<>("Write protection", (d,c,a) -> result(false))),
-            entry("exists", new Callback<>("Test path", (d,c,a) -> result(d.files.containsKey(path(a, 0))))),
-            entry("isDirectory", new Callback<>("Test directory", (d,c,a) -> result(d.directory(path(a, 0))))),
-            entry("size", new Callback<>("File length", (d,c,a) -> {
+            entry("getLabel", new Callback<>("Disk label", (d,c,a) -> result(d.label))),
+            entry("setLabel", new Callback<>("Replace label", (d,c,a) -> {
+                String label = a.isDefined(0) ? a.checkString(0) : null;
+                if (label != null && label.length() > 32) throw new IllegalArgumentException("label too long");
+                return result(d.label = label);
+            })),
+            entry("lastModified", direct("Timestamp unknown", (d,c,a) -> {
+                path(a, 0);
+                return result(0);
+            })),
+            entry("spaceTotal", direct("Capacity", (d,c,a) -> result(d.capacity))),
+            entry("spaceUsed", direct("Allocated bytes", (d,c,a) -> result(d.used))),
+            entry("isReadOnly", direct("Write protection", (d,c,a) -> result(false))),
+            entry("exists", direct("Test path", (d,c,a) -> result(d.files.containsKey(path(a, 0))))),
+            entry("isDirectory", direct("Test directory", (d,c,a) -> result(d.directory(path(a, 0))))),
+            entry("size", direct("File length", (d,c,a) -> {
                 var file = d.files.get(path(a, 0));
                 return result(file == null || file.directory() ? 0 : file.data.length);
             })),
-            entry("list", new Callback<>("Directory entries", (d,c,a) -> d.list(path(a, 0)))),
+            entry("list", direct("Directory entries", (d,c,a) -> d.list(path(a, 0)))),
             entry("makeDirectory", new Callback<>("Create directories", (d,c,a) -> result(d.mkdir(path(a, 0))))),
             entry("remove", new Callback<>("Remove tree", (d,c,a) -> result(d.remove(path(a, 0))))),
             entry("rename", new Callback<>("Move tree", (d,c,a) -> result(d.rename(path(a, 0), path(a, 1))))),
-            entry("open", new Callback<>("Open r, w or a", (d,c,a) -> d.open(c, path(a, 0),
+            entry("open", direct("Open r, w or a", (d,c,a) -> d.open(c, path(a, 0),
                     a.isDefined(1) ? a.checkString(1) : "r"))),
-            entry("close", new Callback<>("Release descriptor", (d,c,a) -> d.close(c, a.checkInteger(0)))),
-            entry("read", new Callback<>("Read bytes", (d,c,a) -> d.read(d.handle(c,a), a.checkInteger(1)))),
+            entry("close", direct("Release descriptor", (d,c,a) -> d.close(c, a.checkInteger(0)))),
+            entry("read", direct("Read bytes", (d,c,a) -> d.read(d.handle(c,a), a.checkInteger(1)))),
             entry("write", new Callback<>("Write bytes", (d,c,a) -> d.write(d.handle(c,a), a.checkByteArray(1)))),
-            entry("seek", new Callback<>("Seek set, cur or end", (d,c,a) ->
+            entry("seek", direct("Seek set, cur or end", (d,c,a) ->
                     d.seek(d.handle(c,a), a.checkString(1), a.checkInteger(2))))
     ));
+
+    private static Callback<MemoryFileSystem> direct(String doc, Callback.Handler<MemoryFileSystem> handler) {
+        return new Callback<>(doc, 64, Callback.Access.METHOD, handler);
+    }
 
     private static final class File {
         byte[] data;
@@ -75,6 +89,7 @@ public final class MemoryFileSystem {
         var owned = handles.remove(caller);
         if (owned != null) owned.values().forEach(h -> h.file.open--);
     };
+    private String label;
     private int nextId;
     private int used;
 
@@ -253,8 +268,11 @@ public final class MemoryFileSystem {
 
     private static final int FORMAT = 0x4f434401; // OCD v1
 
+    private static final int LABELLED = 0x4f434402;
+
     public byte[] snapshot() throws IOException {
-        return DeviceImage.encode(FORMAT, out -> {
+        return DeviceImage.encode(label == null ? FORMAT : LABELLED, out -> {
+            if (label != null) out.writeUTF(label);
             for (var entry : files.entrySet()) {
                 if (entry.getKey().isEmpty()) continue;
                 out.writeUTF(entry.getKey());
@@ -266,8 +284,13 @@ public final class MemoryFileSystem {
     }
 
     public static MemoryFileSystem restore(int capacity, byte[] image) throws IOException {
-        var in = DeviceImage.open(FORMAT, image);
+        boolean labelled = image.length >= 4 && java.nio.ByteBuffer.wrap(image).getInt() == LABELLED;
+        var in = DeviceImage.open(labelled ? LABELLED : FORMAT, image);
         var disk = new MemoryFileSystem(capacity);
+        if (labelled) {
+            disk.label = in.readUTF();
+            if (disk.label.length() > 32) throw new IOException("Invalid disk label");
+        }
         while (in.available() > 0) {
             String path = in.readUTF();
             try {
