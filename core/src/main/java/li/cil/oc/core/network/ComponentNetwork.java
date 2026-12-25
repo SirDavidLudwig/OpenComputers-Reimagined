@@ -16,6 +16,7 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /** A host-thread graph containing all wired networks in one runtime. */
 public final class ComponentNetwork {
@@ -163,6 +164,19 @@ public final class ComponentNetwork {
             };
         }
 
+        /** Route by reachability, then let each accepting peer notify its own visible computers. */
+        public <T> void emitAtPeers(Class<T> type, Predicate<T> accepts, String name, Object... args) {
+            checkActive();
+            Objects.requireNonNull(name);
+            var peers = connected().stream().filter(n -> n != this && n.component != null)
+                    .filter(n -> n.reachability == Visibility.NETWORK ||
+                            n.reachability == Visibility.NEIGHBORS && neighbors.contains(n))
+                    .filter(n -> type.isInstance(n.component.device()) && accepts.test(type.cast(n.component.device())))
+                    .toList();
+            for (var peer : peers) peer.enqueueEvent(name, args);
+            dispatchSignals();
+        }
+
         public void attach(Component<?> component, Visibility visibility) {
             checkActive();
             if (this.component != null) throw new IllegalStateException("Component already attached");
@@ -232,6 +246,11 @@ public final class ComponentNetwork {
             checkActive();
             if (component == null) throw new IllegalStateException("No component attached");
             Objects.requireNonNull(name);
+            enqueueEvent(name, args);
+            dispatchSignals();
+        }
+
+        private void enqueueEvent(String name, Object[] args) {
             Object[] event = new Object[args.length + 1];
             event[0] = address.toString();
             System.arraycopy(args, 0, event, 1, args.length);
@@ -243,7 +262,6 @@ public final class ComponentNetwork {
                     }
                 });
             }
-            dispatchSignals();
         }
 
         public ComponentType<?> type(UUID address) {

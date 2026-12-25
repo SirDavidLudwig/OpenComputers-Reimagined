@@ -5,6 +5,7 @@ import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.device.GraphicsCard;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.device.Keyboard;
+import li.cil.oc.core.device.WiredModem;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.network.Visibility;
 import li.cil.oc.core.runtime.ComputerRuntime;
@@ -241,5 +242,49 @@ class LuaArchitectureTest {
         runUntil(CRASHED);
         assertTrue(machine.lastError().getMessage().contains("No bootable filesystem"));
         assertEquals(drive.address().toString(), new String((byte[]) chip.invoke("getData", host)[0], UTF_8));
+    }
+
+    @Test
+    void twoIndependentLuaComputersExchangeWiredPackets() throws Exception {
+        var cable = runtime.network().addNode(Visibility.NONE);
+        try (var sender = runtime.createMachine("lua", UUID.randomUUID())) {
+            for (var computer : java.util.List.of(machine, sender)) {
+                var card = runtime.network().addNode(Visibility.NETWORK);
+                card.attach(new Component<>(WiredModem.TYPE, new WiredModem(card)), Visibility.NEIGHBORS);
+                computer.node().connect(card);
+                card.connect(cable);
+            }
+            var rom = runtime.network().addNode(Visibility.NEIGHBORS);
+            var program = new Component<>(Eeprom.TYPE, new Eeprom());
+            program.invoke("set", sender, """
+                    local modem = component.proxy(next(component.list("modem")))
+                    assert(modem.open(100))
+                    modem.broadcast(99, "ping")
+                    local event, target, from, port, distance, data = computer.pullSignal(5)
+                    assert(event == "modem_message" and port == 100 and data == "pong")
+                    """);
+            rom.attach(program, Visibility.NEIGHBORS);
+            sender.node().connect(rom);
+            chip.invoke("set", machine, """
+                    local modem = component.proxy(next(component.list("modem")))
+                    modem.open(99)
+                    local event, target, from, port, distance, data = computer.pullSignal(5)
+                    assert(event == "modem_message" and target == modem.address and port == 99)
+                    assert(data == "ping" and distance == 0)
+                    modem.send(from, 100, "pong")
+                    """);
+            var bios = runtime.network().addNode(Visibility.NEIGHBORS);
+            bios.attach(chip, Visibility.NEIGHBORS);
+            machine.node().connect(bios);
+            machine.start();
+            runUntil(SLEEPING);
+            sender.start();
+            for (int i = 0; i < 150; i++) {
+                machine.tick();
+                sender.tick();
+            }
+            assertEquals(STOPPED, machine.state(), () -> String.valueOf(machine.lastError()));
+            assertEquals(STOPPED, sender.state(), () -> String.valueOf(sender.lastError()));
+        }
     }
 }

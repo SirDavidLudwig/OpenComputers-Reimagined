@@ -114,6 +114,12 @@ cable.remove();
 - `components()` returns a snapshot. `type(address)` and `invoke(address, ...)` check the live view. Computers receive `component_added` and `component_removed` with the address string and guest name when their view changes. Redundant cable paths produce no duplicate signals.
 - The graph updates all affected views before delivering signals. A receiver can change the graph during delivery. New notifications wait behind pending ones. If a receiver throws a runtime exception, the graph finishes delivery before rethrowing it. The edit remains committed.
 
+## Wired modems
+
+Give each machine a directly connected node with `Visibility.NETWORK` reachability. Attach `new Component<>(WiredModem.TYPE, new WiredModem(node))` with `Visibility.NEIGHBORS` and connect the cards through cables. Use neighbor visibility for private hardware such as the computers' EEPROMs as well.
+
+Each card accepts 16 open ports in the range 1–65535. Use `open`, `close`, `isOpen`, `send(address, port, ...)` and `broadcast(port, ...)`. Packets carry up to eight primitive values and 8192 payload bytes. A send reports submission even when nobody is listening. A receiving computer gets `modem_message` with local card address, remote address, port, distance zero and payload. Closing a machine session releases its ports. Wireless range and wake messages need host support.
+
 ## Virtual storage
 
 Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a factory such as `() -> new MemoryFileSystem(1024 * 1024)`. Create one component per physical device and keep it attached across reboots.
