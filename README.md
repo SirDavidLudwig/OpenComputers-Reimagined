@@ -2,6 +2,25 @@
 
 An Architectury project for Minecraft Java Edition 26.4.1. This skeleton initializes on Fabric and NeoForge. It has no gameplay content yet.
 
+## Run a standalone computer
+
+From this directory, use JDK 25 or newer and run the following command. On Windows, use `gradlew.bat`.
+
+```sh
+./gradlew -p standalone run --console=plain
+```
+
+Open the full link printed by the host, including the part after `#`. The server listens only on `127.0.0.1` and generates a new private link each launch. Anyone with access to that link on this computer can control the same machine. **Run trusted Lua only.** The VM limits instruction slices but has no heap quota. Closing a tab leaves the host running. Stop it with Ctrl+C in the terminal.
+
+The bundled BIOS loads [the Lua console](standalone/src/main/resources/init.lua) from a 1 MiB virtual disk. Click the screen, type `6 * 7` and press Enter. The result should be `42`. Use ↑ and ↓ for history and Esc to release focus. Quick commands insert text at the prompt. Pasted lines are joined with spaces and wait for Enter. Each paste is limited to 4096 UTF-8 bytes.
+
+- Try `help`, `devices`, `ls`, `clear`, `reboot` and `shutdown`. The console also evaluates single-line Lua expressions and statements. It provides `gpu` and `disk` proxies. Use **Restart** to interrupt a busy program.
+- To test persistence, run `local f = assert(disk.open("note","w")); disk.write(f,"hello"); disk.close(f)`. Power off and back on, then run `local f = assert(disk.open("note")); print(disk.read(f,99)); disk.close(f)`.
+- Gradle uses `standalone/run/computer.bin`. The host checkpoints the virtual disk, EEPROM and machine identity every 100 ticks, on power off and on normal exit. Screen contents, Lua variables and open handles are transient. Use `--args="other-run"` to launch a separate save. Back up the image before editing `/init.lua` or flashing the EEPROM. The bundled program is installed only on first creation. A damaged image or a locked save prevents startup.
+- To distribute the host, run `./gradlew -p standalone installDist`. Start `standalone/build/install/opencomputers-standalone/bin/opencomputers-standalone` (or its `.bat` launcher) with an optional data directory. The launcher defaults to `run/` under the current working directory.
+
+Run `./gradlew -p standalone test` to test the host and core independently of Minecraft. The optional browser test uses Node.js with Playwright and its Chromium browser installed. After `installDist`, run `node standalone/src/test/browser/console.cjs`. It uses temporary storage and checks mobile editing, keyboard events, command entry, power controls and a cold start.
+
 ## Development
 
 Use a JDK 25 or newer and open this directory as a Gradle project. The wrapper compiles for Java 25. On Windows, use `gradlew.bat` in place of `./gradlew`.
@@ -21,6 +40,7 @@ Before starting a development server, set `server-ip=127.0.0.1` in the loader’
 ## Project layout
 
 - `core/` is a pure Java library for reusable computer behavior. Run `./gradlew -p core build` to compile and test it without loading Minecraft tooling. The full project build also runs its tests.
+- `standalone/` hosts the core and Lua engine in a local browser console. It is built separately from the loader jars.
 - `common/` contains the Minecraft integration shared by both loaders. Start in [OpenComputers.init()](common/src/main/java/li/cil/oc/OpenComputers.java). Put shared Minecraft assets and data under `common/src/main/resources/`.
 - `fabric/` and `neoforge/` contain loader entry points and mod metadata. Each loader jar includes the core library and transformed common code.
 - [gradle.properties](gradle.properties) pins the Minecraft, loader, API and mod versions.

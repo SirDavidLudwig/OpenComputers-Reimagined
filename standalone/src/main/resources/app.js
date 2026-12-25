@@ -186,9 +186,13 @@ for (const button of commands) button.onclick = () => {
 document.querySelector(".glass").onclick = () => input.focus({preventScroll:true});
 input.onfocus = () => el("hint").textContent = "Keyboard active";
 input.onblur = () => el("hint").textContent = "Click the screen to type";
-const codes = {Enter:28, NumpadEnter:28, Backspace:14, Space:57, ArrowUp:200, ArrowDown:208,
-  ArrowLeft:203, ArrowRight:205, Delete:211, Home:199, End:207};
-for (const [keys,start] of [["1234567890-=",2],["QWERTYUIOP[]",16],["ASDFGHJKL;'",30],["ZXCVBNM,./",44]]) {
+const codes = {
+  Minus:12, Equal:13, Backspace:14, BracketLeft:26, BracketRight:27, Enter:28,
+  Semicolon:39, Quote:40, Backquote:41, Backslash:43, Comma:51, Period:52, Slash:53,
+  Space:57, NumpadEnter:156, Home:199, ArrowUp:200, PageUp:201, ArrowLeft:203,
+  ArrowRight:205, End:207, ArrowDown:208, PageDown:209, Insert:210, Delete:211
+};
+for (const [keys,start] of [["1234567890",2],["QWERTYUIOP",16],["ASDFGHJKL",30],["ZXCVBNM",44]]) {
   Array.from(keys).forEach((char,i) => codes[/[A-Z]/.test(char) ? "Key"+char : "Digit"+char] = start+i);
 }
 const pressed = new Map();
@@ -215,6 +219,15 @@ input.addEventListener("blur", () => {
 input.onpaste = event => {
   event.preventDefault();
   send("paste", event.clipboardData.getData("text/plain"));
+};
+// Virtual keyboards may send editing intentions without a corresponding hardware key.
+input.onbeforeinput = event => {
+  if (event.isComposing) return;
+  const data = {insertLineBreak:"13 28", insertParagraph:"13 28", deleteContentBackward:"8 14"}[event.inputType];
+  if (!data) return;
+  event.preventDefault();
+  send("down", data);
+  send("up", data);
 };
 input.oninput = event => {
   if (event.isComposing) return;

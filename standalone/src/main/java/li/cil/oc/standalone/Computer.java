@@ -15,10 +15,12 @@ import li.cil.oc.core.runtime.ComputerRuntime;
 import li.cil.oc.core.runtime.Machine;
 import li.cil.oc.core.runtime.RuntimeHost;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
@@ -27,6 +29,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.zip.CRC32;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.StandardCopyOption.*;
@@ -34,7 +37,7 @@ import static java.nio.file.StandardOpenOption.*;
 import static li.cil.oc.core.network.Visibility.*;
 
 final class Computer implements RuntimeHost, AutoCloseable {
-    static final int CAPACITY = 1024 * 1024;
+    private static final int CAPACITY = 1024 * 1024;
     private static final int FORMAT = 0x4f435301; // OCS v1
     private static final CallContext HOST = (name, args) -> false;
 
@@ -43,8 +46,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private final UUID id;
     private final Eeprom chip;
     private final MemoryFileSystem disk;
-    private final ComputerRuntime runtime = ComputerRuntime.builder(this)
-            .architecture("lua", LuaArchitecture::new).build();
+    private final ComputerRuntime runtime;
     private final Machine machine;
     private final Keyboard keyboard;
     private final TextScreen screen = new TextScreen(80, 24);
@@ -88,18 +90,31 @@ final class Computer implements RuntimeHost, AutoCloseable {
             }
             saveDevices();
         } else {
-            try (var in = new DataInputStream(Files.newInputStream(file))) {
+            // Even 2048 maximum-length paths, the full disk and the EEPROM fit in 8 MiB.
+            try (var stream = Files.newInputStream(file)) {
+                saved = stream.readNBytes(8 * CAPACITY);
+                if (stream.read() != -1) throw new IOException("Oversized computer image");
+                int length = saved.length - Integer.BYTES;
+                var crc = new CRC32();
+                if (length < 0) throw new IOException("Truncated computer image");
+                crc.update(saved, 0, length);
+                if ((int) crc.getValue() != ByteBuffer.wrap(saved).getInt(length)) {
+                    throw new IOException("Damaged computer image");
+                }
+            }
+            try (var in = new DataInputStream(new ByteArrayInputStream(saved, 0, saved.length - Integer.BYTES))) {
                 if (in.readInt() != FORMAT) throw new IOException("Unknown computer image");
                 id = new UUID(in.readLong(), in.readLong());
                 int length = in.readInt();
                 if (length < 0 || length > 8192) throw new IOException("Invalid EEPROM size");
                 chip = Eeprom.restore(in.readNBytes(length));
-                // A full disk can contain up to 2048 entries with 1024 UTF-16 units in each path.
-                byte[] data = in.readNBytes(8 * CAPACITY);
-                if (in.read() != -1) throw new IOException("Oversized disk image");
-                disk = MemoryFileSystem.restore(CAPACITY, data);
+                disk = MemoryFileSystem.restore(CAPACITY, in.readAllBytes());
             }
         }
+        runtime = ComputerRuntime.builder(this).architecture("lua", context -> {
+            started = ticks;
+            return new LuaArchitecture(context);
+        }).build();
         machine = runtime.createMachine("lua", id);
         attach(Eeprom.TYPE, chip);
         attach(MemoryFileSystem.TYPE, disk);
@@ -131,12 +146,6 @@ final class Computer implements RuntimeHost, AutoCloseable {
     long uptime() { return running() ? (ticks - started) / 20 : 0; }
     String error() {
         return machine.lastError() == null ? saveError : machine.lastError().toString();
-    }
-
-    String text() {
-        var lines = new StringBuilder();
-        for (int row = 1; row <= screen.height(); row++) lines.append(screen.line(row)).append('\n');
-        return lines.toString();
     }
 
     boolean running() {
@@ -171,7 +180,6 @@ final class Computer implements RuntimeHost, AutoCloseable {
             case "start" -> { if (running()) return; }
             default -> throw new IllegalArgumentException("Unknown power action");
         }
-        started = ticks;
         machine.start();
     }
 
@@ -186,7 +194,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     private void saveDevices() throws IOException {
         var bytes = new ByteArrayOutputStream();
-        var out = new DataOutputStream(bytes);
+        var crc = new CRC32();
+        var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
         out.writeInt(FORMAT);
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
@@ -194,6 +203,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         out.writeInt(firmware.length);
         out.write(firmware);
         out.write(disk.snapshot());
+        out.writeInt((int) crc.getValue());
         byte[] image = bytes.toByteArray();
         if (Arrays.equals(saved, image)) return;
         Path temp = Files.createTempFile(file.getParent(), "computer-", ".tmp");

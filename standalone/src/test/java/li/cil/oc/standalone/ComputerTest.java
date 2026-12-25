@@ -13,6 +13,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class ComputerTest {
     @TempDir Path folder;
 
+    private static String text(Computer pc) {
+        var screen = pc.screen();
+        var lines = new StringBuilder();
+        for (int row = 1; row <= screen.height(); row++) lines.append(screen.line(row)).append('\n');
+        return lines.toString();
+    }
+
     private static void settle(Computer pc) {
         for (int i = 0; i < 150; i++) pc.tick();
         assertEquals(Machine.State.SLEEPING, pc.state(), pc.error());
@@ -29,29 +36,29 @@ class ComputerTest {
     void bootsAndRunsRealLuaWithKeyboardEditingHistoryAndRecovery() throws Exception {
         try (var pc = Computer.open(folder)) {
             settle(pc);
-            assertTrue(pc.text().contains("OpenComputers"), pc.text());
+            assertTrue(text(pc).contains("OpenComputers"), text(pc));
             pc.key(true, '6', 7);
             pc.key(true, 'x', 45);
             pc.key(true, 8, 14);
             enter(pc, "*7");
-            assertTrue(pc.text().contains("42"), pc.text());
+            assertTrue(text(pc).contains("42"), text(pc));
             enter(pc, "error('recoverable')");
-            assertTrue(pc.text().contains("recoverable"));
+            assertTrue(text(pc).contains("recoverable"));
             enter(pc, "n = (n or 0) + 1; print('count', n)");
             pc.key(true, 0, 200);
             enter(pc, "");
-            assertTrue(pc.text().contains("count 2"), pc.text());
+            assertTrue(text(pc).contains("count 2"), text(pc));
             enter(pc, "clear");
-            assertFalse(pc.text().contains("count 2"));
+            assertFalse(text(pc).contains("count 2"));
             enter(pc, "devices");
-            assertTrue(pc.text().contains("filesystem"));
+            assertTrue(text(pc).contains("filesystem"));
             pc.power("stop");
             assertEquals(Machine.State.STOPPED, pc.state());
             assertThrows(IllegalStateException.class, () -> pc.paste("ignored"));
             pc.power("start");
             settle(pc);
             enter(pc, "print('fresh', n == nil)");
-            assertTrue(pc.text().contains("fresh true"), pc.text());
+            assertTrue(text(pc).contains("fresh true"), text(pc));
         }
     }
 
@@ -74,7 +81,7 @@ class ComputerTest {
             settle(pc);
             assertEquals(id, pc.address());
             enter(pc, "disk.read(assert(disk.open('note')), 99)");
-            assertTrue(pc.text().contains("hello"), pc.text());
+            assertTrue(text(pc).contains("hello"), text(pc));
         }
     }
 
@@ -86,5 +93,58 @@ class ComputerTest {
         assertThrows(IOException.class, () -> Computer.open(folder));
         assertArrayEquals(broken, Files.readAllBytes(file));
         assertThrows(IOException.class, () -> Computer.open(folder));
+    }
+
+    @Test
+    void guestRebootResetsTheDisplayedUptime() throws Exception {
+        try (var pc = Computer.open(folder)) {
+            settle(pc);
+            long first = pc.uptime();
+            enter(pc, "reboot");
+            assertTrue(pc.uptime() <= first, "Expected uptime since guest reboot");
+            assertTrue(text(pc).contains("Booted from /init.lua"));
+        }
+    }
+
+    @Test
+    void rejectsDamageToTheMachineIdentityAsWellAsItsDevices() throws Exception {
+        try (var pc = Computer.open(folder)) {
+            settle(pc);
+        }
+        Path file = folder.resolve("computer.bin");
+        var image = Files.readAllBytes(file);
+        image[8] ^= 1;
+        Files.write(file, image);
+        assertThrows(IOException.class, () -> {
+            try (var ignored = Computer.open(folder)) {}
+        });
+        assertArrayEquals(image, Files.readAllBytes(file));
+    }
+
+    @Test
+    void failedSaveIsReportedUntilRetryAndPreservesPreviousImage() throws Exception {
+        Path file = folder.resolve("computer.bin");
+        Path previous = folder.resolve("previous");
+        try (var pc = Computer.open(folder)) {
+            settle(pc);
+            byte[] saved = Files.readAllBytes(file);
+            Files.move(file, previous);
+            Files.createDirectory(file);
+            try {
+                enter(pc, "disk.makeDirectory('saved')");
+                assertTrue(pc.error().contains("save failed"));
+                assertArrayEquals(saved, Files.readAllBytes(previous));
+            } finally {
+                Files.delete(file);
+                Files.move(previous, file);
+            }
+            settle(pc);
+            assertEquals("", pc.error());
+        }
+        try (var pc = Computer.open(folder)) {
+            settle(pc);
+            enter(pc, "ls");
+            assertTrue(text(pc).contains("saved/"));
+        }
     }
 }
