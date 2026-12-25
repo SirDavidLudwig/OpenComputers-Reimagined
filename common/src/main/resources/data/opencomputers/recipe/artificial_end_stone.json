@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "eCe",
+    "CeC",
+    "eCe"
+  ],
+  "key": {
+    "e": "#c:ender_pearls",
+    "C": "#opencomputers:chamelium_blocks"
+  },
+  "result": {
+    "id": "opencomputers:artificial_end_stone"
+  }
+}

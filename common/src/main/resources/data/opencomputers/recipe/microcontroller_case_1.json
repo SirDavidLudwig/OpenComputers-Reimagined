@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iCi",
+    "rcr",
+    "iPi"
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "r": "#c:dusts/redstone",
+    "c": "#c:chests",
+    "C": "opencomputers:microchip_1",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:microcontroller_case_1"
+  }
+}

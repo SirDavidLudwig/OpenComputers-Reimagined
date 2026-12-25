@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "opencomputers:empty_ink_cartridge",
+    "#c:dyes/cyan",
+    "#c:dyes/magenta",
+    "#c:dyes/yellow",
+    "#c:dyes/black"
+  ],
+  "result": {
+    "id": "opencomputers:ink_cartridge"
+  }
+}

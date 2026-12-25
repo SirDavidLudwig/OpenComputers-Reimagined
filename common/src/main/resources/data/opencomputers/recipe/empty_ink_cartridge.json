@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "idi",
+    "TbT",
+    "iPi"
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "b": "minecraft:bucket",
+    "d": "minecraft:dispenser",
+    "T": "opencomputers:transistor",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:empty_ink_cartridge"
+  }
+}

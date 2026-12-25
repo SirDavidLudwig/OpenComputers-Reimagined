@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "sss",
+    "ses",
+    "sss"
+  ],
+  "key": {
+    "s": "#c:strings",
+    "e": "#c:ender_pearls"
+  },
+  "result": {
+    "id": "opencomputers:interweb"
+  }
+}

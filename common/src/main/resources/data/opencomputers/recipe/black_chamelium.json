@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "CCC",
+    "CCC",
+    "CCC"
+  ],
+  "key": {
+    "C": "opencomputers:chamelium"
+  },
+  "result": {
+    "id": "opencomputers:black_chamelium"
+  }
+}

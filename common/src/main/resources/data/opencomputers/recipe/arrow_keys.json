@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    " b ",
+    "bbb"
+  ],
+  "key": {
+    "b": "minecraft:stone_button"
+  },
+  "result": {
+    "id": "opencomputers:arrow_keys"
+  }
+}

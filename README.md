@@ -4,7 +4,7 @@ An Architectury mod for Minecraft Java Edition 26.4.1 on Fabric and NeoForge. Mi
 
 ## Try the Computer Case in Minecraft
 
-Use a new world with cheats enabled. Find **Computer Case** in the Redstone Blocks creative tab or run `/give @s opencomputers:computer_case`.
+Craft a **Computer Case** in survival or find it in the **OpenComputers** and **Redstone Blocks** creative tabs. With cheats enabled, use `/give @s opencomputers:computer_case`.
 
 1. Place the case. Its front faces you and the indicator starts dark.
 2. Use the case with an empty main hand to turn it on. The indicator turns green and the case emits light.
@@ -13,7 +13,21 @@ Use a new world with cheats enabled. Find **Computer Case** in the Redstone Bloc
 
 Each powered case runs a private machine on the server. The built-in EEPROM boots Lua and waits for signals. Unloading the case closes its machine. Mining it with a pickaxe drops an empty case that gets a new address when placed.
 
-This first integration has no crafting recipe, component inventory or terminal yet. Use the standalone console below to run your own Lua programs.
+The case has no component inventory or terminal yet. Use the standalone console below to run your own Lua programs.
+
+### Crafting
+
+The [recipes](common/src/main/resources/data/opencomputers/recipe) use the supplied OpenComputers 1.16.5 patterns and yields. Picking up key ingredients unlocks recipes in the recipe book. For a first computer, combine a clay block, a gold ingot and green dye to get eight raw circuit boards. Smelt one into a printed circuit board. Use a transistor to craft Tier 1 microchips, then assemble the case in a crafting table.
+
+| Left | Center | Right |
+| --- | --- | --- |
+| Iron ingot | Tier 1 microchip | Iron ingot |
+| Iron bars | Chest | Iron bars |
+| Iron ingot | Printed circuit board | Iron ingot |
+
+The **OpenComputers** tab includes all 30 crafting materials. Grog and Chamelium currently serve as ingredients only. Nine Chamelium make a black block. Dye a block any of the 16 colors, split it back into nine Chamelium, or use four blocks with five ender pearls to make Artificial End Stone.
+
+The original recipe set skips the intermediate Circuit Board. It remains available in creative mode along with the creative-tier shells. Tablet and drone cases await their component bus and screen ingredients. Both survival tiers of microcontroller cases are craftable.
 
 ## Run a standalone computer
 
@@ -67,7 +81,7 @@ Use a JDK 25 or newer and open this directory as a Gradle project. The wrapper c
 ./gradlew :neoforge:runClient
 ```
 
-The Fabric GameTest task runs the shared case in a temporary test world under `fabric/build/gametest/`. It checks registration, interaction, Lua boot, persistence and removal. Results are in `fabric/build/gametest.xml`.
+The Fabric GameTest task runs the shared case in a temporary test world under `fabric/build/gametest/`. It checks registration, the creative tab, crafting and smelting, recipe unlocks, interaction, Lua boot, persistence and removal. Results are in `fabric/build/gametest.xml`.
 
 For a dedicated development server, use `:fabric:runServer` or `:neoforge:runServer`. Each loader has its own `run/` directory. On startup, look for `Initializing OpenComputers Reimagined` in the log.
 

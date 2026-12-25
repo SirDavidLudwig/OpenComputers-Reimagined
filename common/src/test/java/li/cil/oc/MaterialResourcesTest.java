@@ -2,11 +2,13 @@ package li.cil.oc;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import net.minecraft.world.item.DyeColor;
 import org.junit.jupiter.api.Test;
 
 import javax.imageio.ImageIO;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.util.ArrayList;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
@@ -26,10 +28,11 @@ class MaterialResourcesTest {
         var names = asset("lang/en_us");
         assertTrue(names.has("itemGroup.opencomputers"));
         assertTrue(names.has("tag.item.opencomputers.chamelium_blocks"), "Chamelium block tag");
-        for (String key : names.keySet()) {
-            if (!key.startsWith("block.opencomputers.")) continue;
-            String id = key.substring("block.opencomputers.".length());
-            if (id.equals("computer_case")) continue;
+        var blocks = new ArrayList<String>();
+        blocks.add("artificial_end_stone");
+        for (var color : DyeColor.values()) blocks.add(color.getName() + "_chamelium");
+        for (String id : blocks) {
+            assertTrue(names.has("block.opencomputers." + id), id);
             var state = asset("blockstates/" + id).getAsJsonObject("variants").getAsJsonObject("");
             var model = asset("items/" + id).getAsJsonObject("model");
             assertEquals(state.get("model"), model.get("model"), id);

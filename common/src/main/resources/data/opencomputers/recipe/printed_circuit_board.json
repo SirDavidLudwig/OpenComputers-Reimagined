@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:smelting",
+  "ingredient": "opencomputers:raw_circuit_board",
+  "cookingtime": 200,
+  "experience": 0.1,
+  "result": {
+    "id": "opencomputers:printed_circuit_board"
+  }
+}

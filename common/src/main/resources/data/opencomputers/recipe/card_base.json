@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "i ",
+    "iP",
+    "ig"
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "g": "#c:nuggets/gold",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:card_base"
+  }
+}

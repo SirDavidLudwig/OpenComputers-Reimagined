@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "grg",
+    "rcr",
+    "gwg"
+  ],
+  "key": {
+    "g": "#c:gravels",
+    "c": "minecraft:coal",
+    "r": "#c:dusts/redstone",
+    "w": "minecraft:water_bucket"
+  },
+  "result": {
+    "id": "opencomputers:chamelium",
+    "count": 16
+  }
+}

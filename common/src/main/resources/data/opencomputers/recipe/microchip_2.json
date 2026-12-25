@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ggg",
+    "rTr",
+    "ggg"
+  ],
+  "key": {
+    "g": "#c:nuggets/gold",
+    "r": "#c:dusts/redstone",
+    "T": "opencomputers:transistor"
+  },
+  "result": {
+    "id": "opencomputers:microchip_2",
+    "count": 4
+  }
+}

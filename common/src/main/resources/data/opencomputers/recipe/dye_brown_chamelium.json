@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "group": "opencomputers:dyed_chamelium",
+  "ingredients": [
+    "#opencomputers:chamelium_blocks",
+    "#c:dyes/brown"
+  ],
+  "result": {
+    "id": "opencomputers:brown_chamelium"
+  }
+}

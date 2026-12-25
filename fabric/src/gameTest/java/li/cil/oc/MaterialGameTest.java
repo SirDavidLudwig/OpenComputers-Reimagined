@@ -7,8 +7,16 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Rarity;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.item.crafting.SingleRecipeInput;
+
+import java.util.Arrays;
+import java.util.List;
+
+import static net.minecraft.world.item.Items.*;
 
 public class MaterialGameTest {
     private static Identifier id(String name) {
@@ -17,7 +25,7 @@ public class MaterialGameTest {
 
     private static Item item(String name) {
         var item = BuiltInRegistries.ITEM.getValue(id(name));
-        if (item == Items.AIR) throw new AssertionError("Missing " + name);
+        if (item == AIR) throw new AssertionError("Missing " + name);
         return item;
     }
 
@@ -48,6 +56,99 @@ public class MaterialGameTest {
         }
         test.assertTrue(BuiltInRegistries.BLOCK.getValue(id("artificial_end_stone")).asItem() ==
                 item("artificial_end_stone"), "Artificial End Stone");
+        test.succeed();
+    }
+
+    private static void craft(GameTestHelper test, String name, int count, int width, Item... grid) {
+        var level = test.getLevel();
+        var input = CraftingInput.of(width, grid.length / width, Arrays.stream(grid)
+                .map(i -> i == AIR ? ItemStack.EMPTY : i.getDefaultInstance()).toList());
+        var recipe = level.recipeAccess().getRecipeFor(RecipeType.CRAFTING, input, level)
+                .orElseThrow(() -> new AssertionError("No recipe for " + name)).value();
+        var output = recipe.assemble(input);
+        test.assertTrue(output.getItem() == item(name) && output.getCount() == count, name + " produced " + output);
+        int water = Arrays.asList(grid).indexOf(WATER_BUCKET);
+        if (water >= 0) {
+            test.assertTrue(recipe.getRemainingItems(input).get(water).getItem() == BUCKET, "Lost bucket in " + name);
+        }
+    }
+
+    @GameTest
+    public void electronics(GameTestHelper test) {
+        var level = test.getLevel();
+        var iron = IRON_NUGGET;
+        var gold = GOLD_NUGGET;
+        var raw = item("raw_circuit_board");
+        var pcb = item("printed_circuit_board");
+        craft(test, "raw_circuit_board", 8, 3, CLAY, DYE.green(), GOLD_INGOT);
+        var input = new SingleRecipeInput(raw.getDefaultInstance());
+        var smelting = level.recipeAccess().getRecipeFor(RecipeType.SMELTING, input, level).orElseThrow().value();
+        test.assertTrue(smelting.assemble(input).getItem() == pcb && smelting.cookingTime() == 200 &&
+                smelting.experience() == 0.1f, "PCB furnace recipe");
+        craft(test, "card_base", 1, 2, iron, AIR, iron, pcb, iron, gold);
+        craft(test, "cutting_wire", 1, 3, STICK, iron, STICK);
+        craft(test, "diamond_chip", 6, 2, DIAMOND, item("cutting_wire"));
+        craft(test, "transistor", 8, 3, IRON_INGOT, IRON_INGOT, IRON_INGOT, gold, PAPER, gold, AIR, REDSTONE, AIR);
+        var transistor = item("transistor");
+        var metals = new Item[]{iron, gold, item("diamond_chip")};
+        for (int i = 0; i < metals.length; i++) {
+            var m = metals[i];
+            craft(test, "microchip_" + (i + 1), 8 >> i, 3, m, m, m, REDSTONE, transistor, REDSTONE, m, m, m);
+        }
+        var chip = item("microchip_1");
+        craft(test, "alu", 1, 3, iron, REDSTONE, iron, transistor, chip, transistor, iron, transistor, iron);
+        craft(test, "control_unit", 1, 3, gold, REDSTONE, gold, transistor, CLOCK, transistor, gold, transistor, gold);
+        craft(test, "disk_platter", 1, 3, AIR, iron, AIR, iron, AIR, iron, AIR, iron, AIR);
+        craft(test, "microcontroller_case_1", 1, 3, iron, chip, iron, REDSTONE, CHEST, REDSTONE, iron, pcb, iron);
+        craft(test, "microcontroller_case_2", 1, 3, gold, item("microchip_3"), gold, REDSTONE_BLOCK, CHEST,
+                REDSTONE_BLOCK, gold, pcb, gold);
+        craft(test, "computer_case", 1, 3, IRON_INGOT, chip, IRON_INGOT, IRON_BARS, CHEST, IRON_BARS,
+                IRON_INGOT, pcb, IRON_INGOT);
+        var wrongBoard = CraftingInput.of(3, 3, List.of(IRON_INGOT, chip, IRON_INGOT, IRON_BARS, CHEST,
+                IRON_BARS, IRON_INGOT, raw, IRON_INGOT).stream().map(Item::getDefaultInstance).toList());
+        test.assertTrue(level.recipeAccess().getRecipeFor(RecipeType.CRAFTING, wrongBoard, level).isEmpty(),
+                "Unsmelted boards must not make a case");
+        test.succeed();
+    }
+
+    @GameTest
+    public void accessoriesAndChamelium(GameTestHelper test) {
+        var b = STONE_BUTTON;
+        craft(test, "button_group", 1, 3, b, b, b, b, b, b);
+        craft(test, "arrow_keys", 1, 3, AIR, b, AIR, b, b, b);
+        craft(test, "numeric_keypad", 1, 3, b, b, b, b, b, b, b, b, b);
+        craft(test, "interweb", 1, 3, STRING, STRING, STRING, STRING, ENDER_PEARL, STRING, STRING, STRING, STRING);
+        craft(test, "acid", 1, 3, SUGAR, WATER_BUCKET, SLIME_BALL, FERMENTED_SPIDER_EYE, BONE, AIR);
+        craft(test, "empty_ink_cartridge", 1, 3, IRON_NUGGET, DISPENSER, IRON_NUGGET, item("transistor"), BUCKET,
+                item("transistor"), IRON_NUGGET, item("printed_circuit_board"), IRON_NUGGET);
+        craft(test, "ink_cartridge", 1, 3, DYE.cyan(), DYE.yellow(), DYE.magenta(), DYE.black(),
+                item("empty_ink_cartridge"), AIR);
+        craft(test, "chamelium", 16, 3, GRAVEL, REDSTONE, GRAVEL, REDSTONE, COAL, REDSTONE, GRAVEL, WATER_BUCKET, GRAVEL);
+        var c = item("chamelium");
+        craft(test, "black_chamelium", 1, 3, c, c, c, c, c, c, c, c, c);
+        var block = item("black_chamelium");
+        for (var color : DyeColor.values()) {
+            String name = color.getName() + "_chamelium";
+            craft(test, name, 1, 2, block, DYE.pick(color));
+            block = item(name);
+            craft(test, "chamelium", 9, 1, block);
+        }
+        craft(test, "artificial_end_stone", 1, 3, ENDER_PEARL, block, ENDER_PEARL, item("blue_chamelium"),
+                ENDER_PEARL, block, ENDER_PEARL, block, ENDER_PEARL);
+        test.succeed();
+    }
+
+    @GameTest
+    public void recipeBook(GameTestHelper test) {
+        var level = test.getLevel();
+        var recipes = level.recipeAccess().getRecipes().stream().map(holder -> holder.id())
+                .filter(key -> key.identifier().getNamespace().equals("opencomputers")).toList();
+        test.assertTrue(recipes.size() >= 42, "Incomplete recipe set");
+        for (var recipe : recipes) {
+            var unlock = level.getServer().getAdvancements().get(id("recipes/" + recipe.identifier().getPath()));
+            test.assertTrue(unlock != null && unlock.value().rewards().recipes().equals(List.of(recipe)),
+                    "Wrong recipe book unlock for " + recipe);
+        }
         test.succeed();
     }
 }

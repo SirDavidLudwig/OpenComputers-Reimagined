@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iri",
+    "TCT",
+    "iTi"
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "r": "#c:dusts/redstone",
+    "T": "opencomputers:transistor",
+    "C": "opencomputers:microchip_1"
+  },
+  "result": {
+    "id": "opencomputers:alu"
+  }
+}

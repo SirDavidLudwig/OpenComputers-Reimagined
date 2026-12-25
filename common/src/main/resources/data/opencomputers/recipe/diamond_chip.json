@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "opencomputers:cutting_wire",
+    "#c:gems/diamond"
+  ],
+  "result": {
+    "id": "opencomputers:diamond_chip",
+    "count": 6
+  }
+}

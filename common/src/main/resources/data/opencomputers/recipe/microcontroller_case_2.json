@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gCg",
+    "rcr",
+    "gPg"
+  ],
+  "key": {
+    "g": "#c:nuggets/gold",
+    "r": "#c:storage_blocks/redstone",
+    "c": "#c:chests",
+    "C": "opencomputers:microchip_3",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:microcontroller_case_2"
+  }
+}

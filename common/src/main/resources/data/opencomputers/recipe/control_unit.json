@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "grg",
+    "TcT",
+    "gTg"
+  ],
+  "key": {
+    "g": "#c:nuggets/gold",
+    "r": "#c:dusts/redstone",
+    "c": "minecraft:clock",
+    "T": "opencomputers:transistor"
+  },
+  "result": {
+    "id": "opencomputers:control_unit"
+  }
+}

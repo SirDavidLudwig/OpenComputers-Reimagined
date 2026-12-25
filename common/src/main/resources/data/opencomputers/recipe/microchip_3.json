@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ddd",
+    "rTr",
+    "ddd"
+  ],
+  "key": {
+    "d": "opencomputers:diamond_chip",
+    "r": "#c:dusts/redstone",
+    "T": "opencomputers:transistor"
+  },
+  "result": {
+    "id": "opencomputers:microchip_3",
+    "count": 2
+  }
+}

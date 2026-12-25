@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "#c:ingots/gold",
+    "minecraft:clay",
+    "#c:dyes/green"
+  ],
+  "result": {
+    "id": "opencomputers:raw_circuit_board",
+    "count": 8
+  }
+}

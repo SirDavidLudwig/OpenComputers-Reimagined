@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "sis"
+  ],
+  "key": {
+    "s": "#c:rods/wooden",
+    "i": "#c:nuggets/iron"
+  },
+  "result": {
+    "id": "opencomputers:cutting_wire"
+  }
+}
