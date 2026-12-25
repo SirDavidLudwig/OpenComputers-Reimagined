@@ -1,0 +1,6 @@
+{
+  "block.opencomputers.computer_case": "Computer Case",
+  "message.opencomputers.case_status": "Computer %s \u00b7 Uptime %s s",
+  "message.opencomputers.case_on": "Computer starting",
+  "message.opencomputers.case_off": "Computer powered off"
+}

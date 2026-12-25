@@ -10,3 +10,22 @@ dependencies {
 }
 
 configurations.developmentFabric.extendsFrom(configurations.common)
+
+sourceSets {
+    gameTest {
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+    }
+}
+
+loom.runs {
+    gameTest {
+        inherit server
+        runDir "build/gametest"
+        vmArg "-Dfabric-api.gametest"
+        vmArg "-Dfabric-api.gametest.report-file=${layout.buildDirectory.file('gametest.xml').get().asFile}"
+    }
+}
+
+tasks.named('runGameTest') {
+    classpath sourceSets.gameTest.output
+}

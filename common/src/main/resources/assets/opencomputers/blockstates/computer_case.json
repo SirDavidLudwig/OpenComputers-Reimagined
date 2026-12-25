@@ -1,0 +1,12 @@
+{
+  "variants": {
+    "facing=north,lit=false": { "model": "opencomputers:block/computer_case" },
+    "facing=east,lit=false": { "model": "opencomputers:block/computer_case", "y": 90 },
+    "facing=south,lit=false": { "model": "opencomputers:block/computer_case", "y": 180 },
+    "facing=west,lit=false": { "model": "opencomputers:block/computer_case", "y": 270 },
+    "facing=north,lit=true": { "model": "opencomputers:block/computer_case_on" },
+    "facing=east,lit=true": { "model": "opencomputers:block/computer_case_on", "y": 90 },
+    "facing=south,lit=true": { "model": "opencomputers:block/computer_case_on", "y": 180 },
+    "facing=west,lit=true": { "model": "opencomputers:block/computer_case_on", "y": 270 }
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "parent": "opencomputers:block/computer_case",
+  "textures": { "indicator": "minecraft:block/lime_concrete" }
+}

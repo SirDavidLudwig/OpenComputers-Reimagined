@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "opencomputers_tests",
+  "version": "1.0.0",
+  "entrypoints": {
+    "fabric-gametest": ["li.cil.oc.ComputerCaseGameTest"]
+  }
+}

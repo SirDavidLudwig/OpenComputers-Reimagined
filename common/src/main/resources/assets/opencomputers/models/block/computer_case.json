@@ -1,0 +1,32 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "#shell",
+    "shell": "minecraft:block/iron_block",
+    "panel": "minecraft:block/gray_concrete",
+    "slot": "minecraft:block/black_concrete",
+    "switch": "minecraft:block/light_gray_concrete",
+    "indicator": "#slot"
+  },
+  "elements": [
+    {
+      "from": [0, 0, 0], "to": [16, 16, 16],
+      "faces": {
+        "down":  { "texture": "#shell", "cullface": "down" },
+        "up":    { "texture": "#shell", "cullface": "up" },
+        "south": { "texture": "#panel", "cullface": "south" },
+        "west":  { "texture": "#shell", "cullface": "west" },
+        "east":  { "texture": "#shell", "cullface": "east" },
+        "north": { "texture": "#shell", "cullface": "north" }
+      }
+    },
+    { "from": [1, 1, -0.01], "to": [15, 15, 0], "faces": { "north": { "texture": "#panel", "cullface": "north" } } },
+    { "from": [2, 10, -0.02], "to": [14, 14, 0], "faces": { "north": { "texture": "#slot", "cullface": "north" } } },
+    { "from": [3, 12, -0.03], "to": [13, 13, 0], "faces": { "north": { "texture": "#switch", "cullface": "north" } } },
+    { "from": [2, 3, -0.02], "to": [9, 4, 0], "faces": { "north": { "texture": "#slot", "cullface": "north" } } },
+    { "from": [2, 5, -0.02], "to": [9, 6, 0], "faces": { "north": { "texture": "#slot", "cullface": "north" } } },
+    { "from": [2, 7, -0.02], "to": [9, 8, 0], "faces": { "north": { "texture": "#slot", "cullface": "north" } } },
+    { "from": [11, 3, -0.02], "to": [14, 6, 0], "faces": { "north": { "texture": "#switch", "cullface": "north" } } },
+    { "from": [11, 7, -0.02], "to": [14, 8, 0], "faces": { "north": { "texture": "#indicator", "cullface": "north" } } }
+  ]
+}

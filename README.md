@@ -1,6 +1,19 @@
 # OpenComputers Reimagined
 
-An Architectury project for Minecraft Java Edition 26.4.1. This skeleton initializes on Fabric and NeoForge. It has no gameplay content yet.
+An Architectury mod for Minecraft Java Edition 26.4.1 on Fabric and NeoForge. Minecraft and the standalone console use the same machine runtime and Lua engine.
+
+## Try the Computer Case in Minecraft
+
+Use a new world with cheats enabled. Find **Computer Case** in the Redstone Blocks creative tab or run `/give @s opencomputers:computer_case`.
+
+1. Place the case. Its front faces you and the indicator starts dark.
+2. Use the case with an empty main hand to turn it on. The indicator turns green and the case emits light.
+3. Sneak and use the case to inspect its address and uptime. Repeat after a few seconds to see the uptime advance.
+4. Save and reopen the world. A powered case boots again with the same address and fresh uptime. Use it again to turn it off.
+
+Each powered case runs a private machine on the server. The built-in EEPROM boots Lua and waits for signals. Unloading the case closes its machine. Mining it with a pickaxe drops an empty case that gets a new address when placed.
+
+This first integration has no crafting recipe, component inventory or terminal yet. Use the standalone console below to run your own Lua programs.
 
 ## Run a standalone computer
 
@@ -49,9 +62,12 @@ Use a JDK 25 or newer and open this directory as a Gradle project. The wrapper c
 ./gradlew build
 ./gradlew -p core test
 ./gradlew :common:test
+./gradlew :fabric:runGameTest
 ./gradlew :fabric:runClient
 ./gradlew :neoforge:runClient
 ```
+
+The Fabric GameTest task runs the shared case in a temporary test world under `fabric/build/gametest/`. It checks registration, interaction, Lua boot, persistence and removal. Results are in `fabric/build/gametest.xml`.
 
 For a dedicated development server, use `:fabric:runServer` or `:neoforge:runServer`. Each loader has its own `run/` directory. On startup, look for `Initializing OpenComputers Reimagined` in the log.
 
@@ -178,7 +194,7 @@ For keyboard input, create a node, construct `new Keyboard(node)` and attach a `
 
 ## Standalone Lua
 
-The optional `core/lua` Java library depends on the base core and Cobalt 0.9.10. The loader skeletons bundle the base core only. For a standalone host, include the Lua module with its runtime dependencies and register `.architecture("lua", LuaArchitecture::new)`. Run `./gradlew -p core test` for both suites or `./gradlew -p core :test` for the base alone.
+The optional `core/lua` Java library depends on the base core and Cobalt 0.9.10. Both Minecraft jars include the Lua module and embed Cobalt. For a standalone host, include the Lua module with its runtime dependencies and register `.architecture("lua", LuaArchitecture::new)`. Run `./gradlew -p core test` for both suites or `./gradlew -p core :test` for the base alone.
 
 A machine boots the first visible EEPROM and starts fresh on reboot. It passes the chip address to the firmware as its first argument. Flash `LuaArchitecture.diskFirmware()` through the EEPROM's `set` callback for the bundled [disk BIOS](core/lua/src/main/resources/li/cil/oc/core/lua/bios.lua). The BIOS uses EEPROM data for the preferred drive address. It tries that drive first, then other visible drives in address order. It loads `/init.lua` and remembers the drive after the script compiles. A missing boot file leaves the previous preference intact.
 
@@ -207,7 +223,7 @@ See [LuaArchitectureTest](core/lua/src/test/java/li/cil/oc/core/lua/LuaArchitect
 
 Use the jar for your loader from `fabric/build/libs/` or `neoforge/build/libs/`. Install the matching [Architectury API](https://modrinth.com/mod/architectury-api) for either loader. Fabric also needs [Fabric API](https://modrinth.com/mod/fabric-api) and [Forge Config API Port](https://modrinth.com/mod/forge-config-api-port) 26.4.4 or later on both client and server. NeoForge has built-in configuration support. The pinned NeoForge version is a beta.
 
-This rewrite shares the `opencomputers` mod ID with [OpenComputers](https://github.com/MightyPirates/OpenComputers). Use a fresh development world. The skeleton cannot load legacy computers or their data.
+This rewrite shares the `opencomputers` mod ID with [OpenComputers](https://github.com/MightyPirates/OpenComputers). Use a fresh development world. This version cannot load legacy computers or their data.
 
 ## Configuration
 
