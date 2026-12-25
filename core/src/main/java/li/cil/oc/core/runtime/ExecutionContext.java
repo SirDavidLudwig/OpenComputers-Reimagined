@@ -121,6 +121,19 @@ public final class ExecutionContext implements CallContext {
         return signals.offer(signal);
     }
 
+    synchronized java.util.List<Signal> queued() { return java.util.List.copyOf(signals); }
+
+    synchronized void restore(long uptime, java.util.List<Signal> saved) {
+        uptimeTicks = uptime;
+        signals.clear();
+        queuedBytes = 0;
+        for (var signal : saved) {
+            queuedBytes += signal.sizeBytes();
+            if (queuedBytes > signalLimit) throw new IllegalArgumentException("Signal data exceeds RAM");
+            signals.add(signal);
+        }
+    }
+
     synchronized boolean hasSignals() {
         return !signals.isEmpty();
     }

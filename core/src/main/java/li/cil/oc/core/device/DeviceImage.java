@@ -10,13 +10,14 @@ import java.util.zip.CRC32;
 import java.util.zip.CheckedOutputStream;
 
 /** Versioned device data with a trailing CRC for accidental corruption. */
-final class DeviceImage {
+public final class DeviceImage {
+    private DeviceImage() {}
     @FunctionalInterface
-    interface Writer {
+    public interface Writer {
         void write(DataOutputStream out) throws IOException;
     }
 
-    static byte[] encode(int format, Writer writer) throws IOException {
+    public static byte[] encode(int format, Writer writer) throws IOException {
         var bytes = new ByteArrayOutputStream();
         var crc = new CRC32();
         var out = new DataOutputStream(new CheckedOutputStream(bytes, crc));
@@ -26,7 +27,7 @@ final class DeviceImage {
         return bytes.toByteArray();
     }
 
-    static DataInputStream open(int format, byte[] image) throws IOException {
+    public static DataInputStream open(int format, byte[] image) throws IOException {
         int length = image.length - Integer.BYTES;
         if (length < Integer.BYTES) throw new IOException("Truncated device image");
         var crc = new CRC32();
@@ -37,7 +38,7 @@ final class DeviceImage {
         return in;
     }
 
-    static byte[] read(DataInputStream in, int length, int limit) throws IOException {
+    public static byte[] read(DataInputStream in, int length, int limit) throws IOException {
         if (length < 0 || length > limit || length > in.available()) throw new IOException("Invalid data length");
         return in.readNBytes(length);
     }

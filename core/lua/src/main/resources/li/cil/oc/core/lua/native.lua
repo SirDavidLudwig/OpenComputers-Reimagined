@@ -9,6 +9,23 @@ local function deadline()
   end
 end
 local function watch(thread) sethook(thread, deadline, "", 250) end
+local perms, inverse = {}, {}
+local function permanent(name, fn)
+  perms[fn], inverse[name] = name, fn
+end
+-- Persist mutable library tables and globals. Only host functions are permanent.
+for name, value in pairs(_G) do
+  if type(value) == "function" then permanent(name, value)
+  elseif type(value) == "table" and value ~= _G then
+    for k, fn in pairs(value) do
+      if type(fn) == "function" then permanent(name.."."..k, fn) end
+    end
+  end
+end
+permanent("host",host)
+permanent("ipairs_iter",ipairs({}))
+permanent("utf8_iter",utf8.codes(""))
+local pack, unpack = table.pack, table.unpack
 local resume = coroutine.resume
 function coroutine.resume(thread, ...)
   watch(thread)
@@ -51,4 +68,12 @@ function string.format(fmt, value, ...)
 end
 local start = assert(load(boot, "=boot"))
 local setup = environment and assert(load(environment, "=OpenOS"))
-return coroutine.create(function(...) return pcall(start, ...) end), setup, watch
+local function save(...)
+  return persistence.persist(perms, pack(...))
+end
+local function restore(data)
+  local values = persistence.unpersist(inverse, data)
+  watch(values[1])
+  return unpack(values, 1, values.n)
+end
+return coroutine.create(function(...) return pcall(start, ...) end), setup, watch, save, restore

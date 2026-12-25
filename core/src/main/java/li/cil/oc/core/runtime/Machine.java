@@ -4,6 +4,10 @@ import li.cil.oc.core.ComputerConfig;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.network.ComponentNetwork;
 
+import li.cil.oc.core.device.DeviceImage;
+
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -124,6 +128,57 @@ public final class Machine implements CallContext, AutoCloseable {
             busy = false;
         }
         if (reboot) start();
+    }
+
+    private static final int FORMAT = 0x4f434d01;
+
+    /** Capture live execution between ticks. The host saves device state alongside this image. */
+    public byte[] snapshot() throws IOException {
+        if (busy || engine == null) throw new IOException("Expected a running machine between ticks");
+        return DeviceImage.encode(FORMAT, out -> {
+            out.writeUTF(name);
+            out.writeUTF(node.address().toString());
+            out.writeUTF(hardware.cpu().name());
+            out.writeInt(hardware.memoryBytes());
+            out.writeDouble(hardware.callBudget());
+            out.writeInt(config.yieldTimeoutTicks());
+            out.writeLong(context.uptimeTicks());
+            out.writeInt(state == State.SLEEPING ? delay : 0);
+            out.writeBoolean(pending != null);
+            var signals = context.queued();
+            out.writeInt(signals.size());
+            for (var signal : signals) signal.write(out);
+            out.write(engine.snapshot());
+        });
+    }
+
+    /** Restore a trusted image into a stopped machine with the same identity and hardware. */
+    public void restore(byte[] image) throws IOException {
+        if (busy || engine != null || state == State.CLOSED) throw new IOException("Expected a stopped machine");
+        var in = DeviceImage.open(FORMAT, image);
+        if (!name.equals(in.readUTF()) || !node.address().toString().equals(in.readUTF())
+                || !hardware.cpu().name().equals(in.readUTF()) || hardware.memoryBytes() != in.readInt()
+                || hardware.callBudget() != in.readDouble() || config.yieldTimeoutTicks() != in.readInt())
+            throw new IOException("Machine identity or hardware changed");
+        long uptime = in.readLong();
+        int sleep = in.readInt();
+        boolean deferred = in.readBoolean();
+        int count = in.readInt();
+        if (uptime < 0 || sleep < 0 || (deferred && sleep > 0) || count < 0 || count > config.maxSignalQueueSize())
+            throw new IOException("Invalid machine state");
+        var signals = new ArrayList<Signal>();
+        for (int i = 0; i < count; i++) signals.add(Signal.read(in, hardware.memoryBytes()));
+        if (!start()) throw new IOException("Cannot start machine", lastError);
+        try {
+            context.restore(uptime, signals);
+            delay = sleep;
+            state = sleep > 0 ? State.SLEEPING : State.RUNNING;
+            pending = engine.restore(in.readAllBytes(), deferred);
+            if ((pending != null) != deferred) throw new IOException("Invalid pending host call");
+        } catch (Exception error) {
+            finish(error);
+            throw new IOException("Cannot resume machine", error);
+        }
     }
 
     public void stop() {

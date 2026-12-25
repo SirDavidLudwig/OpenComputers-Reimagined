@@ -20,6 +20,10 @@ public final class LuaArchitecture implements Architecture {
     }
 
     @Override public ExecutionResult resume() throws Exception { return engine.resume(); }
+    @Override public byte[] snapshot() throws IOException { return engine.snapshot(); }
+    @Override public ExecutionResult.HostCall restore(byte[] data, boolean pending) throws IOException {
+        return engine.restore(data, pending);
+    }
     @Override public void close() { engine.close(); }
 
     /** Optional EEPROM program. Its data area stores the preferred filesystem address. */

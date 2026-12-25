@@ -7,6 +7,7 @@ import li.cil.repack.com.naef.jnlua.LuaState;
 import li.cil.repack.com.naef.jnlua.LuaStateFiveThree;
 
 import java.io.IOException;
+import li.cil.oc.core.device.DeviceImage;
 import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,6 +56,7 @@ final class NativeLua implements Architecture {
     private long instructions, sinceYield, debt;
     private boolean waiting;
     private String failure;
+    private int saveRef, restoreRef;
 
     NativeLua(ExecutionContext context, UUID tmp) {
         this.context = context;
@@ -70,6 +72,14 @@ final class NativeLua implements Architecture {
         var code = context.tryInvoke(chip, "get");
         if (code.length == 0 || !(code[0] instanceof byte[] bytes) || bytes.length == 0)
             throw new IllegalStateException("Empty EEPROM");
+        initialize();
+        lua.pushByteArray(bytes);
+        lua.pushString(chip.toString());
+        lua.pushValue(2);
+        lua.remove(2);
+    }
+
+    private void initialize() throws IOException {
         lua = new LuaStateFiveThree(Integer.MAX_VALUE);
         for (var lib : List.of(BASE, COROUTINE, DEBUG, ERIS, MATH, STRING, TABLE, UTF8)) lua.openLib(lib);
         lua.setTop(0);
@@ -77,15 +87,66 @@ final class NativeLua implements Architecture {
         lua.pushJavaFunction(this::host);
         lua.pushByteArray(LuaArchitecture.resource("boot.lua"));
         if (tmp == null) lua.pushNil(); else lua.pushByteArray(LuaArchitecture.resource("openos.lua"));
-        lua.call(3, 3);
+        lua.call(3, 5);
+        restoreRef = lua.ref(lua.getRegistryIndex());
+        saveRef = lua.ref(lua.getRegistryIndex());
         lua.pushValue(1);
         lua.call(1, 0);
         lua.gc(LuaState.GcAction.COLLECT, 0);
         lua.setTotalMemory(lua.getTotalMemory() - lua.getFreeMemory() + limit);
-        lua.pushByteArray(bytes);
-        lua.pushString(chip.toString());
-        lua.pushValue(2);
-        lua.remove(2);
+    }
+
+    private static final int FORMAT = 0x45525301;
+
+    @Override public byte[] snapshot() throws IOException {
+        return DeviceImage.encode(FORMAT, out -> {
+            out.writeUTF(tmp == null ? "" : tmp.toString());
+            out.writeBoolean(lua != null);
+            if (lua == null) return;
+            out.writeLong(instructions);
+            out.writeLong(sinceYield);
+            out.writeLong(debt);
+            out.writeBoolean(waiting);
+            out.writeUTF(failure == null ? "" : failure);
+            int top = lua.getTop();
+            int quota = lua.getTotalMemory();
+            try {
+                lua.setTotalMemory(Integer.MAX_VALUE);
+                lua.rawGet(lua.getRegistryIndex(), saveRef);
+                for (int i = 1; i <= top; i++) lua.pushValue(i);
+                lua.call(top, 1);
+                out.write(lua.toByteArray(-1));
+            } catch (RuntimeException error) {
+                throw new IOException("Eris could not save the Lua stack", error);
+            } finally {
+                lua.setTop(top);
+                lua.gc(LuaState.GcAction.COLLECT, 0);
+                lua.setTotalMemory(quota);
+            }
+        });
+    }
+
+    @Override public ExecutionResult.HostCall restore(byte[] data, boolean pending) throws IOException {
+        var in = DeviceImage.open(FORMAT, data);
+        if (!in.readUTF().equals(tmp == null ? "" : tmp.toString())) throw new IOException("Temporary disk changed");
+        if (!in.readBoolean()) return pending ? this::boot : null;
+        instructions = in.readLong();
+        sinceYield = in.readLong();
+        debt = in.readLong();
+        waiting = in.readBoolean();
+        failure = in.readUTF();
+        if (failure.isEmpty()) failure = null;
+        initialize();
+        int quota = lua.getTotalMemory();
+        lua.setTotalMemory(Integer.MAX_VALUE);
+        lua.setTop(0);
+        lua.rawGet(lua.getRegistryIndex(), restoreRef);
+        lua.pushByteArray(in.readAllBytes());
+        lua.call(1, LuaState.MULTRET);
+        if (!lua.isThread(1)) throw new IOException("Invalid saved thread");
+        lua.gc(LuaState.GcAction.COLLECT, 0);
+        lua.setTotalMemory(quota);
+        return pending ? this::invoke : null;
     }
 
     private int host(LuaState state) {

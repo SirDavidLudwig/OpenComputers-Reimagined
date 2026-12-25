@@ -11,6 +11,16 @@ public interface Architecture extends AutoCloseable {
     /** Run one bounded slice. Exceptions propagate to the machine driving this engine. */
     ExecutionResult resume() throws Exception;
 
+    /** Save the engine and any pending host request between ticks. */
+    default byte[] snapshot() throws java.io.IOException {
+        throw new java.io.IOException("Architecture does not support live snapshots");
+    }
+
+    /** Rebuild the continuation without dispatching a pending call. */
+    default ExecutionResult.HostCall restore(byte[] data, boolean pending) throws java.io.IOException {
+        throw new java.io.IOException("Architecture does not support live snapshots");
+    }
+
     @Override
     default void close() {}
 }

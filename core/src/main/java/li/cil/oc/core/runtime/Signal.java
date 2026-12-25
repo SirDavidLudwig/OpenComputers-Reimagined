@@ -2,6 +2,11 @@ package li.cil.oc.core.runtime;
 
 import li.cil.oc.core.component.Arguments;
 
+import li.cil.oc.core.device.DeviceImage;
+
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -55,6 +60,65 @@ public record Signal(String name, Arguments arguments) {
             case String _, Boolean _, Byte _, Short _, Integer _, Long _, Float _, Double _ -> value;
             case byte[] bytes -> bytes.clone();
             default -> throw new IllegalArgumentException("Unsupported signal value");
+        };
+    }
+
+    void write(DataOutputStream out) throws IOException {
+        writeValue(out, name);
+        out.writeInt(arguments.count());
+        for (int i = 0; i < arguments.count(); i++) writeValue(out, arguments.checkAny(i));
+    }
+
+    private static void writeValue(DataOutputStream out, Object value) throws IOException {
+        switch (value) {
+            case null -> out.writeByte(0);
+            case Boolean b -> { out.writeByte(1); out.writeBoolean(b); }
+            case Number n -> { out.writeByte(2); out.writeDouble(n.doubleValue()); }
+            case String s -> {
+                out.writeByte(3);
+                byte[] bytes = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                out.writeInt(bytes.length);
+                out.write(bytes);
+            }
+            case byte[] b -> { out.writeByte(4); out.writeInt(b.length); out.write(b); }
+            case Map<?, ?> map -> {
+                out.writeByte(5);
+                out.writeInt(map.size());
+                for (var e : map.entrySet()) { writeValue(out, e.getKey()); writeValue(out, e.getValue()); }
+            }
+            default -> throw new IOException("Invalid signal");
+        }
+    }
+
+    static Signal read(DataInputStream in, int limit) throws IOException {
+        if (!(readValue(in, limit, false) instanceof String name)) throw new IOException("Invalid event name");
+        int count = in.readInt();
+        if (count < 0 || count > limit / 8 || count > in.available()) throw new IOException("Invalid event size");
+        var args = new Object[count];
+        for (int i = 0; i < count; i++) args[i] = readValue(in, limit, true);
+        return new Signal(name, new Arguments(args));
+    }
+
+    private static Object readValue(DataInputStream in, int limit, boolean allowMap) throws IOException {
+        return switch (in.readUnsignedByte()) {
+            case 0 -> null;
+            case 1 -> in.readBoolean();
+            case 2 -> in.readDouble();
+            case 3 -> new String(DeviceImage.read(in, in.readInt(), limit), java.nio.charset.StandardCharsets.UTF_8);
+            case 4 -> DeviceImage.read(in, in.readInt(), limit);
+            case 5 -> {
+                int count = in.readInt();
+                if (!allowMap || count < 0 || count > limit / 24) throw new IOException("Invalid event table");
+                var map = new LinkedHashMap<>();
+                for (int i = 0; i < count; i++) {
+                    var key = readValue(in, limit, false);
+                    var value = readValue(in, limit, false);
+                    if (key == null || value == null || map.put(key, value) != null)
+                        throw new IOException("Invalid event entry");
+                }
+                yield Map.copyOf(map);
+            }
+            default -> throw new IOException("Invalid event argument");
         };
     }
 }

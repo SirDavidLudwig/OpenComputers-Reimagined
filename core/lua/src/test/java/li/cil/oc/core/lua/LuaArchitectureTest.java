@@ -51,6 +51,59 @@ class LuaArchitectureTest {
     }
 
     @Test
+    void nativeCheckpointsPreserveCyclesClosuresAndQueuedBinaryEvents() throws Exception {
+        boot("""
+                local chip = component.proxy(...)
+                local t = {n=7}
+                t.self = t
+                saved = function() return t.self.n end
+                local co = coroutine.create(function()
+                  local when = computer.uptime()
+                  local name, bytes, hole, map = computer.pullSignal(20)
+                  assert(name == "wake" and bytes == string.char(0,255) and not hole and map.foo == "bar")
+                  assert(computer.uptime() > when and saved() == 7 and t.self == t)
+                  chip.setData("resumed")
+                end)
+                assert(coroutine.resume(co))
+                """);
+        runUntil(SLEEPING);
+        assertTrue(machine.signal("wake", new byte[]{0,-1}, null, java.util.Map.of("foo","bar")));
+        byte[] saved = machine.snapshot();
+        machine.stop();
+        var broken = saved.clone();
+        broken[15] ^= 1;
+        assertThrows(java.io.IOException.class, () -> machine.restore(broken));
+        machine.restore(saved);
+        assertEquals(SLEEPING, machine.state());
+        runUntil(STOPPED);
+        assertArrayEquals("resumed".getBytes(UTF_8), (byte[])chip.invoke("getData", machine)[0]);
+    }
+
+    @Test
+    void nativeCheckpointAtEveryTickDoesNotRepeatWritesOrRestartTheClock() throws Exception {
+        boot("""
+                local chip = component.proxy(...)
+                chip.setData(chip.getData().."a")
+                local time = computer.uptime()
+                computer.pullSignal(0.25)
+                assert(computer.uptime() - time > 0.24)
+                local n = 0
+                for i=1,50000 do n = n + 1 end
+                assert(n == 50000)
+                chip.setData(chip.getData().."b")
+                """);
+        for (int i=0; i<60 && machine.state() != STOPPED; i++) {
+            var image = machine.snapshot();
+            machine.stop();
+            machine.restore(image);
+            machine.tick();
+            assertNull(machine.lastError());
+        }
+        assertEquals(STOPPED, machine.state());
+        assertArrayEquals("ab".getBytes(UTF_8), (byte[])chip.invoke("getData", machine)[0]);
+    }
+
+    @Test
     void prefersNativeErisAndEnforcesRamInsideLibraryFunctions() throws Exception {
         boot("""
                 assert(_VERSION:find("5.3") and not eris and not dofile and not loadfile and not print)
