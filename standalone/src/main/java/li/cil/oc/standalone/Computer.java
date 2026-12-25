@@ -4,6 +4,7 @@ import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.device.DeviceImage;
 import li.cil.oc.core.device.DisplayTier;
 import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.device.GraphicsCard;
@@ -51,6 +52,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int SINGLE_SCREEN = 0x4f435302;
     private static final int FORMAT = 0x4f435303;
     private static final int OPEN_OS = 0x4f435304;
+    private static final int LIVE = 0x4f435305;
+    private static final int LIVE_OS = 0x4f435306;
+    private static final int MAX_IMAGE = 24 * CAPACITY;
+    private MemoryFileSystem temporary;
+    private final ComponentNetwork.Node modemNode;
     static final int MAX_SCREENS = 8;
     private static final CallContext HOST = (name, args) -> false;
 
@@ -97,6 +103,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         this.file = file;
         this.openOS = openOS;
         this.lock = lock;
+        byte[] live = null;
         var tiers = new TreeMap<Integer, DisplayTier>();
         tiers.put(1, DisplayTier.TWO);
         if (Files.notExists(file)) {
@@ -106,9 +113,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
             new Component<>(Eeprom.TYPE, chip).invoke("set", HOST, LuaArchitecture.diskFirmware());
             if (!openOS) installConsole(false);
         } else {
-            // Even 2048 maximum-length paths, the full disk and the EEPROM fit in 8 MiB.
             try (var stream = Files.newInputStream(file)) {
-                saved = stream.readNBytes(8 * CAPACITY);
+                saved = stream.readNBytes(MAX_IMAGE);
                 if (stream.read() != -1) throw new IOException("Oversized computer image");
                 int length = saved.length - Integer.BYTES;
                 var crc = new CRC32();
@@ -120,8 +126,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
             }
             try (var in = new DataInputStream(new ByteArrayInputStream(saved, 0, saved.length - Integer.BYTES))) {
                 int version = in.readInt();
-                if (version < LEGACY || version > OPEN_OS) throw new IOException("Unknown computer image");
-                if ((version == OPEN_OS) != openOS) {
+                if (version < LEGACY || version > LIVE_OS) throw new IOException("Unknown computer image");
+                if ((version == OPEN_OS || version == LIVE_OS) != openOS) {
                     throw new IOException("Save belongs to " + (openOS ? "the Lua console" : "OpenOS"));
                 }
                 id = new UUID(in.readLong(), in.readLong());
@@ -147,7 +153,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 int length = in.readInt();
                 if (length < 0 || length > 8192) throw new IOException("Invalid EEPROM size");
                 chip = Eeprom.restore(in.readNBytes(length));
-                disk = MemoryFileSystem.restore(CAPACITY, in.readAllBytes());
+                if (version >= LIVE) {
+                    disk = MemoryFileSystem.restore(CAPACITY, DeviceImage.read(in, in.readInt(), 8 * CAPACITY));
+                    live = in.readAllBytes();
+                } else disk = MemoryFileSystem.restore(CAPACITY, in.readAllBytes());
                 if (version < FORMAT) installConsole(true);
             }
         }
@@ -161,19 +170,28 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var keys = node("keyboard");
         keyboard = new Keyboard(keys);
         keys.attach(new Component<>(Keyboard.TYPE, keyboard), NEIGHBORS);
-        var modem = node("modem");
-        modem.attach(new Component<>(WiredModem.TYPE, new WiredModem(modem)), NEIGHBORS);
-        power("start");
+        modemNode = node("modem");
+        modemNode.attach(new Component<>(WiredModem.TYPE, new WiredModem(modemNode)), NEIGHBORS);
+        if (live == null) power("start");
+        else try {
+            restoreLive(new DataInputStream(new ByteArrayInputStream(live)));
+        } catch (Exception e) {
+            machine.close();
+            throw new IOException("Cannot restore live computer", e);
+        }
     }
 
     private LuaArchitecture architecture(ExecutionContext context) throws Exception {
         started = ticks;
         if (!openOS) return new LuaArchitecture(context);
         // Keep the shell on the panel with the keyboard, independent of Lua table order.
-        machine.node().invoke(gpuNode.address(), "bind", screenAddress(1).toString());
+        if (temporary == null) {
+            machine.node().invoke(gpuNode.address(), "bind", screenAddress(1).toString());
+            temporary = new MemoryFileSystem(256 * 1024);
+        }
         var tmp = node("tmp");
-        tmp.attach(new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(256 * 1024)), NEIGHBORS);
-        machine.onShutdown(caller -> tmp.remove());
+        tmp.attach(new Component<>(MemoryFileSystem.TYPE, temporary), NEIGHBORS);
+        machine.onShutdown(caller -> { tmp.remove(); temporary = null; });
         return new LuaArchitecture(context, tmp.address());
     }
 
@@ -348,11 +366,57 @@ final class Computer implements RuntimeHost, AutoCloseable {
         }
     }
 
+    private void writeLive(DataOutputStream out) throws IOException {
+        out.writeLong(ticks - started);
+        if (openOS) {
+            var tmp = temporary.snapshot();
+            out.writeInt(tmp.length);
+            out.write(tmp);
+        }
+        var image = machine.snapshot();
+        out.writeInt(image.length);
+        out.write(image);
+        disk.writeHandles(machine, out);
+        if (openOS) temporary.writeHandles(machine, out);
+        for (var monitor : screens.values()) monitor.screen().write(out);
+        try {
+            var bound = machine.node().invoke(gpuNode.address(), "getScreen")[0];
+            out.writeUTF(bound == null ? "" : bound.toString());
+        } catch (Exception e) {
+            throw new IOException("Cannot read GPU binding", e);
+        }
+        var ports = ((WiredModem)machine.device(modemNode.address())).openPorts(machine);
+        out.writeInt(ports.length);
+        for (int port : ports) out.writeInt(port);
+    }
+
+    private void restoreLive(DataInputStream in) throws Exception {
+        long elapsed = in.readLong();
+        if (elapsed < 0) throw new IOException("Invalid uptime");
+        if (openOS) temporary = MemoryFileSystem.restore(256 * 1024, DeviceImage.read(in, in.readInt(), 2 * CAPACITY));
+        machine.restore(DeviceImage.read(in, in.readInt(), MAX_IMAGE));
+        started = ticks - elapsed;
+        disk.readHandles(machine, in);
+        if (openOS) temporary.readHandles(machine, in);
+        for (var monitor : screens.values()) monitor.screen().read(in);
+        var screen = in.readUTF();
+        if (!screen.isEmpty() && !Boolean.TRUE.equals(machine.node().invoke(gpuNode.address(), "bind", screen, false)[0]))
+            throw new IOException("Invalid GPU binding");
+        int ports = in.readInt();
+        if (ports < 0 || ports > 16) throw new IOException("Invalid port count");
+        for (int i = 0; i < ports; i++) {
+            if (!Boolean.TRUE.equals(machine.node().invoke(modemNode.address(), "open", in.readInt())[0]))
+                throw new IOException("Invalid modem port");
+        }
+        if (in.available() != 0) throw new IOException("Trailing computer data");
+    }
+
     private void saveDevices() throws IOException {
         var bytes = new ByteArrayOutputStream();
         var crc = new CRC32();
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
-        out.writeInt(openOS ? OPEN_OS : FORMAT);
+        boolean live = running() && LuaArchitecture.supportsSnapshots();
+        out.writeInt(live ? (openOS ? LIVE_OS : LIVE) : (openOS ? OPEN_OS : FORMAT));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
         out.writeByte(screenTier());
@@ -365,9 +429,13 @@ final class Computer implements RuntimeHost, AutoCloseable {
         byte[] firmware = chip.snapshot();
         out.writeInt(firmware.length);
         out.write(firmware);
-        out.write(disk.snapshot());
+        var drive = disk.snapshot();
+        if (live) out.writeInt(drive.length);
+        out.write(drive);
+        if (live) writeLive(out);
         out.writeInt((int) crc.getValue());
         byte[] image = bytes.toByteArray();
+        if (image.length > MAX_IMAGE) throw new IOException("Oversized computer image");
         if (Arrays.equals(saved, image)) return;
         Path temp = Files.createTempFile(file.getParent(), "computer-", ".tmp");
         try {
@@ -382,14 +450,14 @@ final class Computer implements RuntimeHost, AutoCloseable {
     @Override public long worldTime() { return System.currentTimeMillis() / 50; }
     @Override public Optional<byte[]> load(UUID computer, String architecture) { return Optional.empty(); }
     @Override public void save(UUID computer, String architecture, byte[] data) throws IOException {
-        throw new IOException("Live Lua snapshots are unavailable");
+        throw new IOException("Save the whole computer atomically");
     }
 
     @Override
     public void close() throws IOException {
         try (lock) {
-            machine.close();
-            saveDevices();
+            try { saveDevices(); }
+            finally { machine.close(); }
         }
     }
 }

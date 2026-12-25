@@ -83,4 +83,8 @@ public final class WiredModem {
                 (destination == null || destination.equals(peer.node.address())), "modem_message", message);
         return new Object[]{true};
     }
+
+    public int[] openPorts(CallContext owner) {
+        return ports.entrySet().stream().filter(e -> e.getValue() == owner).mapToInt(Map.Entry::getKey).toArray();
+    }
 }

@@ -36,6 +36,29 @@ class OpenOSTest {
     }
 
     @Test
+    void restoresSuspendedOpenOSProcessAndTemporaryFiles() throws Exception {
+        String terminal;
+        long uptime;
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            enter(pc, "echo retained > /tmp/session");
+            enter(pc, "lua");
+            terminal = enter(pc, "answer = 6 * 7");
+            assertTrue(terminal.endsWith("lua>"), terminal);
+            uptime = pc.uptime();
+        }
+        try (var pc = Computer.open(folder, true)) {
+            assertEquals(terminal, screen(pc));
+            assertEquals(uptime, pc.uptime());
+            var result = enter(pc, "=answer,io.open('/tmp/session'):read()");
+            assertTrue(result.contains("42") && result.contains("retained"), result);
+            pc.power("restart");
+            assertTrue(advance(pc,200).endsWith("/home #"));
+            assertTrue(enter(pc,"cat /tmp/session").contains("file not found"));
+        }
+    }
+
+    @Test
     void repeatedShellCommandsReleaseGuestMemory() throws Exception {
         try (var pc = Computer.open(folder, true)) {
             advance(pc, 200);

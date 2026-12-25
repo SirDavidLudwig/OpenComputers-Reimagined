@@ -309,4 +309,40 @@ public final class MemoryFileSystem {
         }
         return disk;
     }
+
+    /** Companion data for a live CPU checkpoint. File contents stay in the disk image. */
+    public void writeHandles(CallContext owner, java.io.DataOutputStream out) throws IOException {
+        var owned = handles.getOrDefault(owner, Map.of());
+        out.writeInt(nextId);
+        out.writeInt(owned.size());
+        for (var entry : owned.entrySet()) {
+            var h = entry.getValue();
+            out.writeInt(entry.getKey());
+            out.writeUTF(files.entrySet().stream().filter(e -> e.getValue() == h.file).findFirst().orElseThrow().getKey());
+            out.writeChar(h.mode);
+            out.writeInt(h.position);
+        }
+    }
+
+    public void readHandles(CallContext owner, java.io.DataInputStream in) throws IOException {
+        nextId = in.readInt();
+        int count = in.readInt();
+        if (nextId < 0 || count < 0 || count > MAX_HANDLES || handles.containsKey(owner))
+            throw new IOException("Invalid open file count");
+        if (count == 0) return;
+        var owned = new HashMap<Integer, Handle>();
+        owner.onShutdown(release);
+        handles.put(owner, owned);
+        for (int i = 0; i < count; i++) {
+            int id = in.readInt();
+            var file = files.get(in.readUTF());
+            char mode = in.readChar();
+            int position = in.readInt();
+            if (id <= 0 || owned.containsKey(id) || file == null || file.directory()
+                    || "rwa".indexOf(mode) < 0 || position < 0) throw new IOException("Invalid saved file handle");
+            var handle = new Handle(file, mode);
+            handle.position = position;
+            owned.put(id, handle);
+        }
+    }
 }

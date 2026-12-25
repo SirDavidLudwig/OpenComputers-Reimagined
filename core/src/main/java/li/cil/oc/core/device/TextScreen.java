@@ -151,4 +151,44 @@ public final class TextScreen {
             }
         }
     }
+
+    public void write(java.io.DataOutputStream out) throws java.io.IOException {
+        out.writeInt(width);
+        out.writeInt(height);
+        out.writeInt(depth());
+        out.writeBoolean(on);
+        if (depth() == 4 || depth() == 8) for (int i = 0; i < 16; i++) out.writeInt(colors.palette(i));
+        out.writeInt(foreground);
+        out.writeInt(background);
+        for (Cell cell : cells) {
+            out.writeInt(cell.codePoint);
+            out.writeInt(cell.foreground);
+            out.writeInt(cell.background);
+        }
+    }
+
+    private int readColor(java.io.DataInputStream in) throws java.io.IOException {
+        int value = in.readInt();
+        return colors.checked(value < 0 ? ~value : value, value < 0);
+    }
+
+    public void read(java.io.DataInputStream in) throws java.io.IOException {
+        try {
+            resize(in.readInt(), in.readInt());
+            int depth = in.readInt();
+            if (depth > maxDepth) throw new java.io.IOException("Invalid screen depth");
+            colors = new ScreenColors(depth);
+            on = in.readBoolean();
+            if (depth == 4 || depth == 8) for (int i = 0; i < 16; i++) colors.setPalette(i, in.readInt());
+            foreground = readColor(in);
+            background = readColor(in);
+            for (int i = 0; i < cells.length; i++) {
+                int code = in.readInt();
+                if (!Character.isValidCodePoint(code)) throw new java.io.IOException("Invalid screen cell");
+                cells[i] = new Cell(code, readColor(in), readColor(in));
+            }
+        } catch (IllegalArgumentException e) {
+            throw new java.io.IOException("Invalid saved display", e);
+        }
+    }
 }

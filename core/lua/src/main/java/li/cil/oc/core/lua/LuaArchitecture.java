@@ -11,6 +11,8 @@ import java.util.UUID;
 public final class LuaArchitecture implements Architecture {
     private final Architecture engine;
 
+    public static boolean supportsSnapshots() { return NativeLua.available(); }
+
     public LuaArchitecture(ExecutionContext context) {
         this(context, null);
     }

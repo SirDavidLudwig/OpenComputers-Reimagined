@@ -63,6 +63,24 @@ class ComputerTest {
     }
 
     @Test
+    void resumesOpenHandlesModemAndExtraDisplay() throws Exception {
+        try (var pc = Computer.open(folder)) {
+            pc.addScreen(2);
+            settle(pc);
+            enter(pc, "f=assert(disk.open('session','w')); assert(disk.write(f,'first'))");
+            enter(pc, "m=component.proxy(next(component.list('modem'))); assert(m.open(123))");
+            enter(pc, "gpu.bind(screenAddress(2)); gpu.setPaletteColor(1,0xabcdef); gpu.setForeground(1,true); gpu.set(1,1,'kept')");
+        }
+        try (var pc = Computer.open(folder)) {
+            assertEquals("kept", pc.screen(2).line(1).strip());
+            assertEquals(0xabcdef, pc.screen(2).cell(1,1).foreground());
+            enter(pc, "assert(disk.write(f,'second')); disk.close(f)");
+            enter(pc, "print(m.isOpen(123),disk.read(assert(disk.open('session')),100))");
+            assertTrue(text(pc).contains("true firstsecond"), text(pc));
+        }
+    }
+
+    @Test
     void savesTheSameBootDriveAndRecoversFromAStuckProgram() throws Exception {
         String id;
         try (var pc = Computer.open(folder)) {

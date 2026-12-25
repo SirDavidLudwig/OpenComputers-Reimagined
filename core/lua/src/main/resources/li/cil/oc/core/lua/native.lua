@@ -35,7 +35,7 @@ local rawload = load
 function load(source, name, mode, env)
   return rawload(source, name, "t", env or _G)
 end
-loadstring, unpack = load, table.unpack
+loadstring, _G.unpack = load, table.unpack
 dofile, loadfile, print, collectgarbage, string.dump = nil, nil, nil, nil, nil
 local persistence = eris
 eris, debug = nil, nil
