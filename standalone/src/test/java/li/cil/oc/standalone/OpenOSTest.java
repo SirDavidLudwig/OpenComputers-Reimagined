@@ -36,7 +36,7 @@ class OpenOSTest {
     }
 
     @Test
-    void exitingProcessesDoNotConsumeTheRestOfTheDiskSessionsRam() throws Exception {
+    void repeatedShellCommandsReleaseGuestMemory() throws Exception {
         try (var pc = Computer.open(folder, true)) {
             advance(pc, 200);
             for (int i = 0; i < 50; i++) {

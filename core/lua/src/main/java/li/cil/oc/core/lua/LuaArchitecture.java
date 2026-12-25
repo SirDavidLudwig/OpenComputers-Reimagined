@@ -26,7 +26,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.squiddev.cobalt.Constants.*;
 import static org.squiddev.cobalt.ValueFactory.*;
 
-/** Cooperative firmware engine for trusted programs. Instruction slicing does not limit heap usage. */
+/** Cooperative firmware engine for trusted programs. Guest RAM is estimated independently of the JVM heap. */
 public final class LuaArchitecture implements Architecture {
     private final ExecutionContext context;
     private static final String TIMEOUT = "too long without yielding";
@@ -216,6 +216,9 @@ public final class LuaArchitecture implements Architecture {
             UUID address = UUID.fromString(text(request.arg(2)));
             var result = context.tryInvoke(address, text(request.arg(3)), arguments(request.subargs(4)));
             if (result == null) return false;
+            long size = 0;
+            for (var item : result) size += resultSize(item);
+            memory.reserve(size);
             var values = new LuaValue[result.length + 1];
             values[0] = TRUE;
             for (int i = 0; i < result.length; i++) values[i + 1] = lua(result[i]);
@@ -281,6 +284,24 @@ public final class LuaArchitecture implements Architecture {
                 if (!value.isNil()) throw new LuaError("unsupported argument");
                 yield null;
             }
+        };
+    }
+
+    private static long resultSize(Object value) {
+        return switch (value) {
+            case byte[] data -> 16L + data.length;
+            case String text -> 16L + text.getBytes(UTF_8).length;
+            case List<?> list -> {
+                long size = 40;
+                for (var entry : list) size += resultSize(entry);
+                yield size;
+            }
+            case Map<?, ?> map -> {
+                long size = 40;
+                for (var e : map.entrySet()) size += 8 + resultSize(e.getKey()) + resultSize(e.getValue());
+                yield size;
+            }
+            case null, default -> 8L;
         };
     }
 

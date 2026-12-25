@@ -1,7 +1,9 @@
 package li.cil.oc.core.lua;
 
 import li.cil.oc.core.ComputerConfig;
+import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
+import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.network.Visibility;
 import li.cil.oc.core.runtime.ComputerRuntime;
@@ -11,6 +13,7 @@ import li.cil.oc.core.runtime.RuntimeHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -75,6 +78,23 @@ class LuaLimitsTest {
     }
 
     @Test
+    void largeComponentResultsFailInsideTheProtectedCall() throws Exception {
+        try (var pc = boot(new MachineHardware(ONE, K192), """
+                local card = component.proxy(component.list("card")())
+                local ok, reason = pcall(card.read)
+                assert(not ok and reason:find("not enough memory"))
+                assert(component.proxy(...).getSize() == 4096)
+                """)) {
+            var type = new ComponentType<byte[]>("card", Map.of("read", new Callback<>("Read", (d,c,a) ->
+                    new Object[]{java.util.List.of(d, d, d)})));
+            var node = runtime.network().addNode(Visibility.NETWORK);
+            node.attach(new Component<>(type, new byte[70000]), Visibility.NEIGHBORS);
+            pc.node().connect(node);
+            stopped(pc, 20);
+        }
+    }
+
+    @Test
     void signalsMustFitTheRemainingGuestMemory() throws Exception {
         try (var pc = boot(new MachineHardware(ONE, K192), """
                 local s = string.rep("s", 120000)
@@ -91,6 +111,12 @@ class LuaLimitsTest {
     }
 
     @Test
+    void expandingBinaryStringsAndFormattedOutputMustFit() throws Exception {
+        exhausted("local s = string.rep('x', 70000); local t = string.format('%s%s%s',s,s,s)");
+        exhausted("local s = string.rep('x', 70000); local t = string.pack('zzz',s,s,s)");
+    }
+
+    @Test
     void bulkLibraryOperationsCannotBypassCapacity() throws Exception {
         exhausted("local t = table.create(30000)");
         exhausted("local t = string.pack('c200000', '')");
@@ -100,6 +126,7 @@ class LuaLimitsTest {
         exhausted("local s = string.rep('x', 500); local t = s:gsub('.', string.rep('%0', 500))");
         exhausted("tostring = function() return '' end; local s = string.rep('x', 200000)");
         exhausted("local t = table.move({}, 1, 99999, 2)");
+        exhausted("local t = table.move({}, '4', '30000', 2)");
     }
 
     @Test
@@ -128,6 +155,9 @@ class LuaLimitsTest {
                 assert(string.gsub("abc", ".", function(c) return c:upper() end) == "ABC")
                 assert(string.gsub(string.rep('x', 1000), 'z', string.rep('y', 1000)) == string.rep('x', 1000))
                 assert(string.rep(9, "3") == "999")
+                local s = string.rep("x", 70000)
+                assert(string.format("%%%.2s%.1s%.1s", s,s,s) == "%xxxx")
+                assert(string.pack("c70000", s) == s)
                 """)) {
             stopped(pc, 40);
         }

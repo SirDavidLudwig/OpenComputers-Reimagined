@@ -19,6 +19,7 @@ function table.unpack(t, first, last)
 end
 _G.unpack = table.unpack
 function table.move(t, first, last, dest, target)
+  first, last = tonumber(first), tonumber(last)
   if last >= first then reserve((last - first + 1) * 8) end
   return move(t, first, last, dest, target)
 end
@@ -36,10 +37,36 @@ function table.concat(t, sep, first, last)
   reserve(size)
   return concat(values, sep)
 end
+local format, select = string.format, select
+function string.format(fmt, ...)
+  local size, index = 0, 1
+  for precision, code in gmatch(fmt, "%%[-+ #0%d]*([.%d]*)(.)") do
+    if code ~= "%" then
+      local value = select(index, ...)
+      if type(value) == "string" and (code == "s" or code == "q") then
+        local digits = precision ~= "" and tonumber(precision:sub(2))
+        size = size + min(#value, digits or #value)
+      end
+      index = index + 1
+    end
+  end
+  reserve(size)
+  return format(fmt, ...)
+end
 function string.pack(fmt, ...)
-  local padding = 0
-  for size in gmatch(fmt, "c(%d+)") do padding = padding + tonumber(size) end
-  reserve(padding)
+  local size, index, align = 0, 1, false
+  for code, width in gmatch(fmt, "(%a)(%d*)") do
+    if align then
+      align = false
+    elseif code == "X" then
+      align = true
+    elseif code ~= "x" then
+      if code == "c" then size = size + (tonumber(width) or 0) end
+      if code == "s" or code == "z" then size = size + #tostring((select(index, ...))) end
+      index = index + 1
+    end
+  end
+  reserve(size)
   return pack(fmt, ...)
 end
 function string.gsub(s, pattern, replacement, n)
