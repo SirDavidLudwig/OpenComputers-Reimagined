@@ -1,0 +1,22 @@
+{
+  "item.opencomputers.cutting_wire": "Taglierina",
+  "item.opencomputers.acid": "Grog",
+  "item.opencomputers.raw_circuit_board": "Circuito Grezzo",
+  "item.opencomputers.circuit_board": "Circuito",
+  "item.opencomputers.printed_circuit_board": "Circuito Stampato (PCB)",
+  "item.opencomputers.card_base": "Scheda Base",
+  "item.opencomputers.transistor": "Transistor",
+  "item.opencomputers.microchip_1": "Microchip (Livello 1)",
+  "item.opencomputers.microchip_2": "Microchip (Livello 2)",
+  "item.opencomputers.microchip_3": "Microchip (Livello 3)",
+  "item.opencomputers.alu": "Unità Aritmetica Logica (ALU)",
+  "item.opencomputers.control_unit": "Unità di Controllo (CU)",
+  "item.opencomputers.disk_platter": "Disco",
+  "item.opencomputers.interweb": "Interweb",
+  "item.opencomputers.button_group": "Gruppo di Pulsanti",
+  "item.opencomputers.arrow_keys": "Tasti Freccia",
+  "item.opencomputers.numeric_keypad": "Tastierino Numerico",
+  "item.opencomputers.tablet_case_1": "Custodia Tablet (Livello 1)",
+  "item.opencomputers.tablet_case_2": "Custodia Tablet (Livello 2)",
+  "item.opencomputers.tablet_case_creative": "Custodia Tablet (Creativo)"
+}

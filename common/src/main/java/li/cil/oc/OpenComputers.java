@@ -5,11 +5,15 @@ import dev.architectury.registry.CreativeTabRegistry;
 import dev.architectury.registry.registries.DeferredRegister;
 import dev.architectury.registry.registries.RegistrySupplier;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Rarity;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -17,7 +21,9 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.List;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 public final class OpenComputers {
     public static final String MOD_ID = "opencomputers";
@@ -34,18 +40,65 @@ public final class OpenComputers {
                     .setId(ResourceKey.create(Registries.BLOCK, CASE_ID))
                     .strength(3.5f).sound(BlockSoundSets.METAL).requiresCorrectToolForDrops()
                     .lightLevel(state -> state.getValue(BlockStateProperties.LIT) ? 5 : 0)));
-    private static final RegistrySupplier<BlockItem> CASE_ITEM = ITEMS.register(CASE_ID,
-            () -> new BlockItem(CASE.get(), new Item.Properties()
-                    .setId(ResourceKey.create(Registries.ITEM, CASE_ID)).useBlockDescriptionPrefix()));
+    private static final RegistrySupplier<BlockItem> CASE_ITEM = blockItem(CASE);
     static final RegistrySupplier<BlockEntityType<ComputerCaseEntity>> CASE_ENTITY = ENTITIES.register(CASE_ID,
             () -> new BlockEntityType<>(ComputerCaseEntity::new, Set.of(CASE.get())));
 
     private OpenComputers() {}
 
+    private static RegistrySupplier<BlockItem> blockItem(RegistrySupplier<? extends Block> block) {
+        var id = block.getId();
+        return ITEMS.register(id, () -> new BlockItem(block.get(), new Item.Properties()
+                .setId(ResourceKey.create(Registries.ITEM, id)).useBlockDescriptionPrefix()));
+    }
+
+    private static RegistrySupplier<Item> material(String name, UnaryOperator<Item.Properties> configure) {
+        var id = Identifier.fromNamespaceAndPath(MOD_ID, name);
+        return ITEMS.register(id, () -> new Item(configure.apply(new Item.Properties()
+                .setId(ResourceKey.create(Registries.ITEM, id)))));
+    }
+
+    private static void materialBlock(String name, Block base) {
+        var id = Identifier.fromNamespaceAndPath(MOD_ID, name);
+        blockItem(BLOCKS.register(id, () -> new Block(BlockBehaviour.Properties.ofFullCopy(base)
+                .setId(ResourceKey.create(Registries.BLOCK, id)))));
+    }
+
+    private static void registerMaterials() {
+        for (var name : List.of("cutting_wire", "acid", "raw_circuit_board", "circuit_board",
+                "printed_circuit_board", "card_base", "transistor", "diamond_chip", "microchip_1")) {
+            material(name, UnaryOperator.identity());
+        }
+        material("microchip_2", p -> p.rarity(Rarity.UNCOMMON));
+        material("microchip_3", p -> p.rarity(Rarity.RARE));
+        for (var name : List.of("alu", "control_unit", "disk_platter", "interweb", "button_group",
+                "arrow_keys", "numeric_keypad", "chamelium")) {
+            material(name, UnaryOperator.identity());
+        }
+        var empty = material("empty_ink_cartridge", p -> p.stacksTo(1));
+        material("ink_cartridge", p -> p.stacksTo(1).craftRemainder(empty.get()));
+        for (var device : List.of("tablet", "microcontroller", "drone")) {
+            material(device + "_case_1", UnaryOperator.identity());
+            material(device + "_case_2", p -> p.rarity(Rarity.UNCOMMON));
+            material(device + "_case_creative", p -> p.rarity(Rarity.EPIC));
+        }
+        for (var color : DyeColor.values()) {
+            materialBlock(color.getName() + "_chamelium", Blocks.CONCRETE.pick(color));
+        }
+        materialBlock("artificial_end_stone", Blocks.END_STONE);
+    }
+
     public static void init() {
+        registerMaterials();
         BLOCKS.register();
         ITEMS.register();
         ENTITIES.register();
+        var tabs = DeferredRegister.create(MOD_ID, Registries.CREATIVE_MODE_TAB);
+        tabs.register("main", () -> CreativeTabRegistry.create(builder -> builder
+                .title(Component.translatable("itemGroup.opencomputers"))
+                .icon(() -> CASE_ITEM.get().getDefaultInstance())
+                .displayItems((parameters, output) -> ITEMS.forEach(item -> output.accept(item.get())))));
+        tabs.register();
         CreativeTabRegistry.appendStack(ResourceKey.create(Registries.CREATIVE_MODE_TAB,
                 Identifier.withDefaultNamespace("redstone_blocks")), () -> CASE_ITEM.get().getDefaultInstance());
         LOGGER.info("Initializing OpenComputers Reimagined for Minecraft {}", Platform.getMinecraftVersion());

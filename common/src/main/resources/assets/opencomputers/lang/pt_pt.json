@@ -1,0 +1,18 @@
+{
+  "item.opencomputers.cutting_wire": "Arame de Corte",
+  "item.opencomputers.acid": "Grogue",
+  "item.opencomputers.raw_circuit_board": "Placa de Circuitos Vazia",
+  "item.opencomputers.circuit_board": "Placa de Circuitos",
+  "item.opencomputers.printed_circuit_board": "Placa de Circuitos Impressos",
+  "item.opencomputers.card_base": "Placa Base",
+  "item.opencomputers.transistor": "Transístor",
+  "item.opencomputers.microchip_1": "Circuito Integrado Simples",
+  "item.opencomputers.microchip_2": "Circuito Integrado Avançado",
+  "item.opencomputers.microchip_3": "Circuito Integrado Superior",
+  "item.opencomputers.alu": "Unidade Aritmética e Lógica",
+  "item.opencomputers.control_unit": "Unidade de Controlo",
+  "item.opencomputers.disk_platter": "Disco",
+  "item.opencomputers.button_group": "Grupo de Botões",
+  "item.opencomputers.arrow_keys": "Setas",
+  "item.opencomputers.numeric_keypad": "Teclado Numérico"
+}

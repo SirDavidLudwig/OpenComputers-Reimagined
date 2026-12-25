@@ -3,6 +3,6 @@
   "id": "opencomputers_tests",
   "version": "1.0.0",
   "entrypoints": {
-    "fabric-gametest": ["li.cil.oc.ComputerCaseGameTest"]
+    "fabric-gametest": ["li.cil.oc.ComputerCaseGameTest", "li.cil.oc.MaterialGameTest"]
   }
 }
