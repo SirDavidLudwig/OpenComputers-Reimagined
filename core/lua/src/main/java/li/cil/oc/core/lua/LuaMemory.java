@@ -4,11 +4,16 @@ import org.squiddev.cobalt.*;
 import org.squiddev.cobalt.debug.DebugFrame;
 import org.squiddev.cobalt.function.LuaClosure;
 
+import org.squiddev.cobalt.function.LibFunction;
+
+import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
+import java.util.WeakHashMap;
 import java.util.IdentityHashMap;
 
 import static org.squiddev.cobalt.Constants.NIL;
 import static org.squiddev.cobalt.Lua.*;
+import static org.squiddev.cobalt.ValueFactory.valueOf;
 
 /** Logical 32-bit Lua heap, independent of JVM object layouts and other running computers. */
 final class LuaMemory {
@@ -16,6 +21,9 @@ final class LuaMemory {
     private final int limit;
     private final IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
     private final ArrayDeque<Object> pending = new ArrayDeque<>();
+    // Cobalt exposes neither the initial function of a coroutine nor a table's reserved capacity.
+    private final WeakHashMap<LuaThread, WeakReference<LuaValue>> functions = new WeakHashMap<>();
+    private final WeakHashMap<LuaTable, Long> capacities = new WeakHashMap<>();
     private LuaThread root;
     private long baseline;
     private long bytes;
@@ -24,6 +32,32 @@ final class LuaMemory {
     LuaMemory(LuaState state, int limit) {
         this.state = state;
         this.limit = limit;
+    }
+
+    void install(LuaTable computer) throws LuaError {
+        computer.rawset("totalMemory", LibFunction.createV((s, args) -> valueOf(limit)));
+        computer.rawset("freeMemory", LibFunction.createV((s, args) -> valueOf(free())));
+        computer.rawset("reserve", LibFunction.createV((s, args) -> {
+            reserve(args.first().checkLong());
+            return Constants.NONE;
+        }));
+        state.globals().rawget("coroutine").checkTable().rawset("create", LibFunction.createV((s, args) -> {
+            var function = args.first().checkFunction();
+            reserve(128);
+            var thread = new LuaThread(s, function);
+            functions.put(thread, new WeakReference<>(function));
+            return thread;
+        }));
+        state.globals().rawget("table").checkTable().rawset("create", LibFunction.createV((s, args) -> {
+            int sequence = args.first().checkInteger();
+            int hash = args.arg(2).optInteger(0);
+            if (sequence < 0 || hash < 0) throw new LuaError("invalid table size");
+            long size = 8L * sequence + 24L * hash;
+            reserve(size + 40);
+            var table = new LuaTable(sequence, hash);
+            capacities.put(table, size);
+            return table;
+        }));
     }
 
     void start(LuaThread thread) throws LuaError {
@@ -39,8 +73,8 @@ final class LuaMemory {
     }
 
     // Recount live objects on pressure, so discarded temporary results can be reused immediately.
-    void reserve(long size) throws LuaError {
-        if (size > limit || (size > available && size > free())) throw new LuaError("not enough memory");
+    private void reserve(long size) throws LuaError {
+        if (size < 0 || size > limit || (size > available && size > free())) throw new LuaError("not enough memory");
         available -= size;
     }
 
@@ -103,19 +137,23 @@ final class LuaMemory {
     private void table(LuaTable table) throws LuaError {
         bytes += 40;
         add(table.getMetatable(state));
+        long slots = 0;
         LuaValue key = NIL;
-        while (bytes <= baseline + limit) {
+        while (bytes + slots <= baseline + limit) {
             var pair = table.next(key);
             key = pair.first();
             if (key.isNil()) break;
-            bytes += key instanceof LuaInteger && key.toInteger() > 0 ? 8 : 24;
+            slots += key instanceof LuaInteger && key.toInteger() > 0 ? 8 : 24;
             add(key);
             add(pair.arg(2));
         }
+        bytes += Math.max(slots, capacities.getOrDefault(table, 0L));
     }
 
     private void thread(LuaThread thread) {
         bytes += 128;
+        var function = functions.get(thread);
+        if (function != null) add(function.get());
         add(thread.getErrorFunc());
         var debug = thread.getDebugState();
         for (int level = 0; debug.getFrame(level) != null; level++) {

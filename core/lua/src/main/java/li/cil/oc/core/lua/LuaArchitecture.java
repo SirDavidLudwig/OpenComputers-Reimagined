@@ -77,13 +77,7 @@ public final class LuaArchitecture implements Architecture {
         }
         CoreLibraries.standardGlobals(state);
         var computer = new LuaTable();
-        int totalMemory = context.hardware().memoryBytes();
-        computer.rawset("totalMemory", LibFunction.createV((s, args) -> valueOf(totalMemory)));
-        computer.rawset("freeMemory", LibFunction.createV((s, args) -> valueOf(memory.free())));
-        computer.rawset("reserve", LibFunction.createV((s, args) -> {
-            memory.reserve(args.first().checkLong());
-            return NONE;
-        }));
+        memory.install(computer);
         computer.rawset("address", LibFunction.createV((s, args) -> string(context.address().toString())));
         computer.rawset("uptime", LibFunction.createV((s, args) -> valueOf(context.uptimeTicks() / 20.0)));
         computer.rawset("pushSignal", LibFunction.createV((s, args) ->

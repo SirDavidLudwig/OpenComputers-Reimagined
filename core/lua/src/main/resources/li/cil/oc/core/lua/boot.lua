@@ -1,23 +1,31 @@
 local component, computer = component, computer
 -- Guard bulk operations before Cobalt allocates their backing arrays.
-local reserve = computer.reserve
+local reserve, limit = computer.reserve, computer.totalMemory()
 computer.reserve = nil
-local rep, unpack, concat = string.rep, table.unpack, table.concat
+local tostring, type, tonumber, max, min = tostring, type, tonumber, math.max, math.min
+local rep, unpack, concat, move = string.rep, table.unpack, table.concat, table.move
+local pack, gsub, gmatch = string.pack, string.gsub, string.gmatch
 function string.rep(value, n, separator)
-  if n > 1 then
+  n = tonumber(n)
+  if n and n > 1 then
     reserve(#tostring(value) * n + #tostring(separator or "") * (n - 1))
   end
   return rep(value, n, separator)
 end
 function table.unpack(t, first, last)
-  first, last = first or 1, last or #t
+  first, last = tonumber(first or 1), tonumber(last or #t)
   if last >= first then reserve((last - first + 1) * 8) end
   return unpack(t, first, last)
 end
 _G.unpack = table.unpack
+function table.move(t, first, last, dest, target)
+  if last >= first then reserve((last - first + 1) * 8) end
+  return move(t, first, last, dest, target)
+end
 function table.concat(t, sep, first, last)
   first, last = first or 1, last or #t
-  local size = math.max(0, last - first) * #tostring(sep or "")
+  local size = max(0, last - first) * #tostring(sep or "")
+  -- Snapshot the values once so an __index handler cannot change the sizes after validation.
   local values = {}
   for i = first, last do
     local value = t[i]
@@ -27,6 +35,38 @@ function table.concat(t, sep, first, last)
   end
   reserve(size)
   return concat(values, sep)
+end
+function string.pack(fmt, ...)
+  local padding = 0
+  for size in gmatch(fmt, "c(%d+)") do padding = padding + tonumber(size) end
+  reserve(padding)
+  return pack(fmt, ...)
+end
+function string.gsub(s, pattern, replacement, n)
+  local kind = type(replacement)
+  if kind == "table" or kind == "function" then
+    local size = 0
+    return gsub(s, pattern, function(...)
+      local value
+      if kind == "table" then value = replacement[(...)] else value = replacement(...) end
+      if value then
+        size = size + #tostring(value)
+        if size > limit then error("not enough memory", 0) end
+      end
+      return value
+    end, n)
+  end
+  -- Count matches first only when expansion could exceed the entire heap.
+  local length = #tostring(s)
+  local width = #tostring(replacement)
+  if width * (length + 1) > limit / 2 then
+    local _, count = gsub(s, pattern, "", n)
+    if count > 0 then
+      local _, captures = gsub(replacement, "%%%d", "")
+      reserve(count * (width - 2 * captures) + captures * length)
+    end
+  end
+  return gsub(s, pattern, replacement, n)
 end
 
 local root = coroutine.running()

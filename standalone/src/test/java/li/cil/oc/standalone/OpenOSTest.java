@@ -36,6 +36,17 @@ class OpenOSTest {
     }
 
     @Test
+    void exitingProcessesDoNotConsumeTheRestOfTheDiskSessionsRam() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            for (int i = 0; i < 50; i++) {
+                String output = enter(pc, "ls /bin");
+                assertTrue(output.endsWith("/home #") && !output.contains("not enough memory"), output);
+            }
+        }
+    }
+
+    @Test
     void reportsRealGuestUsageAndRecoversFromAnOversizedRequest() throws Exception {
         try (var pc = Computer.open(folder, true)) {
             advance(pc, 200);

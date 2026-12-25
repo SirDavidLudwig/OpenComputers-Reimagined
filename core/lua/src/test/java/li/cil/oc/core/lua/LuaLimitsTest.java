@@ -57,6 +57,49 @@ class LuaLimitsTest {
     }
 
     @Test
+    void bulkLibraryOperationsCannotBypassCapacity() throws Exception {
+        exhausted("local t = table.create(30000)");
+        exhausted("local t = string.pack('c200000', '')");
+        exhausted("local s = string.rep('x', 500); local t = string.gsub(s, '.', s)");
+        exhausted("local s = string.rep('x', 500); local t = s:gsub('.', function() return s end)");
+        exhausted("local s = string.rep('x', 500); local t = s:gsub('.', {x=s})");
+        exhausted("local s = string.rep('x', 500); local t = s:gsub('.', string.rep('%0', 500))");
+        exhausted("tostring = function() return '' end; local s = string.rep('x', 200000)");
+        exhausted("local t = table.move({}, 1, 99999, 2)");
+    }
+
+    @Test
+    void storedCoroutinesRetainClosedOverDataBeforeTheirFirstResume() throws Exception {
+        exhausted("""
+                local t = {}
+                local function make()
+                  local s = string.rep('x', 70000)
+                  return coroutine.create(function() return s end)
+                end
+                for i=1,3 do t[i] = make() end
+                computer.pullSignal()
+                """);
+    }
+
+    @Test
+    void validLibraryCallsAndProtectedAllocationFailuresCanContinue() throws Exception {
+        try (var pc = boot(new MachineHardware(TWO, K192), """
+                assert(not pcall(string.rep, 'x', 300000))
+                assert(('x'):rep(3, '-') == 'x-x-x')
+                assert(string.pack("c4", "test") == "test")
+                assert(string.pack("z", "abc") == "abc"..string.char(0))
+                assert(table.concat({3,4,5}, "-", 2) == "4-5")
+                assert(string.gsub("abc", "(.)", "%1%1") == "aabbcc")
+                assert(string.gsub("abc", ".", {a="1", b="2"}) == "12c")
+                assert(string.gsub("abc", ".", function(c) return c:upper() end) == "ABC")
+                assert(string.gsub(string.rep('x', 1000), 'z', string.rep('y', 1000)) == string.rep('x', 1000))
+                assert(string.rep(9, "3") == "999")
+                """)) {
+            stopped(pc, 40);
+        }
+    }
+
+    @Test
     void guestMemoryTracksReachableDataWithoutDoubleCountingOrChargingOtherMachines() throws Exception {
         try (var pc = boot(new MachineHardware(TWO, K192, K256), """
                 assert(computer.totalMemory() == 448 * 1024)
