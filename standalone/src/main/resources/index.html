@@ -36,6 +36,10 @@
           <h2><svg viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9 0h7"/></svg>Lua console</h2>
           <span id="resolution"></span>
         </div>
+        <div class="switcher">
+          <div id="screens" role="group" aria-label="View screen"></div>
+          <button id="add" disabled><span aria-hidden="true">+</span> Add screen</button>
+        </div>
         <div class="glass">
           <div id="display" role="log" aria-label="Computer screen" aria-live="polite"></div>
           <p id="overlay">Connecting…</p>
@@ -52,6 +56,7 @@
         <section class="panel">
           <h2>Hardware <span id="count"></span></h2>
           <ul id="hardware"></ul>
+          <button id="remove" hidden>Remove screen</button>
           <div id="changes" hidden>
             <p id="limit"></p>
             <button id="apply">Apply and restart</button>
@@ -59,7 +64,8 @@
         </section>
         <section class="panel shortcuts">
           <h2>Quick commands</h2>
-          <p>Insert at the prompt, then press Enter.</p>
+          <p>Insert at the Screen 1 prompt, then press Enter.</p>
+          <p id="example" hidden>Draw here from Screen 1 with <code></code></p>
           <div id="commands">
             <button disabled>help</button><button disabled>devices</button><button disabled>ls</button><button disabled>clear</button>
           </div>

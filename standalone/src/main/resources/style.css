@@ -51,6 +51,16 @@ svg:not(.brand) { width:18px; height:18px; fill:none; stroke:currentColor; strok
 .bezel { height:56px; padding:0 4px }
 .bezel svg { color:#9ee8c6 }
 #resolution,#uptime { font:13px var(--mono); color:#b0bdbf }
+.switcher,#screens { display:flex; flex-wrap:wrap; gap:6px }
+.switcher { margin-bottom:14px }
+.switcher button { padding:6px 11px; font-size:13px; border-radius:6px; color:#d7e1df; background:#263133; border-color:#526062 }
+.switcher button:hover:enabled { background:#405052; border-color:#839894 }
+#screens [aria-pressed=true] { background:#a1efcb; color:#183d30; border-color:#a1efcb }
+#add { margin-left:auto; gap:5px }
+#add span { color:#a1efcb }
+#remove { margin-top:14px; font-size:13px; color:#853828; padding:6px 10px }
+#example code { display:block; margin-top:6px; overflow-wrap:anywhere; color:#24503f }
+button[hidden] { display:none }
 .glass {
   position:relative; background:#0a1012; padding:20px; border-radius:8px; overflow:auto;
   border:2px solid #101617; box-shadow:0 1px #ffffff2b,inset 0 6px 14px #0007;

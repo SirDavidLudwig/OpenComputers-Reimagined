@@ -81,7 +81,7 @@ final class ConsoleServer implements AutoCloseable {
             }
             String method = switch (path) {
                 case "/state" -> "GET";
-                case "/display", "/power", "/paste", "/down", "/up" -> "POST";
+                case "/screens", "/display", "/power", "/paste", "/down", "/up" -> "POST";
                 default -> null;
             };
             if (method == null) {
@@ -103,7 +103,8 @@ final class ConsoleServer implements AutoCloseable {
             }
             try {
                 String text = UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString();
-                var view = clock.submit(() -> handle(path, text)).get();
+                String query = exchange.getRequestURI().getRawQuery();
+                var view = clock.submit(() -> handle(path, query, text)).get();
                 if (view == null) exchange.sendResponseHeaders(204, -1);
                 else reply(exchange, "application/json", json.toJson(view).getBytes(UTF_8));
             } catch (CharacterCodingException e) {
@@ -130,17 +131,29 @@ final class ConsoleServer implements AutoCloseable {
 
     private record Run(String text, int fg, int bg) {}
     private record View(String address, Machine.State state, long uptime, String error,
-                        Map<UUID, String> devices, int screenTier, int gpuTier, int width, int height,
+                        Map<UUID, String> devices, Map<Integer, UUID> screens, int selected, int maxScreens,
+                        int screenTier, int gpuTier, int width, int height,
                         int depth, boolean on, List<List<Run>> rows) {}
 
-    private View handle(String path, String text) {
+    private View handle(String path, String query, String text) {
         switch (path) {
             case "/power" -> pc.power(text);
             case "/paste" -> pc.paste(text);
-            case "/display" -> {
+            case "/screens" -> {
                 String[] parts = text.split(" ", -1);
                 if (parts.length != 2) throw new IllegalArgumentException();
-                pc.display(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
+                int slot = Integer.parseInt(parts[1]);
+                switch (parts[0]) {
+                    case "add" -> pc.addScreen(slot);
+                    case "remove" -> pc.removeScreen(slot);
+                    default -> throw new IllegalArgumentException();
+                }
+            }
+            case "/display" -> {
+                String[] parts = text.split(" ", -1);
+                if (parts.length != 2 && parts.length != 3) throw new IllegalArgumentException();
+                int slot = parts.length == 3 ? Integer.parseInt(parts[0]) : 1;
+                pc.display(slot, Integer.parseInt(parts[parts.length - 2]), Integer.parseInt(parts[parts.length - 1]));
             }
             case "/down", "/up" -> {
                 String[] parts = text.split(" ", -1);
@@ -152,10 +165,18 @@ final class ConsoleServer implements AutoCloseable {
                 pc.key(path.equals("/down"), character, code);
             }
             case "/state" -> {
-                var screen = pc.screen();
+                var screens = pc.screenAddresses();
+                int slot = 1;
+                if (query != null) {
+                    if (!query.startsWith("screen=")) throw new IllegalArgumentException();
+                    slot = Integer.parseInt(query.substring("screen=".length()));
+                    if (slot < 1 || slot > Computer.MAX_SCREENS) throw new IllegalArgumentException();
+                    if (!screens.containsKey(slot)) slot = 1; // Removed in another tab.
+                }
+                var screen = pc.screen(slot);
                 boolean on = pc.running() && screen.isOn();
                 return new View(pc.address(), pc.state(), pc.uptime(), pc.error(), pc.devices(),
-                        pc.screenTier(), pc.gpuTier(), screen.width(), screen.height(), screen.depth(), on, on ? rows(screen) : List.of());
+                        screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.width(), screen.height(), screen.depth(), on, on ? rows(screen) : List.of());
             }
             default -> throw new IllegalArgumentException();
         }

@@ -10,6 +10,7 @@ const names = {
 };
 let active = false, clipboardTimer, inventory = "", previousFrame = "";
 let pending = Promise.resolve();
+let selected = 1, requested = 1, editing = false;
 
 function toast(message) {
   clearTimeout(clipboardTimer);
@@ -27,7 +28,7 @@ async function request(path, body) {
     403:"Use the full private link printed by the running host.",
     409:"The computer is off.", 413:"Paste up to 4096 bytes at once."
   })[response.status] || "Request failed (" + response.status + ").");
-  if (response.status === 200) return response.json();
+  return response.status === 200 ? response.json() : true;
 }
 
 function send(path, body) {
@@ -40,6 +41,7 @@ function enable(connected, running) {
   el("connection").classList.toggle("active", connected);
   el("connection").lastElementChild.textContent = connected ? "Connected" : "Disconnected";
   el("power").disabled = !connected;
+  el("add").disabled = el("remove").disabled = !connected || editing;
   el("restart").disabled = !connected || !running;
   el("power").lastElementChild.textContent = running ? "Power off" : "Power on";
   input.disabled = !connected || !running;
@@ -146,28 +148,61 @@ function preview() {
 
 el("apply").onclick = async () => {
   el("apply").disabled = true;
-  await send("display", choices());
+  await send("display", selected + " " + choices());
   el("apply").disabled = false;
   if (active) input.focus({preventScroll:true});
 };
 
+async function editScreen(action, slot) {
+  editing = true;
+  el("add").disabled = el("remove").disabled = true;
+  if (await send("screens", action + " " + slot)) requested = action === "add" ? slot : 1;
+  editing = false;
+}
+
+function switcher(view) {
+  const buttons = Object.keys(view.screens).map(number => {
+    const button = document.createElement("button");
+    button.textContent = "Screen " + number;
+    button.setAttribute("aria-pressed", Number(number) === selected);
+    button.onclick = () => { requested = Number(number); };
+    return button;
+  });
+  const group = el("screens");
+  const focused = group.contains(document.activeElement);
+  group.replaceChildren(...buttons);
+  if (focused) group.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+  let next = 2;
+  while (view.screens[next]) next++;
+  el("add").hidden = next > view.maxScreens;
+  el("add").onclick = () => editScreen("add", next);
+  el("remove").hidden = selected === 1;
+  el("remove").onclick = () => editScreen("remove", selected);
+  el("example").hidden = selected === 1;
+  el("example").querySelector("code").textContent =
+    'gpu.bind(screenAddress(' + selected + ')); gpu.set(1,1,"Hello")';
+  display.setAttribute("aria-label", "Screen " + selected);
+}
+
 function hardware(view) {
-  const key = JSON.stringify(view.devices);
+  const key = JSON.stringify([view.devices, selected]);
   if (key === inventory) return;
   inventory = key;
+  installed = "";
+  switcher(view);
   identify(el("address"), "computer", view.address);
   const addresses = Object.entries(view.devices);
   el("count").textContent = addresses.length;
   el("hardware").replaceChildren();
   for (const [type,name] of Object.entries(names)) {
-    const device = addresses.find(entry => entry[1] === type);
-    if (!device) continue;
+    const address = type === "screen" ? view.screens[selected] : addresses.find(entry => entry[1] === type)?.[0];
+    if (!address) continue;
     const li = document.createElement("li");
     const label = document.createElement("strong");
-    label.textContent = name;
+    label.textContent = type === "screen" ? "Screen " + selected : name;
     const copy = document.createElement("button");
     copy.className = "copy";
-    identify(copy, name, device[0]);
+    identify(copy, label.textContent, address);
     li.append(icon(type), label, copy);
     if (type === "screen" || type === "gpu") li.append(selector(type, name));
     el("hardware").append(li);
@@ -217,7 +252,12 @@ function render(view) {
 
 async function poll() {
   try {
-    render(await request("state"));
+    const slot = requested;
+    const view = await request("state?screen=" + slot);
+    if (slot === requested) {
+      selected = requested = view.selected;
+      render(view);
+    }
   } catch (error) {
     enable(false, false);
     el("error").hidden = false;
@@ -231,6 +271,7 @@ async function poll() {
 el("power").onclick = () => send("power", active ? "stop" : "start");
 el("restart").onclick = () => send("power", "restart").then(() => input.focus());
 for (const button of commands) button.onclick = () => {
+  requested = 1;
   send("paste", button.textContent);
   input.focus({preventScroll:true});
 };

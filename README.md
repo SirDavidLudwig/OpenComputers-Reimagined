@@ -12,7 +12,17 @@ From this directory, use JDK 25 or newer and run the following command. On Windo
 
 Open the full link printed by the host, including the part after `#`. The server listens only on `127.0.0.1` and generates a new private link each launch. Anyone with access to that link on this computer can control the same machine. **Run trusted Lua only.** The VM limits instruction slices but has no heap quota. Closing a tab leaves the host running. Stop it with Ctrl+C in the terminal.
 
-Under **Hardware**, choose a screen and graphics card independently. The lower tier sets the resolution and color limit. Both default to Tier 2. **Apply and restart** keeps the disk and EEPROM but closes running programs. Changing hardware while powered off leaves the computer off. The selections persist across launches.
+Use **Add screen** to attach up to eight screens in total. Click a numbered button to switch views. Each browser tab chooses its own view. All views share one computer, keyboard and GPU. Switching views leaves the GPU binding and running program alone. **Remove screen** disconnects the selected extra screen and discards its contents. The remaining screens keep their numbers.
+
+The bundled console runs on **Screen 1**. After adding Screen 2, run this line on Screen 1, then switch to Screen 2 to see the result.
+
+```lua
+gpu.bind(screenAddress(2)); gpu.set(1, 1, "Hello from Screen 2")
+```
+
+The console returns the GPU to Screen 1 after each command. Use `gpu.bind(screenAddress(2), false)` to keep a compatible display mode when switching back to Screen 2. Custom programs can use `component.list("screen", true)` and each screen's standalone `getIndex()` method to match addresses to buttons.
+
+Under **Hardware**, set the selected screen's tier and the shared graphics card's tier independently. The lower tier sets the resolution and color limit. Both default to Tier 2. **Apply and restart** keeps the disk and EEPROM but closes running programs. Changing hardware while powered off leaves the computer off. The selections persist across launches.
 
 | Tier | Maximum resolution | Color depth |
 | --- | --- | --- |
@@ -20,16 +30,16 @@ Under **Hardware**, choose a screen and graphics card independently. The lower t
 | 2 | 80 × 25 | 4 bits, 16 editable colors |
 | 3 | 160 × 50 | 8 bits, 240 fixed and 16 editable colors |
 
-Try `gpu.maxResolution()`, `gpu.maxDepth()` and `gpu.getDepth()` at the prompt. Older standalone saves upgrade on the next save. Only the original, unedited console gets the new colors. For custom programs, use zero for black on Tier 1. Every nonzero RGB value displays as white.
+Try `gpu.maxResolution()`, `gpu.maxDepth()` and `gpu.getDepth()` at the prompt. The next save upgrades older images to the new format. Back up the image first if you need to use it with an older host. Only the unedited stock console gets updated, and only if the disk has room. For custom programs, use zero for black on Tier 1. Every nonzero RGB value displays as white.
 
 The bundled BIOS loads [the Lua console](standalone/src/main/resources/init.lua) from a 1 MiB virtual disk. Click the screen, type `6 * 7` and press Enter. The result should be `42`. Use ↑ and ↓ for history and Esc to release focus. Quick commands insert text at the prompt. Pasted lines are joined with spaces and wait for Enter. Each paste is limited to 4096 UTF-8 bytes.
 
 - Try `help`, `devices`, `ls`, `clear`, `reboot` and `shutdown`. The console also evaluates single-line Lua expressions and statements. It provides `gpu` and `disk` proxies. Use **Restart** to interrupt a busy program.
 - To test persistence, run `local f = assert(disk.open("note","w")); disk.write(f,"hello"); disk.close(f)`. Power off and back on, then run `local f = assert(disk.open("note")); print(disk.read(f,99)); disk.close(f)`.
-- Gradle uses `standalone/run/computer.bin`. The host checkpoints the virtual disk, EEPROM and machine identity every 100 ticks, on power off and on normal exit. Screen contents, Lua variables and open handles are transient. Use `--args="other-run"` to launch a separate save. Back up the image before editing `/init.lua` or flashing the EEPROM. The bundled program is installed only on first creation. A damaged image or a locked save prevents startup.
+- Gradle uses `standalone/run/computer.bin`. The host checkpoints the virtual disk, EEPROM and machine identity every 100 ticks, on power off and on normal exit. Screen contents, Lua variables and open handles are transient. Use `--args="other-run"` to launch a separate save. Back up the image before editing `/init.lua` or flashing the EEPROM. A damaged image or a locked save prevents startup.
 - To distribute the host, run `./gradlew -p standalone installDist`. Start `standalone/build/install/opencomputers-standalone/bin/opencomputers-standalone` (or its `.bat` launcher) with an optional data directory. The launcher defaults to `run/` under the current working directory.
 
-Run `./gradlew -p standalone test` to test the host and core independently of Minecraft. The optional browser test uses Node.js with Playwright and its Chromium browser installed. After `installDist`, run `node standalone/src/test/browser/console.cjs`. It uses temporary storage and checks mobile editing, keyboard events, command entry, power controls and a cold start.
+Run `./gradlew -p standalone test` to test the host and core independently of Minecraft. The optional browser test uses Node.js with Playwright and its Chromium browser installed. After `installDist`, run `node standalone/src/test/browser/console.cjs`. It uses temporary storage and checks mobile editing, keyboard events, command entry, power controls, independent screen views across tabs and a cold start.
 
 ## Development
 

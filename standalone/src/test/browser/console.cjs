@@ -37,7 +37,8 @@ async function stop() {
 async function test() {
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({viewport:{width:390,height:844}});
+    const context = await browser.newContext({viewport:{width:390,height:844}});
+    const page = await context.newPage();
     page.setDefaultTimeout(10000);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -90,6 +91,40 @@ async function test() {
     await page.waitForFunction(() => document.querySelector("#display span")?.style.color === "rgb(255, 255, 255)");
     await mode("3", "3", "160 × 50 · 8-bit");
     await mode("2", "3", "80 × 25 · 4-bit");
+    const button = name => page.getByRole("button", {name, exact:true});
+    const selectScreen = async n => {
+      const toggle = button("Screen " + n);
+      if (n === 1) await toggle.press("Enter");
+      else await toggle.click();
+      await page.getByRole("button", {name:"Screen " + n, exact:true, pressed:true}).waitFor();
+      assert(await toggle.evaluate(el => document.activeElement === el), "Keep keyboard focus on the screen switch");
+    };
+    await button("Add screen").click();
+    await button("Remove screen").waitFor();
+    await screenTier.selectOption("1");
+    await apply.click();
+    await page.getByText("50 × 16 · 1-bit", {exact:true}).waitFor();
+    await selectScreen(1);
+    await line("> █");
+    assert.equal(await screenTier.inputValue(), "2");
+    await screen.click();
+    await page.keyboard.insertText("gpu.bind(screenAddress(2)); gpu.set(1,1,'Second')");
+    await page.keyboard.press("Enter");
+    await line("> █");
+    await selectScreen(2);
+    await line("Second");
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await other.getByRole("button", {name:"Screen 1", pressed:true}).waitFor();
+    assert((await other.locator("#display").textContent()).includes("OpenComputers"));
+    await other.close();
+    await line("Second");
+    await button("help").click();
+    await line("> help█");
+    await page.keyboard.press("Enter");
+    await line("> █");
+    await selectScreen(2);
+    await line("Second");
     await page.goto("about:blank");
     await stop();
 
@@ -99,6 +134,13 @@ async function test() {
     assert.equal(await gpuTier.inputValue(), "3");
     await page.keyboard.insertText("disk.read(disk.open('n'), 99)");
     await page.keyboard.press("Enter");
+    await line("saved");
+    await page.setViewportSize({width:390,height:844});
+    await selectScreen(2);
+    assert.equal(await screenTier.inputValue(), "1");
+    assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+    await button("Remove screen").click();
+    await button("Screen 2").waitFor({state:"detached"});
     await line("saved");
     assert.deepEqual(errors, []);
     console.log("Browser console and saved disk passed");

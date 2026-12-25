@@ -1,5 +1,10 @@
 local gpu = component.proxy(next(component.list("gpu")))
-local screen = component.proxy(next(component.list("screen")))
+function screenAddress(number)
+  for address in pairs(component.list("screen", true)) do
+    if component.invoke(address, "getIndex") == number then return address end
+  end
+end
+local screen = component.proxy(screenAddress(1))
 screen.turnOn()
 gpu.bind(screen.address)
 local w, h = gpu.maxResolution()
@@ -52,10 +57,12 @@ local function execute(line)
   end
   if line == "shutdown" or line == "reboot" then return computer.shutdown(line == "reboot") end
   local chunk = loadstring("return " .. line, "=console") or assert(loadstring(line, "=console"))
-  local function display(...)
+  local function display(ok, ...)
+    gpu.bind(screen.address, false)
+    if not ok then error((...), 0) end
     if select("#", ...) > 0 then print(...) end
   end
-  display(chunk())
+  display(pcall(chunk))
 end
 
 write(" ██████   ██████     OpenComputers", mint)

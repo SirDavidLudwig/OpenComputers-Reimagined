@@ -69,8 +69,8 @@ class DisplayHardwareTest {
 
     @Test
     void legacyStockPromptIsReadableInMonochrome() throws Exception {
-        try (var in = getClass().getResourceAsStream("/init.lua")) {
-            legacy(new String(in.readAllBytes(), UTF_8)
+        try (var in = getClass().getResourceAsStream("/init-v2.lua")) {
+            legacy(1, new String(in.readAllBytes(), UTF_8)
                     .replace("gpu.setBackground(0x000000)", "gpu.setBackground(0x0a1012)")
                     .replace("0x44ee88", "0x73efba"));
         }
@@ -82,8 +82,36 @@ class DisplayHardwareTest {
     }
 
     @Test
+    void v2StockConsoleGainsNumberedScreensWithoutChangingTiers() throws Exception {
+        for (String newline : new String[]{"\n", "\r\n"}) {
+            try (var in = getClass().getResourceAsStream("/init-v2.lua")) {
+                legacy(2, new String(in.readAllBytes(), UTF_8).replace("\r\n", "\n").replace("\n", newline));
+            }
+            try (var pc = Computer.open(folder)) {
+                boot(pc, 50, 16, 1);
+                assertEquals(3, pc.gpuTier());
+                pc.paste("screenAddress(1)");
+                pc.key(true, 13, 28);
+                for (int i = 0; i < 100; i++) pc.tick();
+                assertEquals(pc.screenAddress(1).toString(), pc.screen().line(9).strip());
+            }
+        }
+    }
+
+    @Test
+    void sameSizeEditedConsoleIsPreserved() throws Exception {
+        try (var in = getClass().getResourceAsStream("/init-v2.lua")) {
+            legacy(2, new String(in.readAllBytes(), UTF_8).replace("OpenComputers", "MyCustomShell"));
+        }
+        try (var pc = Computer.open(folder)) {
+            boot(pc, 50, 16, 1);
+            assertTrue(pc.screen().line(1).contains("MyCustomShell"));
+        }
+    }
+
+    @Test
     void legacyCustomProgramsAreNotReplaced() throws Exception {
-        legacy("""
+        legacy(1, """
                 local gpu = component.proxy(next(component.list("gpu")))
                 gpu.bind(next(component.list("screen")))
                 gpu.setBackground(0x0a1012)
@@ -96,7 +124,7 @@ class DisplayHardwareTest {
         }
     }
 
-    private void legacy(String script) throws Exception {
+    private void legacy(int version, String script) throws Exception {
         CallContext caller = (name, args) -> false;
         var rom = new Component<>(Eeprom.TYPE, new Eeprom());
         rom.invoke("set", caller, LuaArchitecture.diskFirmware());
@@ -106,9 +134,13 @@ class DisplayHardwareTest {
         fs.invoke("close", caller, handle);
         var crc = new CRC32();
         try (var out = new DataOutputStream(new CheckedOutputStream(Files.newOutputStream(folder.resolve("computer.bin")), crc))) {
-            out.writeInt(0x4f435301);
+            out.writeInt(0x4f435300 + version);
             out.writeLong(1);
             out.writeLong(2);
+            if (version == 2) {
+                out.writeByte(1);
+                out.writeByte(3);
+            }
             byte[] chip = rom.device().snapshot();
             out.writeInt(chip.length);
             out.write(chip);

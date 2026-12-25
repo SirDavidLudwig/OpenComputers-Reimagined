@@ -73,6 +73,36 @@ class ConsoleServerTest {
         }
     }
 
+    @Test
+    void selectsOnlyTheRequestedScreenAndProtectsHardwareOperations() throws Exception {
+        try (var server = ConsoleServer.start(folder); var client = HttpClient.newHttpClient()) {
+            var home = server.url();
+            var token = "Bearer " + home.getFragment();
+            var screens = home.resolve("/screens");
+            assertEquals(403, request(client, screens, null, "add 2").statusCode());
+            for (String bad : new String[]{"remove 1", "add 9", "add", "bad 2", "add 2 3"}) {
+                assertEquals(400, request(client, screens, token, bad).statusCode());
+            }
+            assertEquals(204, request(client, screens, token, "add 2").statusCode());
+            assertEquals(400, request(client, screens, token, "add 2").statusCode());
+            assertEquals(204, request(client, home.resolve("/display"), token, "2 1 2").statusCode());
+            var second = home.resolve("/state?screen=2");
+            var view = JsonParser.parseString(request(client, second, token, null).body()).getAsJsonObject();
+            assertEquals(2, view.get("selected").getAsInt());
+            assertEquals(1, view.get("screenTier").getAsInt());
+            assertEquals(50, view.get("width").getAsInt());
+            assertEquals(2, view.getAsJsonObject("screens").size());
+            var first = JsonParser.parseString(request(client, home.resolve("/state"), token, null).body()).getAsJsonObject();
+            assertEquals(1, first.get("selected").getAsInt());
+            assertEquals(2, first.get("screenTier").getAsInt());
+            assertEquals(400, request(client, home.resolve("/state?screen=0"), token, null).statusCode());
+            assertEquals(204, request(client, screens, token, "remove 2").statusCode());
+            var fallback = JsonParser.parseString(request(client, second, token, null).body()).getAsJsonObject();
+            assertEquals(1, fallback.get("selected").getAsInt());
+            assertEquals(1, fallback.getAsJsonObject("screens").size());
+        }
+    }
+
     private static HttpResponse<String> request(HttpClient client, URI uri, String auth, String body) throws Exception {
         var request = HttpRequest.newBuilder(uri);
         if (auth != null) request.header("Authorization", auth);
