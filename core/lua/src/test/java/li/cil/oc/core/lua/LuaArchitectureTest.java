@@ -37,7 +37,7 @@ class LuaArchitectureTest {
         machine.node().connect(node);
     }
 
-    private void boot(String code) throws Exception {
+    private void boot(Object code) throws Exception {
         chip.invoke("set", machine, code);
         attach(chip);
         assertTrue(machine.start());
@@ -200,5 +200,46 @@ class LuaArchitectureTest {
         keyboard.paste("BC");
         runUntil(STOPPED);
         assertEquals("ABC", screen.line(2).stripTrailing());
+    }
+
+    @Test
+    void packagedFirmwareFindsAndRemembersBootDiskAndReadsMultipleChunks() throws Exception {
+        var disk = new MemoryFileSystem(8192);
+        var fs = new Component<>(MemoryFileSystem.TYPE, disk);
+        li.cil.oc.core.component.CallContext host = (name, args) -> false;
+        var handle = fs.invoke("open", host, "/init.lua", "w")[0];
+        fs.invoke("write", host, handle, " ".repeat(4096) + """
+                assert(component.type(computer.getBootAddress()) == "filesystem")
+                local gpu = component.proxy(next(component.list("gpu")))
+                gpu.bind(next(component.list("screen")))
+                gpu.set(1, 1, "Booted")
+                """);
+        fs.invoke("close", host, handle);
+        var screen = new TextScreen(10, 2);
+        attach(new Component<>(TextScreen.TYPE, screen));
+        attach(new Component<>(GraphicsCard.TYPE, new GraphicsCard()));
+        var drive = runtime.network().addNode(Visibility.NETWORK);
+        drive.attach(new Component<>(MemoryFileSystem.TYPE, MemoryFileSystem.restore(8192, disk.snapshot())), Visibility.NETWORK);
+        machine.node().connect(drive);
+        chip.invoke("setData", host, "missing-disk");
+        boot(LuaArchitecture.diskFirmware());
+        runUntil(STOPPED);
+        assertEquals("Booted", screen.line(1).stripTrailing());
+        assertEquals(drive.address().toString(), new String((byte[]) chip.invoke("getData", host)[0], UTF_8));
+        var other = runtime.network().addNode(new UUID(0, 1), Visibility.NETWORK);
+        var alternative = new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(2048));
+        var file = alternative.invoke("open", host, "init.lua", "w")[0];
+        alternative.invoke("write", host, file, "error('wrong disk')");
+        alternative.invoke("close", host, file);
+        other.attach(alternative, Visibility.NETWORK);
+        machine.node().connect(other);
+        assertTrue(machine.start());
+        runUntil(STOPPED);
+        other.remove();
+        drive.remove();
+        machine.start();
+        runUntil(CRASHED);
+        assertTrue(machine.lastError().getMessage().contains("No bootable filesystem"));
+        assertEquals(drive.address().toString(), new String((byte[]) chip.invoke("getData", host)[0], UTF_8));
     }
 }

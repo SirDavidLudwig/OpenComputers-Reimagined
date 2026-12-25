@@ -13,6 +13,7 @@ import org.squiddev.cobalt.interrupt.InterruptAction;
 import org.squiddev.cobalt.lib.CoreLibraries;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,8 +47,8 @@ public final class LuaArchitecture implements Architecture {
               end
               return proxy
             end
-            local firmware = ...
-            return assert(loadstring(firmware, "=EEPROM"))()
+            local firmware, chip = ...
+            return assert(loadstring(firmware, "=EEPROM"))(chip)
             """;
 
     private final ExecutionContext context;
@@ -59,6 +60,14 @@ public final class LuaArchitecture implements Architecture {
 
     public LuaArchitecture(ExecutionContext context) {
         this.context = context;
+    }
+
+    /** Optional EEPROM program. Its data area stores the preferred filesystem address. */
+    public static byte[] diskFirmware() throws IOException {
+        try (var in = LuaArchitecture.class.getResourceAsStream("bios.lua")) {
+            if (in == null) throw new IOException("Missing disk firmware");
+            return in.readAllBytes();
+        }
     }
 
     private void boot() throws Exception {
@@ -108,7 +117,7 @@ public final class LuaArchitecture implements Architecture {
                 state.interrupt();
             }
         }, false, false, false, 10_000);
-        input = valueOf(bytes.clone());
+        input = varargsOf(valueOf(bytes.clone()), string(chip.getKey().toString()));
     }
 
     @Override
