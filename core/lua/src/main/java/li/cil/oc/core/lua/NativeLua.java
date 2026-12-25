@@ -57,6 +57,7 @@ final class NativeLua implements Architecture {
     private boolean waiting;
     private String failure;
     private int saveRef, restoreRef;
+    private double ramScale;
 
     NativeLua(ExecutionContext context, UUID tmp) {
         this.context = context;
@@ -95,7 +96,9 @@ final class NativeLua implements Architecture {
         lua.pushValue(1);
         lua.call(1, 0);
         lua.gc(LuaState.GcAction.COLLECT, 0);
-        lua.setTotalMemory(lua.getTotalMemory() - lua.getFreeMemory() + limit);
+        // Match OpenComputers' allowance for the larger native pointers on 64-bit Lua.
+        ramScale = lua.getPointerWidth() >= 8 ? 1.8 : 1;
+        lua.setTotalMemory(lua.getTotalMemory() - lua.getFreeMemory() + (int)Math.ceil(limit * ramScale));
     }
 
     private static final int FORMAT = 0x45525301;
@@ -162,7 +165,7 @@ final class NativeLua implements Architecture {
             case "totalMemory" -> limit;
             case "freeMemory" -> {
                 state.gc(LuaState.GcAction.COLLECT, 0);
-                yield Math.min(limit, state.getFreeMemory());
+                yield Math.min(limit, (int)(state.getFreeMemory() / ramScale));
             }
             case "address" -> context.address().toString();
             case "tmpAddress" -> tmp.toString();
@@ -263,6 +266,9 @@ final class NativeLua implements Architecture {
         try {
             var result = context.tryInvoke(UUID.fromString(text(3)), text(4), arguments(5));
             if (result == null) return false;
+            long bytes = 0;
+            for (var value : result) bytes += LuaArchitecture.resultSize(value);
+            if (bytes > limit) throw new IllegalArgumentException("not enough memory");
             lua.setTop(1);
             lua.pushBoolean(true);
             for (var item : result) push(item);

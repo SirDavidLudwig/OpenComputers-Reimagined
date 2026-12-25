@@ -373,6 +373,24 @@ class LuaLimitsTest {
     }
 
     @Test
+    void nativeAllocatorScales64BitOverheadWithoutChangingInstalledRam() throws Exception {
+        nativeEngine = true;
+        int expected = "64".equals(System.getProperty("sun.arch.data.model")) ? 50000 : 90000;
+        try (var pc = boot(new MachineHardware(TWO, K192), """
+                local hold = {}
+                assert(computer.totalMemory() == 192*1024)
+                for i=1,4 do computer.freeMemory() end
+                local before = computer.freeMemory()
+                for i=1,9 do hold[i]=string.rep(string.char(i),10000) end
+                local delta = before - computer.freeMemory()
+                assert(math.abs(delta - %d) < 3000, tostring(delta))
+                assert(#hold == 9)
+                """.formatted(expected))) {
+            stopped(pc,20);
+        }
+    }
+
+    @Test
     void nativeBuiltinInventoryMatchesMemoryTests() throws Exception {
         nativeEngine = true;
         inventory(nativeBuiltins());
@@ -422,6 +440,8 @@ class LuaLimitsTest {
     private java.util.stream.Stream<org.junit.jupiter.api.DynamicTest> memoryTests(Map<String, String> cases) {
         temporaryDisk = UUID.randomUUID();
         return cases.entrySet().stream().map(entry -> org.junit.jupiter.api.DynamicTest.dynamicTest(entry.getKey(), () -> {
+            // Keep 150,000 guest bytes live on each VM, including the native 64-bit scaling factor.
+            int chunk = nativeEngine && "64".equals(System.getProperty("sun.arch.data.model")) ? 18000 : 10000;
             String expression = entry.getValue();
             if (entry.getKey().equals("computer.shutdown")) expression = "true";
             try (var pc = boot(new MachineHardware(TWO, K192), """
@@ -429,22 +449,23 @@ class LuaLimitsTest {
                     local function f() return 1 end
                     local co, t = coroutine.create(f), {3,2,1}
                     local hold = {}
-                    for i=1,15 do hold[i] = string.rep(string.char(i),10000) end
+                    local chunk = %d
+                    for i=1,15 do hold[i] = string.rep(string.char(i),chunk) end
                     computer.pullSignal(0)
                     for i=1,4 do computer.freeMemory() end
                     local before = computer.freeMemory()
                     assert(before > 0 and before < 48000)
                     local result = table.pack(%s)
                     computer.pullSignal(0)
-                    assert(#hold == 15 and #hold[15] == 10000 and result.n >= 0)
+                    assert(#hold == 15 and #hold[15] == chunk and result.n >= 0)
                     local left = computer.freeMemory()
                     assert(left > 0 and left <= before + 512, before.." to "..left)
-                    local ok, reason = pcall(string.rep, 'y', 50000)
+                    local ok, reason = pcall(string.rep, 'y', chunk * 5)
                     assert(not ok and reason:find('not enough memory'))
                     hold = nil
                     assert(computer.freeMemory() > 150000)
                     %s
-                    """.formatted(expression, entry.getKey().equals("computer.shutdown") ? "computer.shutdown(); error('shutdown failed')" : ""))) {
+                    """.formatted(chunk, expression, entry.getKey().equals("computer.shutdown") ? "computer.shutdown(); error('shutdown failed')" : ""))) {
                 stopped(pc, 30);
             }
         }));

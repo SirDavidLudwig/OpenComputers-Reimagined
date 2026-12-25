@@ -6,6 +6,10 @@ import li.cil.oc.core.runtime.ExecutionResult;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.Map;
+import java.util.List;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Prefer the native OpenComputers VM. Never retry a failed guest on another engine. */
 public final class LuaArchitecture implements Architecture {
@@ -27,6 +31,24 @@ public final class LuaArchitecture implements Architecture {
         return engine.restore(data, pending);
     }
     @Override public void close() { engine.close(); }
+
+    static long resultSize(Object value) {
+        return switch (value) {
+            case byte[] data -> 16L + data.length;
+            case String text -> 16L + text.getBytes(UTF_8).length;
+            case List<?> list -> {
+                long size = 40;
+                for (var entry : list) size += resultSize(entry);
+                yield size;
+            }
+            case Map<?, ?> map -> {
+                long size = 40;
+                for (var e : map.entrySet()) size += 8 + resultSize(e.getKey()) + resultSize(e.getValue());
+                yield size;
+            }
+            case null, default -> 8L;
+        };
+    }
 
     /** Optional EEPROM program. Its data area stores the preferred filesystem address. */
     public static byte[] diskFirmware() throws IOException {

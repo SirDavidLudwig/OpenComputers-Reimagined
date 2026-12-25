@@ -204,7 +204,7 @@ final class CobaltArchitecture implements Architecture {
             var result = context.tryInvoke(address, text(request.arg(3)), arguments(request.subargs(4)));
             if (result == null) return false;
             long size = 0;
-            for (var item : result) size += resultSize(item);
+            for (var item : result) size += LuaArchitecture.resultSize(item);
             memory.reserve(size);
             var values = new LuaValue[result.length + 1];
             values[0] = TRUE;
@@ -271,24 +271,6 @@ final class CobaltArchitecture implements Architecture {
                 if (!value.isNil()) throw new LuaError("unsupported argument");
                 yield null;
             }
-        };
-    }
-
-    private static long resultSize(Object value) {
-        return switch (value) {
-            case byte[] data -> 16L + data.length;
-            case String text -> 16L + text.getBytes(UTF_8).length;
-            case List<?> list -> {
-                long size = 40;
-                for (var entry : list) size += resultSize(entry);
-                yield size;
-            }
-            case Map<?, ?> map -> {
-                long size = 40;
-                for (var e : map.entrySet()) size += 8 + resultSize(e.getKey()) + resultSize(e.getValue());
-                yield size;
-            }
-            case null, default -> 8L;
         };
     }
 
