@@ -25,32 +25,6 @@ import static org.squiddev.cobalt.ValueFactory.*;
 
 /** Cooperative firmware engine for trusted programs. Instruction slicing does not limit heap usage. */
 public final class LuaArchitecture implements Architecture {
-    private static final String BOOT = """
-            local yield = coroutine.yield
-            computer.pullSignal = function(timeout)
-              if timeout ~= nil and type(timeout) ~= "number" then error("expected timeout in seconds", 2) end
-              return yield("pull", timeout)
-            end
-            computer.shutdown = function(reboot) yield("shutdown", reboot) end
-            local function checked(ok, ...)
-              if not ok then error((...), 3) end
-              return ...
-            end
-            component.invoke = function(address, method, ...)
-              return checked(yield("invoke", address, method, ...))
-            end
-            component.type = function(address) return component.list()[address] end
-            component.proxy = function(address)
-              local proxy = {address = address, type = assert(component.type(address), "no such component")}
-              for method in pairs(component.methods(address)) do
-                proxy[method] = function(...) return component.invoke(address, method, ...) end
-              end
-              return proxy
-            end
-            local firmware, chip = ...
-            return assert(loadstring(firmware, "=EEPROM"))(chip)
-            """;
-
     private final ExecutionContext context;
     private final LuaState state = LuaState.builder().interruptHandler(() -> InterruptAction.SUSPEND).build();
     private LuaThread thread;
@@ -64,8 +38,12 @@ public final class LuaArchitecture implements Architecture {
 
     /** Optional EEPROM program. Its data area stores the preferred filesystem address. */
     public static byte[] diskFirmware() throws IOException {
-        try (var in = LuaArchitecture.class.getResourceAsStream("bios.lua")) {
-            if (in == null) throw new IOException("Missing disk firmware");
+        return resource("bios.lua");
+    }
+
+    static byte[] resource(String name) throws IOException {
+        try (var in = LuaArchitecture.class.getResourceAsStream(name)) {
+            if (in == null) throw new IOException("Missing " + name);
             return in.readAllBytes();
         }
     }
@@ -108,8 +86,17 @@ public final class LuaArchitecture implements Architecture {
             }
             return result;
         }));
+        component.rawset("doc", LibFunction.createV((s, args) -> {
+            try {
+                var type = context.type(UUID.fromString(text(args.first())));
+                var method = type.methods().get(text(args.arg(2)));
+                return method == null ? NIL : string(method.doc());
+            } catch (IllegalArgumentException | java.util.NoSuchElementException error) {
+                return NIL;
+            }
+        }));
         state.globals().rawset("component", component);
-        var bootstrap = LoadState.load(state, new ByteArrayInputStream(BOOT.getBytes(UTF_8)), "=boot", state.globals());
+        var bootstrap = LoadState.load(state, new ByteArrayInputStream(resource("boot.lua")), "=boot", state.globals());
         thread = new LuaThread(state, bootstrap);
         thread.getDebugState().setHook(new DebugHook() {
             @Override

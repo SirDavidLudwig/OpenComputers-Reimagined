@@ -50,6 +50,48 @@ class LuaArchitectureTest {
     }
 
     @Test
+    void nestedProcessesKeepHostCallsAndSignalsSeparateFromGuestYields() throws Exception {
+        boot("""
+                local rom = component.proxy(...)
+                local child = coroutine.create(function()
+                  local a, b = coroutine.yield("invoke", nil, 42)
+                  assert(a == "guest" and b == 3)
+                  local name, first, hole, last = computer.pullSignal()
+                  assert(name == "message" and first == 7 and hole == nil and last == 9)
+                  rom.setData("nested")
+                  return rom.getData()
+                end)
+                local ok, tag, hole, n = coroutine.resume(child)
+                assert(ok and tag == "invoke" and hole == nil and n == 42)
+                local ok, value = coroutine.resume(child, "guest", 3)
+                assert(ok and value == "nested", tostring(value))
+                """);
+        runUntil(SLEEPING);
+        assertTrue(machine.signal("message", 7, null, 9));
+        runUntil(STOPPED);
+        assertArrayEquals("nested".getBytes(UTF_8), (byte[]) chip.invoke("getData", machine)[0]);
+    }
+
+    @Test
+    void componentListsAreCallableAndProxiesSurviveModuleLoading() throws Exception {
+        boot("""
+                local api = component
+                component = nil
+                local devices = api.list("eep")
+                local id, kind = devices()
+                assert(id == ... and kind == "eeprom" and devices[id] == kind)
+                assert(devices() == nil)
+                local count = 0
+                for address, name in api.list(nil, true) do
+                  count = count + 1
+                  assert(api.proxy(address).get() and api.doc(address, "get"))
+                end
+                assert(count == 1)
+                """);
+        runUntil(STOPPED);
+    }
+
+    @Test
     void bootsFirmwareAndRunsDiskProgramAcrossCallsAndSignals() throws Exception {
         var disk = new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(8192));
         li.cil.oc.core.component.CallContext host = (name, args) -> false;
