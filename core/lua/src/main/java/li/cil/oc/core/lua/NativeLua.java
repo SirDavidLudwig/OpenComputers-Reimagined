@@ -56,6 +56,8 @@ final class NativeLua implements Architecture {
     private LuaState lua;
     private NativeSlices runner;
     private boolean checkpointing;
+    // Costs advance in steps of 250. Reserve 1 for a pending result with no cost left.
+    private static final long READY = 1;
     private long instructions, sinceYield, debt;
     private boolean waiting;
     private String failure;
@@ -113,7 +115,7 @@ final class NativeLua implements Architecture {
             checkpointing = true;
             try {
                 runner.advance();
-                debt = Math.max(1, debt);
+                debt = Math.max(READY, debt);
             } finally {
                 checkpointing = false;
             }
@@ -334,10 +336,11 @@ final class NativeLua implements Architecture {
                 if (runner.paused()) return new ExecutionResult.Sleep(0);
             }
             // Only restored or checkpointed workloads can still have work charged in advance.
-            if (debt > slice) {
-                debt -= slice;
+            if (debt >= slice) {
+                debt = Math.max(READY, debt - slice);
                 return new ExecutionResult.Sleep(0);
             }
+            if (debt == READY) debt = 0;
             if (sinceYield >= deadline + 10L * slice) throw new IllegalStateException("too long without yielding");
             if (failure != null) throw new IllegalStateException(failure);
             if (lua.status(1) != LuaState.YIELD) {
@@ -348,10 +351,6 @@ final class NativeLua implements Architecture {
                 case "slice" -> {
                     lua.setTop(1);
                     run = true;
-                    if (debt == slice) {
-                        debt = 0;
-                        return new ExecutionResult.Sleep(0);
-                    }
                 }
                 case "shutdown" -> { return new ExecutionResult.Shutdown(lua.toBoolean(3)); }
                 case "pull" -> {

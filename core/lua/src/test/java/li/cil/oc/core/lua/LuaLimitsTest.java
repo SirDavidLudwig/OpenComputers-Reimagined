@@ -449,6 +449,23 @@ class LuaLimitsTest {
     }
 
     @Test
+    void checkpointOnAnExactBudgetBoundaryPreservesCompletionTick() throws Exception {
+        nativeEngine = true;
+        String work = "local x=0; for i=1,150000 do x=x+1 end; assert(x==150000)";
+        try (var direct = boot(MachineHardware.DEFAULT, work);
+             var saved = boot(MachineHardware.DEFAULT, work)) {
+            int ticks = run(direct, 90);
+            assertEquals(STOPPED, direct.state());
+            assertEquals(8, run(saved, 8));
+            var image = saved.snapshot();
+            saved.stop();
+            saved.restore(image);
+            assertEquals(ticks, 8 + run(saved, 90));
+            assertEquals(STOPPED, saved.state());
+        }
+    }
+
+    @Test
     void nativeCheckpointPreservesPartialInstructionCounts() throws Exception {
         nativeEngine = true;
         temporaryDisk = UUID.randomUUID();
