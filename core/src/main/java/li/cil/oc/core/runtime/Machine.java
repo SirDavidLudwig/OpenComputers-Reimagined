@@ -27,7 +27,8 @@ public final class Machine implements CallContext, AutoCloseable {
     private final Architecture.Factory factory;
     private final ComponentNetwork.Node node;
     private final ComputerConfig config;
-    private final MachineHardware hardware;
+    private MachineHardware hardware;
+    private ComputerCase inventory;
     private final LinkedHashSet<Consumer<CallContext>> cleanups = new LinkedHashSet<>();
     private volatile ExecutionContext context;
     private Architecture engine;
@@ -46,6 +47,17 @@ public final class Machine implements CallContext, AutoCloseable {
         this.config = config;
         this.hardware = hardware;
         node = network.addComputer(computer, this);
+    }
+
+    /** Replace internal hardware as one edit. External screens and network cables remain connected. */
+    public void install(ComputerCase next) {
+        if (busy || engine != null || state == State.CLOSED)
+            throw new IllegalStateException("Power off before changing hardware");
+        node.replaceParts(inventory == null ? java.util.List.of() : inventory.nodes(), next.nodes());
+        inventory = next;
+        hardware = next.hardware();
+        state = State.STOPPED;
+        lastError = null;
     }
 
     public ComponentNetwork.Node node() { return node; }
@@ -114,6 +126,8 @@ public final class Machine implements CallContext, AutoCloseable {
             if (hardware.cpu() == MachineHardware.Cpu.NONE) throw new IllegalStateException("no CPU");
             checkComponents();
             if (hardware.memory().isEmpty()) throw new IllegalStateException("no RAM");
+            if (inventory != null && !inventory.parts().containsKey(ComputerCase.Slot.EEPROM))
+                throw new IllegalStateException("no EEPROM");
             if (!restoring && energy() < RUN_COST) throw new IllegalStateException("not enough energy");
             engine = Objects.requireNonNull(factory.open(context), "Architecture factory returned null");
             state = State.RUNNING;

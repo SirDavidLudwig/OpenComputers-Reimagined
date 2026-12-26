@@ -5,6 +5,7 @@ import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -108,6 +109,32 @@ public final class ComponentNetwork {
             if (other == this || nodes.get(other.address) != other) {
                 throw new IllegalArgumentException("Expected a different active node in this network");
             }
+        }
+
+        /** Validate all sockets before unplugging anything. Update discovery once for the whole edit. */
+        public void replaceParts(List<Node> old, List<Node> next) {
+            checkActive();
+            for (var part : next) {
+                checkPeer(part);
+                if (part.component == null || part.visibility == Visibility.NONE)
+                    throw new IllegalArgumentException("Expected an attached device");
+                for (var peer : part.neighbors) {
+                    if (peer != this && peer.caller != null)
+                        throw new IllegalStateException("Part already installed");
+                }
+            }
+            for (var part : old) {
+                neighbors.remove(part);
+                part.neighbors.remove(this);
+            }
+            for (var part : next) {
+                neighbors.add(part);
+                part.neighbors.add(this);
+            }
+            var affected = new ArrayList<Node>();
+            affected.add(this);
+            for (var part : old) if (nodes.get(part.address) == part) affected.add(part);
+            refresh(affected);
         }
 
         public boolean connect(Node other) {
