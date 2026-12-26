@@ -7,15 +7,16 @@ import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.device.BlockDevice;
 import li.cil.oc.core.device.DeviceImage;
 import li.cil.oc.core.device.DisplayTier;
-import li.cil.oc.core.device.Drive;
-import li.cil.oc.core.device.DrivePerformance;
+import li.cil.oc.core.runtime.ComputerCase;
+import li.cil.oc.core.runtime.ComputerCase.Kind;
+import li.cil.oc.core.runtime.ComputerCase.Part;
+import li.cil.oc.core.runtime.ComputerCase.Slot;
 import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.device.FloppyDisk;
 import li.cil.oc.core.device.GraphicsCard;
 import li.cil.oc.core.device.Keyboard;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.device.TextScreen;
-import li.cil.oc.core.device.VolumeManager;
 import li.cil.oc.core.device.WiredModem;
 import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.lua.OpenOS;
@@ -37,7 +38,9 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
@@ -69,7 +72,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int POWER = 0x80;
     private static final int MAX_IMAGE = 24 * CAPACITY;
     private MemoryFileSystem temporary;
-    private final ComponentNetwork.Node modemNode;
+    private static final int ASSEMBLED = 0x40;
+    private Hardware hardware;
+    private final ComponentNetwork.Node[] modems = new ComponentNetwork.Node[2];
+    private final ComponentNetwork.Node[] chips = new ComponentNetwork.Node[2];
+    private final TreeMap<Integer, HardDisk> drives = new TreeMap<>();
     static final int MAX_SCREENS = 8;
     private static final CallContext HOST = (name, args) -> false;
 
@@ -79,19 +86,15 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private final FileChannel lock;
     private final UUID id;
     private final Eeprom chip;
+    private Eeprom spare;
     private final MemoryFileSystem disk;
     private Floppy floppy;
-    private final Drive drive;
-    private final ByteBuffer medium;
-    private final DiskStore store;
-    private final VolumeManager volumes;
     private final ComputerRuntime runtime;
     private final Machine machine;
     private final Keyboard keyboard;
     private record Monitor(DisplayTier tier, TextScreen screen, ComponentNetwork.Node node) {}
     private final TreeMap<Integer, Monitor> screens = new TreeMap<>();
     private ComponentNetwork.Node gpuNode;
-    private DisplayTier gpuTier = DisplayTier.TWO;
     private double supply = 1;
     private long ticks;
     private long started;
@@ -105,31 +108,30 @@ final class Computer implements RuntimeHost, AutoCloseable {
     static Computer open(Path folder, boolean openOS) throws Exception {
         Files.createDirectories(folder);
         var lock = FileChannel.open(folder.resolve("computer.lock"), CREATE, WRITE);
-        var store = openOS ? new DiskStore(folder, CAPACITY) : null;
         try {
             try {
                 if (lock.tryLock() == null) throw new IOException("Computer is already open");
             } catch (OverlappingFileLockException e) {
                 throw new IOException("Computer is already open", e);
             }
-            return new Computer(folder.resolve("computer.bin"), lock, store);
+            return new Computer(folder.resolve("computer.bin"), lock, openOS);
         } catch (Exception | Error e) {
-            if (store != null) store.close();
             lock.close();
             throw e;
         }
     }
 
-    private Computer(Path file, FileChannel lock, DiskStore store) throws Exception {
+    private Computer(Path file, FileChannel lock, boolean openOS) throws Exception {
         this.file = file;
-        this.store = store;
-        this.openOS = store != null;
+        this.openOS = openOS;
         this.lock = lock;
         byte[] live = null;
         EnergyBuffer coldPower = null;
         boolean hasPages = false;
         Integer driveCrc = null;
-        int head = 0;
+        var checksums = new HashMap<Integer, Integer>();
+        var heads = new HashMap<Integer, Integer>();
+        hardware = Hardware.stock(2);
         String selection = "empty";
         Integer floppyCrc = null;
         int floppyHead = 0;
@@ -157,7 +159,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
             try (var in = new DataInputStream(new ByteArrayInputStream(saved, 0, saved.length - Integer.BYTES))) {
                 int version = in.readInt();
                 boolean hasPower = (version & POWER) != 0;
-                version &= ~POWER;
+                boolean assembled = (version & ASSEMBLED) != 0;
+                version &= ~(POWER | ASSEMBLED);
+                if (assembled && !hasPower) throw new IOException("Invalid case image");
                 if (hasPower && version != FORMAT && version != LIVE_GPU && version != OPEN_OS_MEDIA && version != LIVE_MEDIA_OS)
                     throw new IOException("Unknown powered computer image");
                 if (version < LEGACY || version > LIVE_MEDIA_OS) throw new IOException("Unknown computer image");
@@ -166,9 +170,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
                     throw new IOException("Save belongs to " + (openOS ? "the Lua console" : "OpenOS"));
                 }
                 id = new UUID(in.readLong(), in.readLong());
-                if (version >= OPEN_OS_DRIVE) driveCrc = in.readInt();
+                if (!assembled && version >= OPEN_OS_DRIVE) driveCrc = in.readInt();
                 boolean running = version >= LIVE && version != OPEN_OS_DRIVE && version != OPEN_OS_MEDIA;
-                if (running && version >= LIVE_DRIVE_HEAD_OS) head = in.readInt();
+                if (!assembled && running && version >= LIVE_DRIVE_HEAD_OS) heads.put(1, in.readInt());
                 boolean systemDisk = version < OPEN_OS_MEDIA || in.readBoolean();
                 if (version >= OPEN_OS_MEDIA) {
                     selection = in.readUTF();
@@ -180,7 +184,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 if (version >= SINGLE_SCREEN) {
                     try {
                         tiers.put(1, tier(in.readUnsignedByte()));
-                        gpuTier = tier(in.readUnsignedByte());
+                        int graphics = in.readUnsignedByte();
+                        if (!assembled || graphics != 0) tier(graphics);
+                        hardware = Hardware.stock(graphics);
                         if (version >= FORMAT) {
                             int extra = in.readUnsignedByte();
                             if (extra >= MAX_SCREENS) throw new IOException("Too many screens");
@@ -201,56 +207,70 @@ final class Computer implements RuntimeHost, AutoCloseable {
                     if (!validSetting(supply)) throw new IOException("Invalid power supply");
                     if (!running) coldPower = EnergyBuffer.read(in);
                 }
+                if (assembled) {
+                    int graphics = hardware.gpu();
+                    try {
+                        hardware = Hardware.parse(in.readUTF());
+                    } catch (IllegalArgumentException invalid) {
+                        throw new IOException("Invalid hardware", invalid);
+                    }
+                    if (graphics != hardware.gpu()) throw new IOException("Inconsistent GPU tier");
+                    spare = Eeprom.restore(DeviceImage.read(in, in.readInt(), 8192));
+                    if (openOS) for (int number : hardware.disks()) {
+                        checksums.put(number, in.readInt());
+                        if (running) heads.put(number, in.readInt());
+                    }
+                } else if (driveCrc != null) checksums.put(1, driveCrc);
                 int length = in.readInt();
                 if (length < 0 || length > 8192) throw new IOException("Invalid EEPROM size");
                 chip = Eeprom.restore(in.readNBytes(length));
                 if (systemDisk) {
                     var system = MemoryFileSystem.restore(CAPACITY,
                             running ? DeviceImage.read(in, in.readInt(), 8 * CAPACITY) : in.readAllBytes());
-                    disk = openOS && driveCrc == null ? OpenOS.upgrade(system) : system;
+                    disk = openOS && !assembled && driveCrc == null ? OpenOS.upgrade(system) : system;
                 } else disk = null;
                 if (running) live = in.readAllBytes();
                 else if (in.available() != 0) throw new IOException("Trailing computer data");
                 if (version < FORMAT) installConsole(true);
             }
         }
+        if (spare == null) {
+            spare = new Eeprom();
+            new Component<>(Eeprom.TYPE, spare).invoke("set", HOST, LuaArchitecture.diskFirmware());
+        }
         runtime = ComputerRuntime.builder(this).architecture("lua", this::architecture).build();
         machine = runtime.createMachine("lua", id);
         if (coldPower != null)
             machine.power().configure(coldPower.capacity(), coldPower.stored(), coldPower.unlimited());
-        attach(Eeprom.TYPE, chip);
+        chips[0] = part("eeprom", Eeprom.TYPE, chip);
+        chips[1] = part("eeprom-2", Eeprom.TYPE, spare);
         diskAddress = disk == null ? null : attach(MemoryFileSystem.TYPE, disk).address();
-        if (openOS) {
-            medium = store.load(driveCrc);
-            drive = new Drive(BlockDevice.wrap(medium), DrivePerformance.HDD_ONE);
-            var raw = attach(Drive.TYPE, drive);
-            volumes = new VolumeManager(runtime.network(), machine.node(), raw.address());
-            attach(VolumeManager.TYPE, volumes);
-        } else {
-            medium = null;
-            drive = null;
-            volumes = null;
-        }
         tiers.forEach(this::installScreen);
-        gpuNode = attach(GraphicsCard.TYPE, new GraphicsCard(gpuTier));
+        gpuNode = graphics(hardware.gpu());
         var keys = node("keyboard");
         keyboard = new Keyboard(keys);
         keys.attach(new Component<>(Keyboard.TYPE, keyboard), NEIGHBORS);
-        modemNode = node("modem");
-        modemNode.attach(new Component<>(WiredModem.TYPE, new WiredModem(modemNode)), NEIGHBORS);
+        for (int i = 0; i < modems.length; i++) {
+            var modem = runtime.network().addNode(address(i == 0 ? "modem" : "modem-2"), NETWORK);
+            modem.attach(new Component<>(WiredModem.TYPE, new WiredModem(modem)), NEIGHBORS);
+            modems[i] = modem;
+        }
         try {
             floppy = insert(selection, floppyCrc, floppyHead);
+            if (openOS) for (int number : hardware.disks())
+                openDrive(number, checksums.get(number), heads.getOrDefault(number, 0));
+            install(hardware);
             if (saved == null) saveDevices();
             if (live == null) power("start");
             else {
-                if (openOS) drive.restoreHeadPosition(head);
-                restoreLive(new DataInputStream(new ByteArrayInputStream(live)), hasPages, driveCrc != null);
+                restoreLive(new DataInputStream(new ByteArrayInputStream(live)), hasPages, !checksums.isEmpty());
             }
         } catch (Exception | Error e) {
             machine.close();
             if (floppy != null) floppy.close();
-            if (openOS) volumes.close();
+            drives.values().forEach(HardDisk::close);
             if (live != null) throw new IOException("Cannot restore live computer", e);
+            if (e instanceof IllegalArgumentException) throw new IOException("Invalid hardware", e);
             throw e;
         }
     }
@@ -271,7 +291,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         if (selection.equals("empty")) return null;
         if (selection.equals("installer")) {
             var installer = OpenOS.installer();
-            var node = node("installer");
+            var node = runtime.network().addNode(address("installer"), NETWORK);
             node.attach(installer, NEIGHBORS);
             return new Floppy(node, installer.device(), null, null, null);
         }
@@ -281,7 +301,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
             var buffer = store.load(crc);
             var data = new FloppyDisk(BlockDevice.wrap(buffer));
             data.restoreHeadPosition(head);
-            var node = node(data.address());
+            var node = runtime.network().addNode(data.address(), NETWORK);
             node.attach(new Component<>(MemoryFileSystem.TYPE, data.filesystem()), NEIGHBORS);
             return new Floppy(node, data.filesystem(), store, buffer, data);
         } catch (Exception | Error failure) {
@@ -295,15 +315,19 @@ final class Computer implements RuntimeHost, AutoCloseable {
             throw new IllegalArgumentException("Invalid floppy disk");
         if (running()) throw new IllegalStateException("Power off before changing media");
         if (selection.equals(floppy())) return;
+        if (!selection.equals("empty") && Slot.FLOPPY.limit(hardware.tier()) == 0)
+            throw new IllegalArgumentException("No floppy slot");
         saveDevices();
         var old = floppy;
         try {
             floppy = insert(selection, null, 0);
-            if (selection.equals("installer")) selectInstaller();
+            install(hardware);
+            if (selection.equals("installer") && hardware.chip() != 0) selectInstaller();
             else saveDevices();
         } catch (Exception failure) {
             if (floppy != old && floppy != null) floppy.close();
             floppy = old;
+            install(hardware);
             if (failure instanceof IOException io) throw io;
             throw new IOException("Cannot change floppy disk", failure);
         }
@@ -312,7 +336,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     // Upgrade only known stock firmware on explicit installer insertion.
     private void selectInstaller() throws Exception {
-        var rom = new Component<>(Eeprom.TYPE, chip);
+        var rom = new Component<>(Eeprom.TYPE, hardware.chip() == 1 ? chip : spare);
         var code = (byte[]) rom.invoke("get", HOST)[0];
         var data = (byte[]) rom.invoke("getData", HOST)[0];
         var bios = LuaArchitecture.diskFirmware();
@@ -335,9 +359,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
     }
 
     private LuaArchitecture architecture(ExecutionContext context) throws Exception {
+        if (hardware.gpu() == 0) throw new IllegalStateException("no GPU");
         started = ticks;
         if (!openOS) return new LuaArchitecture(context);
-        machine.onShutdown(caller -> volumes.close());
+        machine.onShutdown(caller -> drives.values().forEach(d -> d.volumes().close()));
         // Keep the shell on the panel with the keyboard, independent of Lua table order.
         if (temporary == null) {
             machine.node().invoke(gpuNode.address(), "bind", screenAddress(1).toString());
@@ -395,9 +420,86 @@ final class Computer implements RuntimeHost, AutoCloseable {
         return monitor;
     }
 
+    String hardware() { return hardware.encode(); }
+
+    private <T> ComponentNetwork.Node part(String name, ComponentType<T> type, T device) {
+        var node = runtime.network().addNode(address(name), NETWORK);
+        node.attach(new Component<>(type, device), NEIGHBORS);
+        return node;
+    }
+
+    private ComponentNetwork.Node graphics(int level) {
+        return part("gpu", GraphicsCard.TYPE, new GraphicsCard(tier(Math.max(1, level))));
+    }
+
+    private void openDrive(int number, Integer checksum, int head) throws IOException {
+        String suffix = number == 1 ? "" : "-" + number;
+        drives.put(number, HardDisk.open(file.getParent(), number, checksum, head, runtime.network(),
+                machine.node(), address("drive" + suffix), address("storage" + suffix)));
+    }
+
+    private ComputerCase inventory(Hardware parts) {
+        var slots = new EnumMap<Slot, Part>(Slot.class);
+        if (parts.chip() != 0) slots.put(Slot.EEPROM, new Part(Kind.EEPROM, 1, chips[parts.chip()-1]));
+        if (parts.gpu() != 0) slots.put(Slot.CARD1, new Part(Kind.CARD, parts.gpu(), gpuNode));
+        if (parts.modems() > 0) slots.put(Slot.CARD2, new Part(Kind.CARD, 1, modems[0]));
+        if (parts.modems() > 1) slots.put(Slot.CARD3, new Part(Kind.CARD, 1, modems[1]));
+        if (floppy != null) slots.put(Slot.FLOPPY, new Part(Kind.FLOPPY, 1, floppy.node));
+        if (openOS) {
+            for (int number : parts.disks()) {
+                var slot = number == parts.bay1() ? Slot.DRIVE1 : Slot.DRIVE2;
+                slots.put(slot, new Part(Kind.DRIVE, number, drives.get(number).raw()));
+            }
+        } else if (parts.bay1() != 1 || parts.bay2() != 0) {
+            throw new IllegalArgumentException("The basic console uses its system disk");
+        }
+        return new ComputerCase(parts.tier(), parts.cpu(), parts.first(), parts.second(), slots);
+    }
+
+    private void install(Hardware next) {
+        var layout = inventory(next);
+        if (hardware.gpu() != next.gpu()) {
+            gpuNode.remove();
+            gpuNode = graphics(next.gpu());
+            layout = inventory(next);
+        }
+        machine.install(layout);
+        drives.forEach((number, disk) -> {
+            if (number == next.bay1() || number == next.bay2()) machine.node().connect(disk.storage());
+            else machine.node().disconnect(disk.storage());
+        });
+        hardware = next;
+    }
+
+    void configure(String value) throws IOException {
+        if (running()) throw new IllegalStateException("Power off before changing hardware");
+        var next = Hardware.parse(value);
+        var previous = hardware;
+        if (next.equals(previous)) return;
+        saveDevices();
+        var before = saved;
+        try {
+            if (openOS) for (int n : next.disks()) if (!drives.containsKey(n)) openDrive(n, null, 0);
+            install(next);
+            saveDevices();
+            saveError = "";
+        } catch (IOException failure) {
+            if (saved == before && hardware != previous) install(previous);
+            throw failure;
+        } finally {
+            drives.entrySet().removeIf(entry -> {
+                int n = entry.getKey();
+                if (n == hardware.bay1() || n == hardware.bay2()) return false;
+                entry.getValue().close();
+                return true;
+            });
+        }
+    }
+
+
     int screenTier() { return screenTier(1); }
     int screenTier(int slot) { return monitor(slot).tier().ordinal() + 1; }
-    int gpuTier() { return gpuTier.ordinal() + 1; }
+    int gpuTier() { return hardware.gpu(); }
     TextScreen screen() { return screen(1); }
     TextScreen screen(int slot) { return monitor(slot).screen(); }
     UUID screenAddress(int slot) { return monitor(slot).node().address(); }
@@ -440,19 +542,16 @@ final class Computer implements RuntimeHost, AutoCloseable {
     void display(int slot, int monitor, int graphics) {
         var current = monitor(slot);
         var nextScreen = tier(monitor);
-        var nextGpu = tier(graphics);
-        if (current.tier() == nextScreen && gpuTier == nextGpu) return;
+        tier(graphics);
+        if (graphics > Slot.CARD1.limit(hardware.tier())) throw new IllegalArgumentException("GPU exceeds case tier");
+        if (current.tier() == nextScreen && gpuTier() == graphics) return;
         boolean restart = running();
         machine.stop();
         if (current.tier() != nextScreen) {
             current.node().remove();
             installScreen(slot, nextScreen);
         }
-        if (gpuTier != nextGpu) {
-            gpuNode.remove();
-            gpuTier = nextGpu;
-            gpuNode = attach(GraphicsCard.TYPE, new GraphicsCard(gpuTier));
-        }
+        if (gpuTier() != graphics) install(hardware.graphics(graphics));
         checkpoint();
         if (restart) machine.start();
     }
@@ -565,7 +664,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private void writeLive(DataOutputStream out) throws IOException {
         out.writeLong(ticks - started);
         if (openOS) {
-            volumes.writeMounts(out);
+            for (var disk : drives.values()) disk.volumes().writeMounts(out);
             var tmp = temporary.snapshot();
             out.writeInt(tmp.length);
             out.write(tmp);
@@ -577,7 +676,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         if (floppy != null) floppy.files.writeHandles(machine, out);
         if (openOS) {
             temporary.writeHandles(machine, out);
-            volumes.writeHandles(machine, out);
+            for (var disk : drives.values()) disk.volumes().writeHandles(machine, out);
         }
         for (var monitor : screens.values()) monitor.screen().write(out);
         try {
@@ -586,32 +685,36 @@ final class Computer implements RuntimeHost, AutoCloseable {
         } catch (Exception e) {
             throw new IOException("Cannot read GPU binding", e);
         }
-        var ports = ((WiredModem)machine.device(modemNode.address())).openPorts(machine);
-        out.writeInt(ports.length);
-        for (int port : ports) out.writeInt(port);
+        for (int i = 0; i < hardware.modems(); i++) {
+            var ports = ((WiredModem) machine.device(modems[i].address())).openPorts(machine);
+            out.writeInt(ports.length);
+            for (int port : ports) out.writeInt(port);
+        }
         ((GraphicsCard)machine.device(gpuNode.address())).writePages(out);
     }
 
     private void restoreLive(DataInputStream in, boolean hasPages, boolean hasDrive) throws Exception {
         long elapsed = in.readLong();
         if (elapsed < 0) throw new IOException("Invalid uptime");
-        if (hasDrive) volumes.readMounts(in);
+        if (hasDrive) for (var disk : drives.values()) disk.volumes().readMounts(in);
         if (openOS) temporary = MemoryFileSystem.restore(256 * 1024, DeviceImage.read(in, in.readInt(), 2 * CAPACITY));
         machine.restore(DeviceImage.read(in, in.readInt(), MAX_IMAGE));
         started = ticks - elapsed;
         if (disk != null) disk.readHandles(machine, in);
         if (floppy != null) floppy.files.readHandles(machine, in);
         if (openOS) temporary.readHandles(machine, in);
-        if (hasDrive) volumes.readHandles(machine, in);
+        if (hasDrive) for (var disk : drives.values()) disk.volumes().readHandles(machine, in);
         for (var monitor : screens.values()) monitor.screen().read(in);
         var screen = in.readUTF();
         if (!screen.isEmpty() && !Boolean.TRUE.equals(machine.node().invoke(gpuNode.address(), "bind", screen, false)[0]))
             throw new IOException("Invalid GPU binding");
-        int ports = in.readInt();
-        if (ports < 0 || ports > 16) throw new IOException("Invalid port count");
-        for (int i = 0; i < ports; i++) {
-            if (!Boolean.TRUE.equals(machine.node().invoke(modemNode.address(), "open", in.readInt())[0]))
-                throw new IOException("Invalid modem port");
+        for (int slot = 0; slot < hardware.modems(); slot++) {
+            int ports = in.readInt();
+            if (ports < 0 || ports > 16) throw new IOException("Invalid port count");
+            for (int i = 0; i < ports; i++) {
+                if (!Boolean.TRUE.equals(machine.node().invoke(modems[slot].address(), "open", in.readInt())[0]))
+                    throw new IOException("Invalid modem port");
+            }
         }
         if (hasPages) ((GraphicsCard)machine.device(gpuNode.address())).readPages(machine, in);
         if (in.available() != 0) throw new IOException("Trailing computer data");
@@ -622,14 +725,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var crc = new CRC32();
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
         boolean live = running() && LuaArchitecture.supportsSnapshots();
-        if (openOS) drive.flush();
-        out.writeInt(POWER | (openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT)));
+        out.writeInt(ASSEMBLED | POWER | (openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT)));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
         DiskStore data = floppy == null ? null : floppy.store;
         if (openOS) {
-            out.writeInt(DiskStore.checksum(medium));
-            if (live) out.writeInt(drive.headPosition());
             out.writeBoolean(disk != null);
             out.writeUTF(floppy());
             if (data != null) {
@@ -647,6 +747,19 @@ final class Computer implements RuntimeHost, AutoCloseable {
         }
         out.writeDouble(supply);
         if (!live) machine.power().write(out);
+        out.writeUTF(hardware.encode());
+        byte[] extra = spare.snapshot();
+        out.writeInt(extra.length);
+        out.write(extra);
+        var media = new ArrayList<DiskStore>();
+        if (openOS) for (int n : hardware.disks()) {
+            var disk = drives.get(n);
+            disk.drive().flush();
+            out.writeInt(DiskStore.checksum(disk.medium()));
+            if (live) out.writeInt(disk.drive().headPosition());
+            media.add(disk.store());
+        }
+        if (data != null) media.add(data);
         byte[] firmware = chip.snapshot();
         out.writeInt(firmware.length);
         out.write(firmware);
@@ -659,21 +772,27 @@ final class Computer implements RuntimeHost, AutoCloseable {
         out.writeInt((int) crc.getValue());
         byte[] image = bytes.toByteArray();
         if (image.length > MAX_IMAGE) throw new IOException("Oversized computer image");
-        if (Arrays.equals(saved, image) && (!openOS || !store.needsCompaction())
-                && (data == null || !data.needsCompaction())) return;
-        if (openOS) store.stage(medium);
+        if (Arrays.equals(saved, image) && media.stream().noneMatch(DiskStore::needsCompaction)) return;
+        if (openOS) for (int n : hardware.disks()) {
+            var disk = drives.get(n);
+            disk.store().stage(disk.medium());
+        }
         if (data != null) data.stage(floppy.medium);
         Path temp = Files.createTempFile(file.getParent(), "computer-", ".tmp");
         try {
             Files.write(temp, image);
             Files.move(temp, file, ATOMIC_MOVE, REPLACE_EXISTING);
             saved = null;
-            // Both stores must know that their pending versions belong to a published save.
-            try {
-                if (openOS) store.commit();
-            } finally {
-                if (data != null) data.commit();
+            // Every pending version belongs to the published checkpoint, even if a sibling fails.
+            IOException failed = null;
+            for (var store : media) {
+                try { store.commit(); }
+                catch (IOException e) {
+                    if (failed == null) failed = e;
+                    else failed.addSuppressed(e);
+                }
             }
+            if (failed != null) throw failed;
             saved = image;
         } finally {
             Files.deleteIfExists(temp);
@@ -688,9 +807,12 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     @Override
     public void close() throws IOException {
-        try (lock; store; var media = floppy) {
+        try (lock; var media = floppy) {
             try { saveDevices(); }
-            finally { machine.close(); }
+            finally {
+                machine.close();
+                drives.values().forEach(HardDisk::close);
+            }
         }
     }
 }
