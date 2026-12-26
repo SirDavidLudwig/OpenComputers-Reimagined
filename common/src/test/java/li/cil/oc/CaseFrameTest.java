@@ -18,6 +18,8 @@ class CaseFrameTest {
         assertEquals(160, copy.viewportWidth());
         assertEquals(screen.cell(160, 50), copy.cell(160, 50));
         assertNull(CaseFrame.decode(Arrays.copyOf(frame, 15)));
+        assertNull(CaseFrame.decode(frame, DisplayTier.ONE));
+        assertNull(CaseFrame.decode(Arrays.copyOf(frame, frame.length + 1)));
     }
 
     @Test void poweredDownCaseCarriesOnlyBoundedDiagnostics() {

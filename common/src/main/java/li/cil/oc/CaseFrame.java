@@ -30,23 +30,30 @@ record CaseFrame(int menu, String error) implements CustomPacketPayload {
     }
 
     static byte[] encode(TextScreen screen) {
+        return screen != null && screen.isOn() ? snapshot(screen) : new byte[0];
+    }
+
+    static byte[] snapshot(TextScreen screen) {
         var bytes = new ByteArrayOutputStream();
-        if (screen != null && screen.isOn()) {
-            try {
-                screen.write(new DataOutputStream(bytes));
-            } catch (IOException impossible) {
-                throw new UncheckedIOException(impossible);
-            }
+        try {
+            screen.write(new DataOutputStream(bytes));
+        } catch (IOException impossible) {
+            throw new UncheckedIOException(impossible);
         }
         return bytes.toByteArray();
     }
 
     static TextScreen decode(byte[] data) {
+        return decode(data, DisplayTier.THREE);
+    }
+
+    static TextScreen decode(byte[] data, DisplayTier tier) {
         if (data.length == 0) return null;
-        var copy = new TextScreen(DisplayTier.THREE);
+        var copy = new TextScreen(tier);
         try {
-            copy.read(new DataInputStream(new ByteArrayInputStream(data)));
-            return copy;
+            var input = new DataInputStream(new ByteArrayInputStream(data));
+            copy.read(input);
+            return input.available() == 0 ? copy : null;
         } catch (IOException invalid) {
             return null;
         }

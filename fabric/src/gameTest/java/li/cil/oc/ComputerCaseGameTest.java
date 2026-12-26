@@ -1,6 +1,8 @@
 package li.cil.oc;
 
 import li.cil.oc.config.OCConfig;
+import li.cil.oc.core.component.Component;
+import li.cil.oc.core.device.DisplayTier;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.runtime.Machine;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -287,6 +289,76 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void saveDarkScreen(GameTestHelper test) throws Exception {
+        var screen = ((TerminalMenu) terminal(test, POS, near(test), 1)).screen;
+        screen.display = new TextScreen(DisplayTier.ONE);
+        new Component<>(TextScreen.TYPE, screen.display)
+                .invoke("turnOff", (name, args) -> false);
+        var registries = test.getLevel().registryAccess();
+        var copy = (ScreenEntity) BlockEntity.loadStatic(screen.getBlockPos(), screen.getBlockState(),
+                screen.saveWithFullMetadata(registries), registries);
+        test.assertTrue(copy.display != null && !copy.display.isOn(), "Lost powered-off screen buffer");
+        test.assertTrue(copy.getUpdateTag(registries).getByteArray("display").orElseThrow().length == 0,
+                "Powered-off buffer leaked to the client");
+        test.succeed();
+    }
+
+    @GameTest
+    public void reconnectScreen(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var player = near(test);
+        equip(menu(pc, player));
+        var pos = POS.above();
+        var terminal = (TerminalMenu) terminal(test, pos, player, 2);
+        keyboard(test, pos.above());
+        pc.toggle();
+        await(test, pc, "OpenOS", 400);
+        var level = test.getLevel();
+        var registries = level.registryAccess();
+        var data = terminal.screen.saveWithFullMetadata(registries);
+        terminal.screen.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, data));
+        command(terminal, player, "echo retained");
+        await(test, pc, "\nretained\n", 100);
+        var before = text(pc);
+
+        // A second case makes ownership ambiguous without breaking the screen.
+        place(test, pos.east(), "computer_case");
+        for (int i = 0; i < 10; i++) step(pc);
+        test.assertTrue(pc.screen() == null && !terminal.clickMenuButton(player, 321), "Detached screen accepted input");
+        var frame = terminal.screen.getUpdateTag(test.getLevel().registryAccess()).getByteArray("display").orElseThrow();
+        var detached = CaseFrame.decode(frame);
+        test.assertTrue(detached != null && text(detached).equals(before), "Disconnect erased the visible frame");
+        test.destroyBlock(pos.east());
+        for (int i = 0; i < 40; i++) step(pc);
+        test.assertTrue(text(pc).equals(before), "Reconnecting the same screen erased the terminal");
+        command(terminal, player, "echo resumed");
+        await(test, pc, "\nresumed\n", 100);
+        test.assertTrue(text(pc).contains("\nretained\n"), "New output overwrote the old terminal");
+
+        // The screen's chunk can reload while the computer is still running.
+        place(test, pos.east(), "computer_case");
+        for (int i = 0; i < 10; i++) step(pc);
+        var absolute = terminal.screen.getBlockPos();
+        var saved = terminal.screen.saveWithFullMetadata(registries);
+        level.removeBlockEntity(absolute);
+        var panel = (ScreenEntity) BlockEntity.loadStatic(absolute, level.getBlockState(absolute), saved, registries);
+        level.setBlockEntity(panel);
+        var restored = CaseFrame.decode(panel.getUpdateTag(registries).getByteArray("display").orElseThrow());
+        test.assertTrue(restored != null && text(restored).contains("\nresumed\n"), "Detached screen lost its saved frame");
+        test.destroyBlock(pos.east());
+        for (int i = 0; i < 40; i++) step(pc);
+        test.assertTrue(text(pc).contains("\nresumed\n"), "Reattach erased the reloaded screen");
+
+        test.destroyBlock(pos);
+        for (int i = 0; i < 10; i++) step(pc);
+        terminal(test, pos, player, 2);
+        for (int i = 0; i < 40; i++) step(pc);
+        test.assertTrue(pc.screen() != null && text(pc).isBlank(), "Replacement inherited the old terminal");
+        pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
     public void separateScreens(GameTestHelper test) {
         var player = near(test);
         var pc = place(test, POS, "computer_case_3");
@@ -314,7 +386,7 @@ public class ComputerCaseGameTest {
         place(test, POS.above(2), "computer_case");
         test.assertFalse(primary.clickMenuButton(player, 321), "Shared screen routed input to wrong case");
         for (int i = 0; i < 5; i++) step(pc);
-        test.assertTrue(primary.screen.display == null && extra.screen.display != null, "Ambiguous screen still connected");
+        test.assertTrue(extra.screen.display != null && pc.screen() == extra.screen.display, "Ambiguous screen still connected");
         test.destroyBlock(POS.above(2));
         for (int i = 0; i < 5; i++) step(pc);
         test.assertTrue(primary.clickMenuButton(player, 321), "Screen did not reconnect");

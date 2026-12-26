@@ -8,6 +8,7 @@ import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.device.Keyboard;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.network.ComponentNetwork.Node;
+import li.cil.oc.core.runtime.Machine;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
@@ -64,12 +65,14 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
         // Structure copies can carry the address of an already connected screen.
         if (computer.machine.node().canReach(address)) {
             address = UUID.randomUUID();
+            display = null;
             setChanged();
         }
         panel = computer.neighbor(address);
         session = computer;
         revision = -1;
-        display = new TextScreen(((ScreenBlock) getBlockState().getBlock()).tier);
+        if (display == null || display.showingError())
+            display = new TextScreen(((ScreenBlock) getBlockState().getBlock()).tier);
         var methods = new HashMap<>(TextScreen.TYPE.methods());
         methods.put("getKeyboards", new Callback<>("Attached keyboard addresses", 16, Callback.Access.METHOD,
                 (device, caller, args) -> new Object[]{keyboards.values().stream()
@@ -86,7 +89,9 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
         panel.remove();
         panel = null;
         session = null;
-        if (!display.showingError()) display = null;
+        // A network disconnect leaves the physical screen intact. Shutdown clears it unless it crashed.
+        if (computer.machine.state() == Machine.State.CLOSED && !display.showingError()) display = null;
+        if (!isRemoved()) level.blockEntityChanged(worldPosition);
         sync();
     }
 
@@ -128,6 +133,7 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
         var next = CaseFrame.encode(display);
         if (Arrays.equals(frame, next)) return;
         frame = next;
+        level.blockEntityChanged(worldPosition);
         level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
     }
 
@@ -143,6 +149,8 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
 
     @Override protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
+        // Reloading block data must not replace the buffer or address attached to a live GPU.
+        if (session != null) return;
         address = input.read("address", UUIDUtil.CODEC).orElse(address);
         input.read("display", Codec.BYTE_BUFFER).ifPresent(this::receive);
     }
@@ -150,12 +158,17 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
     private void receive(ByteBuffer buffer) {
         var bytes = new byte[buffer.remaining()];
         buffer.get(bytes);
-        display = CaseFrame.decode(bytes);
+        display = CaseFrame.decode(bytes, ((ScreenBlock) getBlockState().getBlock()).tier);
+        frame = display != null && display.isOn() ? bytes : new byte[0];
     }
 
     @Override protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
         output.store("address", UUIDUtil.CODEC, address);
+        // The panel can unload independently of its case, even with the switch off.
+        if (session != null) session.machine.awaitExecution();
+        if (display != null && !display.showingError())
+            output.store("display", Codec.BYTE_BUFFER, ByteBuffer.wrap(CaseFrame.snapshot(display)));
     }
 
     @Override public net.minecraft.network.chat.Component getDisplayName() { return getBlockState().getBlock().getName(); }
