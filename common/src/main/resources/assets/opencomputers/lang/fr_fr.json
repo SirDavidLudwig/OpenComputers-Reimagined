@@ -26,5 +26,8 @@
   "item.opencomputers.microcontroller_case_creative": "Boitier de microcontrôleur (Créatif)",
   "item.opencomputers.drone_case_1": "Boîtier de drone (Niveau 1)",
   "item.opencomputers.drone_case_2": "Boîtier de drone (Niveau 2)",
-  "item.opencomputers.drone_case_creative": "Boîtier de drone (Créatif)"
+  "item.opencomputers.drone_case_creative": "Boîtier de drone (Créatif)",
+  "container.opencomputers.case": "Ordinateur",
+  "gui.opencomputers.start": "Allumer",
+  "gui.opencomputers.stop": "Éteindre"
 }

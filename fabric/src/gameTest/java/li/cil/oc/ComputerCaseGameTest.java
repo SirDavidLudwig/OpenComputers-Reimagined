@@ -90,6 +90,25 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void originalCaseLayout(GameTestHelper test) {
+        var player = near(test);
+        String[] cases = {"computer_case", "computer_case_2", "computer_case_3", "computer_case_creative"};
+        int[][] positions = {{120,16}, {120,34}, {120,52}, {98,16}, {98,34}, {98,52},
+                {142,16}, {142,34}, {48,34}, {142,52}, {8,84}};
+        for (int tier = 1; tier <= cases.length; tier++) {
+            var menu = menu(place(test, POS, cases[tier - 1]), player);
+            for (int i = 0; i < positions.length; i++) {
+                var slot = menu.getSlot(i);
+                test.assertTrue(slot.x == positions[i][0] && slot.y == positions[i][1], "Misplaced slot " + i);
+                int minimum = (i == 5 || i == 9) ? 3 : i == 7 ? 2 : 1;
+                test.assertTrue(slot.isActive() == (tier >= minimum), "Slot " + i + " in case " + tier);
+            }
+            test.assertTrue(menu.getSlot(45).x == 152 && menu.getSlot(45).y == 142, "Misaligned hotbar");
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void restrictedSlotsAndRemoval(GameTestHelper test) {
         var pc = place(test, POS, "computer_case_2");
         var player = near(test);

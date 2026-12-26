@@ -1,103 +1,190 @@
 package li.cil.oc;
 
 import dev.architectury.registry.client.gui.MenuScreenRegistry;
+import li.cil.oc.core.device.DisplayTier;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
+import net.minecraft.network.chat.Style;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.MenuType;
 
 import static com.mojang.blaze3d.platform.InputConstants.*;
+import static net.minecraft.client.gui.GuiPipeline.TEXTURED;
 
 final class CaseScreen extends AbstractContainerScreen<CaseMenu> {
-    private static final String[] LABELS = {"cpu", "ram", "ram", "card", "card", "card", "hdd", "hdd", "eeprom", "floppy"};
+    private static final Identifier BACKGROUND = texture("gui/background");
+    private static final Identifier BOARD = texture("gui/computer");
+    private static final Identifier SLOT = texture("gui/slot");
+    private static final Identifier BORDER = Identifier.fromNamespaceAndPath(OpenComputers.MOD_ID, "borders");
+    private static final Style TERMINAL = Style.EMPTY.withFont(new FontDescription.Resource(
+            Identifier.fromNamespaceAndPath(OpenComputers.MOD_ID, "terminal")));
+    private static final Identifier[] TIERS = {texture("icons/tier0"), texture("icons/tier1"), texture("icons/tier2")};
+
+    private int columns = DisplayTier.TWO.width;
+    private int rows = DisplayTier.TWO.height;
     private boolean terminal;
-    private Button power;
+    private IconButton power, run;
+
+    private static Identifier texture(String name) {
+        return Identifier.fromNamespaceAndPath(OpenComputers.MOD_ID, "textures/" + name + ".png");
+    }
 
     static void register(MenuType<CaseMenu> type) {
         MenuScreenRegistry.registerScreenFactory(type, CaseScreen::new);
     }
 
     CaseScreen(CaseMenu menu, Inventory inventory, Component title) {
-        super(menu, inventory, title, 208, 204);
+        super(menu, inventory, title);
+        inventoryLabelY = 72;
     }
 
     private static Component label(String name) { return Component.translatable("gui.opencomputers." + name); }
     private void send(int id) { minecraft.gameMode.handleInventoryButtonClick(menu.containerId, id); }
 
+    private static final class IconButton extends Button {
+        private final Identifier sheet;
+        private boolean toggled;
+
+        IconButton(int x, int y, Component name, Identifier sheet, OnPress action) {
+            super(x, y, 18, 18, name, action, DEFAULT_NARRATION);
+            this.sheet = sheet;
+        }
+
+        @Override protected void extractContents(GuiGraphicsExtractor g) {
+            g.blit(TEXTURED, sheet, getX(), getY(), toggled ? 18 : 0, isHovered() || isFocused() ? 18 : 0, 18, 18, 36, 36);
+        }
+    }
+
     @Override protected void init() {
         super.init();
-        power = addRenderableWidget(Button.builder(label(menu.powered() ? "stop" : "start"), button -> send(0))
-                .bounds(leftPos + 23, topPos + 82, 79, 18).build());
-        addRenderableWidget(Button.builder(label("terminal"), button -> {
-            terminal = true;
-            send(1);
-        }).bounds(leftPos + 106, topPos + 82, 79, 18).build());
+        power = addRenderableWidget(new IconButton(leftPos + 70, topPos + 33, label("start"),
+                texture("gui/button_power"), button -> send(0)));
+        run = addRenderableWidget(new IconButton(leftPos + 24, topPos + 33, label("terminal"),
+                texture("gui/button_run"), button -> {
+                    terminal = true;
+                    send(1);
+                }));
+        run.setTooltip(Tooltip.create(label("terminal").copy().append("\n").append(label("back"))));
+        updatePower();
+    }
+
+    private void updatePower() {
+        boolean on = menu.powered();
+        power.toggled = on;
+        power.setMessage(label(on ? "stop" : "start"));
+        power.setTooltip(Tooltip.create(power.getMessage()));
+        run.setVisible(on);
+        if (!on && terminal) {
+            terminal = false;
+            send(2);
+        }
     }
 
     @Override protected void containerTick() {
-        power.setMessage(label(menu.powered() ? "stop" : "start"));
+        if (power.toggled != menu.powered()) updatePower();
     }
 
     @Override public void extractBackground(GuiGraphicsExtractor g) {
         super.extractBackground(g);
-        if (terminal) {
-            g.fill(0, 0, width, height, 0xff07090a);
-            return;
-        }
+        if (terminal) return;
         g.pose().pushMatrix();
         g.pose().translate(leftPos, topPos);
-        g.fill(0, 0, imageWidth, imageHeight, 0xff101518);
-        g.fill(1, 1, imageWidth - 1, imageHeight - 1, 0xff485158);
-        g.fill(2, 2, imageWidth - 2, imageHeight - 2, 0xff242a30);
-        for (var slot : menu.slots) {
+        g.blit(TEXTURED, BACKGROUND, 0, 0, 0, 0, imageWidth, imageHeight, 256, 256);
+        g.blit(TEXTURED, BOARD, 0, 0, 0, 0, imageWidth, imageHeight, 256, 256);
+        for (var socket : CaseSocket.values()) {
+            var slot = menu.getSlot(socket.ordinal());
             if (!slot.isActive()) continue;
-            int x = slot.x, y = slot.y;
-            g.fill(x - 1, y - 1, x + 17, y + 17, 0xff596269);
-            g.fill(x, y, x + 16, y + 16, 0xff101418);
+            g.blit(TEXTURED, SLOT, slot.x - 1, slot.y - 1, 0, 0, 18, 18, 18, 18);
+            if (slot.hasItem()) continue;
+            if (socket != CaseSocket.EEPROM)
+                g.blit(TEXTURED, TIERS[Math.min(3, socket.limit(menu.tier)) - 1], slot.x, slot.y, 0, 0, 16, 16, 16, 16);
+            g.blit(TEXTURED, socket.icon, slot.x, slot.y, 0, 0, 16, 16, 16, 16);
         }
         g.pose().popMatrix();
     }
 
     @Override protected void extractLabels(GuiGraphicsExtractor g) {
-        g.text(font, title, 10, 6, 0xfff5f5f5, false);
-        g.fill(190, 7, 197, 13, menu.powered() ? 0xff64e59a : 0xff768186);
-        for (var socket : CaseSocket.values()) {
-            int i = socket.ordinal();
-            var slot = menu.getSlot(i);
-            if (!slot.isActive()) continue;
-            var name = label(LABELS[i]).getString();
-            if (i < 8) name += " " + socket.limit(menu.tier);
-            g.text(font, name, slot.x + 8 - font.width(name) / 2, slot.y - 10, 0xffced8dd, false);
+        super.extractLabels(g);
+        if (menu.error.isEmpty()) return;
+        var message = Component.literal(menu.error);
+        var lines = font.split(message, 78);
+        for (int i = 0; i < Math.min(2, lines.size()); i++)
+            g.text(font, lines.get(i), 8, 53 + 9 * i, 0xff981910, false);
+        if (lines.size() > 2 && isHovering(8, 53, 78, 18, g.mouseX(), g.mouseY()))
+            g.setTooltipForNextFrame(message, g.mouseX(), g.mouseY());
+    }
+
+    private void highlightMatches(GuiGraphicsExtractor g) {
+        var hovered = getHoveredSlot();
+        if (hovered == null || !menu.getCarried().isEmpty()) return;
+        var source = hovered.slot();
+        if (!source.isActive()) return;
+        if (!(source.container instanceof Inventory) && !source.hasItem()) {
+            var socket = CaseSocket.values()[source.index];
+            g.setTooltipForNextFrame(label(socket.label), g.mouseX(), g.mouseY());
         }
-        if (menu.error.isEmpty()) g.text(font, playerInventoryTitle, 24, 107, 0xffced8dd, false);
-        else g.text(font, font.plainSubstrByWidth(menu.error, 190), 9, 107, 0xffff9882, false);
+        for (var slot : menu.slots) {
+            if (slot.container == source.container || !slot.isActive()) continue;
+            var part = slot.container instanceof Inventory ? source : slot;
+            var item = part == source ? slot : source;
+            if (item.hasItem() && part.mayPlace(item.getItem())) {
+                int x = leftPos + slot.x, y = topPos + slot.y;
+                g.fill(x, y, x + 16, y + 16, 0x80ffffff);
+            }
+        }
     }
 
     @Override public void extractRenderState(GuiGraphicsExtractor g) {
         if (!terminal) {
             super.extractRenderState(g);
+            highlightMatches(g);
             return;
         }
-        g.text(font, label("back"), 5, height - 11, 0xffa0acb0, false);
-        if (!menu.error.isEmpty()) g.text(font, menu.error, 5, 5, 0xffff9882, false);
+        drawTerminal(g);
+    }
+
+    private void drawTerminal(GuiGraphicsExtractor g) {
         var screen = menu.display;
+        // A powered-down monitor has no frame data. Keep its bezel at the last resolution.
+        if (screen != null) {
+            columns = screen.viewportWidth();
+            rows = screen.viewportHeight();
+        }
+        // The original 8x16 hex glyphs render at half size, with a seven-pixel bezel and one-pixel inset.
+        int w = columns * 4, h = rows * 8;
+        float scale = Math.min(1, Math.min((width - 16f) / w, (height - 16f) / h));
+        int innerWidth = (int) (w * scale), innerHeight = (int) (h * scale);
+        int left = (width - innerWidth) / 2, top = (height - innerHeight) / 2;
+        g.blitSprite(TEXTURED, BORDER, left - 8, top - 8, innerWidth + 16, innerHeight + 16);
         if (screen == null) return;
-        int w = screen.viewportWidth() * 6, h = screen.viewportHeight() * 10;
-        float scale = Math.min((width - 8f) / w, (height - 20f) / h);
         g.pose().pushMatrix();
-        g.pose().translate((width - w * scale) / 2, (height - 12 - h * scale) / 2);
+        g.pose().translate(left, top);
         g.pose().scale(scale);
-        for (int y = 0; y < h; y += 10) {
-            for (int x = 0; x < w; x += 6) {
-                var cell = screen.cell(x / 6 + 1, y / 10 + 1);
-                g.fill(x, y, x + 6, y + 10, 0xff000000 | cell.background());
-                if (cell.codePoint() != ' ') g.text(font, Character.toString(cell.codePoint()), x, y + 1,
-                        0xff000000 | cell.foreground(), false);
+        for (int y = 0; y < h; y += 8) {
+            for (int x = 0; x < w; x += 4) {
+                var cell = screen.cell(x / 4 + 1, y / 8 + 1);
+                if (cell.background() != 0) g.fill(x, y, x + 4, y + 8, 0xff000000 | cell.background());
+                if (cell.codePoint() == ' ') continue;
+                var glyph = FormattedCharSequence.codepoint(cell.codePoint(), TERMINAL);
+                int pixels = font.width(glyph) - 1;
+                if (pixels > 4) {
+                    g.pose().pushMatrix();
+                    g.pose().translate(x, y);
+                    g.pose().scale(4f / pixels, 1);
+                    g.text(font, glyph, 0, 0, 0xff000000 | cell.foreground(), false);
+                    g.pose().popMatrix();
+                } else {
+                    g.text(font, glyph, x, y, 0xff000000 | cell.foreground(), false);
+                }
             }
         }
         g.pose().popMatrix();

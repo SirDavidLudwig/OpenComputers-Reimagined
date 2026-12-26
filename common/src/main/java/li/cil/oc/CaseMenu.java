@@ -34,15 +34,14 @@ final class CaseMenu extends AbstractContainerMenu {
         var parts = computer == null ? new SimpleContainer(PARTS) : computer.parts;
         addDataSlot(power);
         for (var socket : CaseSocket.values()) {
-            int i = socket.ordinal();
-            addSlot(new Slot(parts, i, 21 + i % 5 * 38, 29 + i / 5 * 32, Slot.Section.CONTAINER) {
+            addSlot(new Slot(parts, socket.ordinal(), socket.x, socket.y, Slot.Section.CONTAINER) {
                 @Override public boolean isActive() { return socket.limit(tier) > 0; }
                 @Override public boolean mayPlace(ItemStack stack) { return !powered() && socket.accepts(stack, tier); }
                 @Override public boolean mayPickup(Player player) { return !powered() && stillValid(player); }
                 @Override public int getMaxStackSize() { return 1; }
             });
         }
-        addStandardInventorySlots(inventory, 24, 120);
+        addStandardInventorySlots(inventory, 8, 84);
     }
 
     boolean powered() { return computer == null ? power.get() != 0 : computer.powered(); }

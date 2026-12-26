@@ -28,5 +28,8 @@
   "item.opencomputers.microcontroller_case_creative": "Carcasa de Microcontrolador (Creativo)",
   "item.opencomputers.drone_case_1": "Carcasa de Dron (Nivel 1)",
   "item.opencomputers.drone_case_2": "Carcasa de Dron (Nivel 2)",
-  "item.opencomputers.drone_case_creative": "Carcasa de Dron (Creativo)"
+  "item.opencomputers.drone_case_creative": "Carcasa de Dron (Creativo)",
+  "container.opencomputers.case": "Computador",
+  "gui.opencomputers.start": "Encender",
+  "gui.opencomputers.stop": "Apagar"
 }

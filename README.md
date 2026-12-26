@@ -6,14 +6,14 @@ An Architectury mod for Minecraft Java Edition 26.4.1 on Fabric and NeoForge. Mi
 
 Start with a **Tier 3 Computer Case** or a **Creative Computer Case**. Both have a floppy slot for the installer. Find the parts in the **OpenComputers** creative tab or craft the survival versions.
 
-1. Place the case and use it with an empty main hand. The number beside a socket is its maximum tier. Each RAM tier covers two sizes.
+1. Place the case and use it with an empty main hand. Hover over a part to highlight compatible sockets. Roman numerals on empty sockets show their maximum tier. Each RAM tier covers two sizes.
 2. Install a **Tier 2 CPU**, two **512 KiB** memory modules, a **Tier 2 graphics card**, an **EEPROM (Lua BIOS)**, a **1 MiB hard drive** and the **OpenOS Installer**. An optional wired network card fits a second card slot.
-3. Select **Power on**, then **Terminal**. At the `/home #` prompt, type `install` and press Enter. Wait for **Installation complete!** before turning off the computer.
-4. Press Esc to return to the case. Select **Power off**, remove the installer and power on again. Open the terminal and run `echo hello > note`. Power cycle the computer and run `cat note` to check persistence.
+3. Click the green power switch next to the EEPROM. When the computer starts, click the triangular **Terminal** button on the left. At the `/home #` prompt, type `install` and press Enter. Wait for **Installation complete!** before turning off the computer.
+4. Press Esc to return to the case. Click the power switch to turn the computer off, remove the installer and power on again. Open the terminal and run `echo hello > note`. Power cycle the computer and run `cat note` to check persistence.
 
-Sneak and use the case with an empty hand to toggle power directly. Turn off the computer to change parts. A missing part or failed boot shows a diagnostic below the buttons. Older empty cases need hardware to start. Tier 1 and 2 cases can boot an installed drive of a compatible tier. Mining a case drops its installed parts separately. A placed case gets a new address.
+Sneak and use the case with an empty hand to toggle power directly. Turn off the computer to change parts. The case displays any boot error near the power switch. Older empty cases need hardware to start. Tier 1 and 2 cases can boot an installed drive of a compatible tier. Mining a case drops its installed parts separately. A placed case gets a new address.
 
-The server supplies a built-in screen and keyboard. The GPU controls resolution and color depth. Each case has a private component network and unlimited power. External screen blocks, cables between cases and connections to power mods are still pending. Unloading stops the machine. A lit case cold-boots when loaded again, so save your work before leaving.
+The case and terminal use the original 1.16.5 textures and Unscii font ([credits](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). The server supplies a built-in screen and keyboard. The GPU controls resolution and color depth. Each case has a private component network and unlimited power. External screen blocks, cables between cases and connections to power mods are still pending. Unloading stops the machine. A lit case cold-boots when loaded again, so save your work before leaving.
 
 Hard drives and writable floppies use sparse files in `<world>/opencomputers/`. Back up this directory with the world. Disk items carry the media ID, so copying an item refers to the same disk. Only one running case can open it at a time. A missing or damaged disk prevents startup. The BIOS, its boot preference and any firmware changes travel on the EEPROM item. The installer is read-only and has a separate recipe that uses a disk platter to avoid consuming a writable floppy.
 

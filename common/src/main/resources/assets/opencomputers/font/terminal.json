@@ -1,0 +1,13 @@
+{
+  "providers": [
+    {
+      "type": "unihex",
+      "hex_file": "opencomputers:font/terminal.zip",
+      "size_overrides": [
+        {"from": " ", "to": "ÿ", "left": 0, "right": 7},
+        {"from": "─", "to": "▟", "left": 0, "right": 7}
+      ]
+    },
+    {"type": "reference", "id": "minecraft:default"}
+  ]
+}

@@ -3,10 +3,16 @@ package li.cil.oc;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.BlockHitResult;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
 
 public class CaseClientTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext context) {
@@ -22,11 +28,20 @@ public class CaseClientTest implements FabricClientGameTest {
                 level.setBlockAndUpdate(pos, state);
                 state.useWithoutItem(level, player, new BlockHitResult(player.position(), Direction.WEST, pos, false));
                 if (!(player.containerMenu instanceof CaseMenu)) throw new AssertionError("No case menu");
-                ComputerCaseGameTest.equip(player.containerMenu);
+            });
+            context.waitFor(mc -> mc.gui.screen() instanceof CaseScreen);
+            checkInventory(context, world);
+            world.getServer().runOnServer(server -> {
+                var menu = connection.getServerPlayer().containerMenu;
+                menu.getSlot(10).remove(1);
+                ComputerCaseGameTest.equip(menu);
             });
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && menu.getSlot(9).hasItem());
             context.takeScreenshot("case");
             context.clickScreenButton("gui.opencomputers.start");
+            context.waitFor(mc -> mc.gui.screen() instanceof CaseScreen screen && screen.children().stream()
+                    .filter(Button.class::isInstance).map(Button.class::cast).filter(Button::isVisible).count() == 2);
+            context.takeScreenshot("running-case");
             context.clickScreenButton("gui.opencomputers.terminal");
             awaitText(context, "/home #");
             context.getInput().typeChars("echo 1235");
@@ -35,10 +50,76 @@ public class CaseClientTest implements FabricClientGameTest {
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             awaitText(context, "12345\n/home #");
             context.takeScreenshot("terminal");
+            context.getInput().typeChars("lua");
+            context.getInput().pressKey(InputConstants.KEY_RETURN);
+            awaitText(context, "lua>");
+            context.getInput().typeChars("component.screen.turnOff()");
+            context.getInput().pressKey(InputConstants.KEY_RETURN);
+            context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && menu.display == null);
+            var image = screenshot(context, "blank-screen");
+            if ((image.getRGB(image.getWidth() / 2, image.getHeight() / 2) & 0xffffff) != 0)
+                throw new AssertionError("Switching off the monitor must leave a black screen");
             context.getInput().pressKey(InputConstants.KEY_ESCAPE);
             context.clickScreenButton("gui.opencomputers.stop");
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && !menu.powered());
         }
+    }
+
+    private static void checkInventory(ClientGameTestContext context, TestSingleplayerContext world) {
+        var connection = world.getConnection();
+        context.runOnClient(mc -> {
+            var screen = (CaseScreen) mc.gui.screen();
+            var power = screen.children().stream().filter(Button.class::isInstance)
+                    .map(Button.class::cast).filter(Button::isVisible).toList();
+            if (power.size() != 1 || power.getFirst().getWidth() != 18 || power.getFirst().getHeight() != 18
+                    || power.getFirst().getX() != (screen.width - 176) / 2 + 70
+                    || power.getFirst().getY() != (screen.height - 166) / 2 + 33)
+                throw new AssertionError("Expected the original 18px power switch beside the EEPROM");
+        });
+        context.waitTicks(5); // Let the first status packet arrive before simulating a long error.
+        var empty = screenshot(context, "empty-case");
+        // Long diagnostics must fit to the left of the motherboard.
+        context.runOnClient(mc -> ((CaseMenu) mc.player.containerMenu).error = "Disk or EEPROM unavailable");
+        var error = screenshot(context, "error");
+        context.runOnClient(mc -> ((CaseMenu) mc.player.containerMenu).error = "");
+        var scale = context.computeOnClient(mc -> mc.getWindow().getGuiScale());
+        int left = (empty.getWidth() / scale - 176) / 2;
+        int top = (empty.getHeight() / scale - 166) / 2;
+        boolean diagnostic = false;
+        for (int y = 52; y < 70; y++) {
+            for (int x = 8; x < 160; x++) {
+                int px = (left + x) * scale, py = (top + y) * scale;
+                if (empty.getRGB(px, py) == error.getRGB(px, py)) continue;
+                if (x >= 93) throw new AssertionError("Error overlaps board");
+                diagnostic = true;
+            }
+        }
+        if (!diagnostic) throw new AssertionError("Missing boot error");
+
+        world.getServer().runOnServer(server -> connection.getServerPlayer().containerMenu.getSlot(10).set(
+                BuiltInRegistries.ITEM.getValue(Identifier.parse("opencomputers:ram_4")).getDefaultInstance()));
+        context.waitFor(mc -> mc.player.containerMenu.getSlot(10).hasItem());
+        var cursor = context.computeOnClient(mc -> {
+            var window = mc.getWindow();
+            var gui = mc.gui.screen();
+            return new double[]{(left + 16.0) * window.getScreenWidth() / gui.width,
+                    (top + 92.0) * window.getScreenHeight() / gui.height};
+        });
+        context.getInput().setCursorPos(cursor[0], cursor[1]);
+        var highlighted = screenshot(context, "matching");
+        context.getInput().setCursorPos(0, 0);
+        int x = (left + 122) * scale;
+        for (int y : new int[]{18, 36, 54}) {
+            int py = (top + y) * scale;
+            boolean changed = empty.getRGB(x, py) != highlighted.getRGB(x, py);
+            if (changed != (y != 18)) throw new AssertionError("Expected just the two RAM slots to highlight");
+        }
+    }
+
+    private static BufferedImage screenshot(ClientGameTestContext context, String name) {
+        try {
+            return ImageIO.read(context.takeScreenshot(name).toFile());
+        } catch (IOException e) { throw new AssertionError(e); }
     }
 
     private static void awaitText(ClientGameTestContext context, String expected) {

@@ -27,5 +27,8 @@
   "item.opencomputers.microcontroller_case_creative": "微控制器外殼 (Creative)",
   "item.opencomputers.drone_case_1": "無人機外殼 (1級)",
   "item.opencomputers.drone_case_2": "無人機外殼 (2級)",
-  "item.opencomputers.drone_case_creative": "無人機外殼 (創造模式)"
+  "item.opencomputers.drone_case_creative": "無人機外殼 (創造模式)",
+  "container.opencomputers.case": "電腦",
+  "gui.opencomputers.start": "開啟",
+  "gui.opencomputers.stop": "關閉"
 }

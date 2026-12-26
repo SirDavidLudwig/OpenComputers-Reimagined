@@ -28,5 +28,8 @@
   "item.opencomputers.microcontroller_case_creative": "Mikrocontroller-Gehäuse (Kreativ)",
   "item.opencomputers.drone_case_1": "Drohnengehäuse (Stufe 1)",
   "item.opencomputers.drone_case_2": "Drohnengehäuse (Stufe 2)",
-  "item.opencomputers.drone_case_creative": "Drohnengehäuse (Kreativ)"
+  "item.opencomputers.drone_case_creative": "Drohnengehäuse (Kreativ)",
+  "container.opencomputers.case": "Computer",
+  "gui.opencomputers.start": "Einschalten",
+  "gui.opencomputers.stop": "Ausschalten"
 }

@@ -14,5 +14,8 @@
   "item.opencomputers.disk_platter": "Disco",
   "item.opencomputers.button_group": "Grupo de Botões",
   "item.opencomputers.arrow_keys": "Setas",
-  "item.opencomputers.numeric_keypad": "Teclado Numérico"
+  "item.opencomputers.numeric_keypad": "Teclado Numérico",
+  "container.opencomputers.case": "Computador",
+  "gui.opencomputers.start": "Ligar",
+  "gui.opencomputers.stop": "Desligar"
 }

@@ -28,5 +28,8 @@
   "item.opencomputers.microcontroller_case_creative": "Mikroişlemci Kasası (Yaratıcı)",
   "item.opencomputers.drone_case_1": "Drone Kasası (1. Seviye)",
   "item.opencomputers.drone_case_2": "Drone Kasası (2. Seviye)",
-  "item.opencomputers.drone_case_creative": "Drone Kasası (3. Seviye)"
+  "item.opencomputers.drone_case_creative": "Drone Kasası (3. Seviye)",
+  "container.opencomputers.case": "Bilgisayar",
+  "gui.opencomputers.start": "Aç",
+  "gui.opencomputers.stop": "Kapat"
 }

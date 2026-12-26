@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
+import javax.imageio.ImageIO;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +24,40 @@ class ComputerCaseResourcesTest {
         var names = json("assets/opencomputers/lang/en_us");
         for (var label : "cpu ram card hdd eeprom floppy start stop terminal back".split(" "))
             assertTrue(names.has("gui.opencomputers." + label), label);
+    }
+
+    @Test
+    void originalInventorySheetsAndOverlaysHaveTheExpectedSize() throws IOException {
+        for (var panel : new String[]{"background", "computer"}) sheet("gui/" + panel, 256);
+        for (var button : new String[]{"button_power", "button_run"}) sheet("gui/" + button, 36);
+        sheet("gui/slot", 18);
+        sheet("gui/sprites/borders", 16);
+        for (var icon : "cpu memory card hdd floppy eeprom tier0 tier1 tier2".split(" "))
+            sheet("icons/" + icon, 16);
+        assertEquals("Computer", json("assets/opencomputers/lang/en_us").get("container.opencomputers.case").getAsString());
+    }
+
+    private void sheet(String name, int size) throws IOException {
+        try (var input = getClass().getResourceAsStream("/assets/opencomputers/textures/" + name + ".png")) {
+            assertNotNull(input, name);
+            var image = ImageIO.read(input);
+            assertEquals(size, image.getWidth(), name);
+            assertEquals(size, image.getHeight(), name);
+        }
+    }
+
+    @Test
+    void terminalUsesTheOpenComputersHexFont() throws IOException {
+        var font = json("assets/opencomputers/font/terminal");
+        var hex = font.getAsJsonArray("providers").get(0).getAsJsonObject();
+        assertEquals("unihex", hex.get("type").getAsString());
+        var path = hex.get("hex_file").getAsString().replace("opencomputers:", "/assets/opencomputers/");
+        try (var zip = new java.util.zip.ZipInputStream(getClass().getResourceAsStream(path))) {
+            assertEquals("font.hex", zip.getNextEntry().getName());
+            var glyphs = new String(zip.readAllBytes(), StandardCharsets.US_ASCII);
+            assertTrue(glyphs.contains("0041:0000183C6666667E6666666666000000"));
+            assertTrue(glyphs.contains("2500:00000000000000FFFF00000000000000"));
+        }
     }
 
     @Test

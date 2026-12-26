@@ -28,5 +28,8 @@
   "item.opencomputers.microcontroller_case_creative": "Корпус микроконтроллера (Креатив)",
   "item.opencomputers.drone_case_1": "Корпус дрона (1-ый уровень)",
   "item.opencomputers.drone_case_2": "Корпус дрона (2-ой уровень)",
-  "item.opencomputers.drone_case_creative": "Корпус дрона (Креатив)"
+  "item.opencomputers.drone_case_creative": "Корпус дрона (Креатив)",
+  "container.opencomputers.case": "Компьютер",
+  "gui.opencomputers.start": "Включить",
+  "gui.opencomputers.stop": "Выключить"
 }

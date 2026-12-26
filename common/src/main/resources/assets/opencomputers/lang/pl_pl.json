@@ -28,5 +28,8 @@
   "item.opencomputers.microcontroller_case_creative": "Obudowa mikrokontrolera (Kreatywna)",
   "item.opencomputers.drone_case_1": "Obudowa drona (poziom 1)",
   "item.opencomputers.drone_case_2": "Obudowa drona (poziom 2)",
-  "item.opencomputers.drone_case_creative": "Obudowa drona (Kreatywna)"
+  "item.opencomputers.drone_case_creative": "Obudowa drona (Kreatywna)",
+  "container.opencomputers.case": "Komputer",
+  "gui.opencomputers.start": "Włącz",
+  "gui.opencomputers.stop": "Wyłącz"
 }

@@ -54,7 +54,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     boolean powered() { return getBlockState().getValue(LIT); }
     boolean toggle() { return level.setBlockAndUpdate(worldPosition, getBlockState().cycle(LIT)); }
 
-    @Override public Component getDisplayName() { return getBlockState().getBlock().getName(); }
+    @Override public Component getDisplayName() { return Component.translatable("container.opencomputers.case"); }
     @Override public AbstractContainerMenu createMenu(int id, Inventory inventory, Player player) {
         return new CaseMenu(id, inventory, tier(), this);
     }

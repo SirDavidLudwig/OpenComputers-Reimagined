@@ -18,5 +18,8 @@
   "item.opencomputers.numeric_keypad": "Tastierino Numerico",
   "item.opencomputers.tablet_case_1": "Custodia Tablet (Livello 1)",
   "item.opencomputers.tablet_case_2": "Custodia Tablet (Livello 2)",
-  "item.opencomputers.tablet_case_creative": "Custodia Tablet (Creativo)"
+  "item.opencomputers.tablet_case_creative": "Custodia Tablet (Creativo)",
+  "container.opencomputers.case": "Computer",
+  "gui.opencomputers.start": "Accendi",
+  "gui.opencomputers.stop": "Spegni"
 }

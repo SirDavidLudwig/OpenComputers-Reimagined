@@ -2,18 +2,33 @@ package li.cil.oc;
 
 import li.cil.oc.core.runtime.ComputerCase.Kind;
 import li.cil.oc.core.runtime.ComputerCase.Slot;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 
 enum CaseSocket {
-    CPU(null, null), RAM1(null, null), RAM2(null, null),
-    CARD1(Slot.CARD1, Kind.CARD), CARD2(Slot.CARD2, Kind.CARD), CARD3(Slot.CARD3, Kind.CARD),
-    HDD1(Slot.DRIVE1, Kind.DRIVE), HDD2(Slot.DRIVE2, Kind.DRIVE),
-    EEPROM(Slot.EEPROM, Kind.EEPROM), FLOPPY(Slot.FLOPPY, Kind.FLOPPY);
+    // Slot order is also the on-disk inventory format.
+    CPU(null, null, "cpu", 120, 16),
+    RAM1(null, null, "memory", 120, 34),
+    RAM2(null, null, "memory", 120, 52),
+    CARD1(Slot.CARD1, Kind.CARD, "card", 98, 16),
+    CARD2(Slot.CARD2, Kind.CARD, "card", 98, 34),
+    CARD3(Slot.CARD3, Kind.CARD, "card", 98, 52),
+    HDD1(Slot.DRIVE1, Kind.DRIVE, "hdd", 142, 16),
+    HDD2(Slot.DRIVE2, Kind.DRIVE, "hdd", 142, 34),
+    EEPROM(Slot.EEPROM, Kind.EEPROM, "eeprom", 48, 34),
+    FLOPPY(Slot.FLOPPY, Kind.FLOPPY, "floppy", 142, 52);
 
+    final Identifier icon;
+    final String label;
+    final int x, y;
     final Slot slot;
     final Kind kind;
 
-    CaseSocket(Slot slot, Kind kind) {
+    CaseSocket(Slot slot, Kind kind, String icon, int x, int y) {
+        this.icon = Identifier.fromNamespaceAndPath(OpenComputers.MOD_ID, "textures/icons/" + icon + ".png");
+        this.label = icon.equals("memory") ? "ram" : icon;
+        this.x = x;
+        this.y = y;
         this.slot = slot;
         this.kind = kind;
     }
