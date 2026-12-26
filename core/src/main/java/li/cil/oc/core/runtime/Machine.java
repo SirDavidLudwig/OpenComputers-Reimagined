@@ -50,6 +50,16 @@ public final class Machine implements CallContext, AutoCloseable {
     private Object retry;
     private int deviceBills;
     private volatile boolean powerLost;
+    // A single worker owns the devices. Each host samples these counters at its own rate.
+    private volatile long driveAccesses, floppyAccesses;
+
+    public long driveAccesses() { return driveAccesses; }
+    public long floppyAccesses() { return floppyAccesses; }
+
+    @Override public void diskAccess(boolean floppy) {
+        if (floppy) floppyAccesses++;
+        else driveAccesses++;
+    }
 
     Machine(RuntimeHost host, String name, Architecture.Factory factory, ComponentNetwork network,
             UUID computer, ComputerConfig config, MachineHardware hardware) {

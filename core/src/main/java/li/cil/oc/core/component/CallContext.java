@@ -12,6 +12,9 @@ public interface CallContext {
     /** Direct-call units available each tick, before any calls have been made. */
     default double callBudget() { return 1; }
 
+    /** A guest operation reached physical media. May run on the machine worker. */
+    default void diskAccess(boolean floppy) {}
+
     /** Delay the caller after this operation. Queued signals cannot shorten the wait. */
     default void pause(int ticks) {}
 

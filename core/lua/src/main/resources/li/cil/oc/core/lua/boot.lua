@@ -46,6 +46,8 @@ end
 component.invoke = function(address, method, ...)
   return checked(yield("invoke", address, method, ...))
 end
+local invoke, address = component.invoke, computer.address
+computer.beep = function(...) return invoke(address(), "beep", ...) end
 component.type = function(address) return component.list()[address] end
 component.proxy = function(address)
   local proxy = {address = address, type = assert(component.type(address), "no such component")}

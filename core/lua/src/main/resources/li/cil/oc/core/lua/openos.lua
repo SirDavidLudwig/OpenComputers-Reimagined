@@ -11,7 +11,6 @@ end
 function computer.getProgramLocations() return {} end
 function computer.addUser() return nil, "user management unavailable" end
 function computer.removeUser() return false end
-function computer.beep() return false end
 local devices = computer.devices
 computer.devices = nil
 -- Eris can reorder hash keys while lshw is suspended between rows.

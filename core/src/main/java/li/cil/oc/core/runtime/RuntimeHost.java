@@ -11,6 +11,9 @@ public interface RuntimeHost {
 
     default boolean paused() { return false; }
 
+    /** Play a speaker request on the host thread. */
+    default void beep(UUID computer, Beep sound) {}
+
     /** Current world time in ticks. This clock may jump when the host changes the time. */
     long worldTime();
 

@@ -109,6 +109,7 @@ public final class Drive {
         long ticks = (long) performance.accessTicks() + transferTicks;
         if (Math.abs(first % tracks - head) > 128) ticks += performance.seekTicks();
         head = last % tracks;
+        caller.diskAccess(performance == DrivePerformance.FLOPPY);
         if (ticks > 0) caller.pause((int) Math.min(Integer.MAX_VALUE, ticks));
     }
 

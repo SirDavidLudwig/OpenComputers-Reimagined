@@ -143,6 +143,16 @@ public final class ExecutionContext implements CallContext {
             completed = null;
             return result;
         }
+        if (computer.equals(address) && method.equals("beep")) {
+            checkOpen();
+            if (!hostCall) return null;
+            var arguments = new Arguments(args);
+            var sound = Beep.parse(arguments);
+            host.beep(computer, sound);
+            if (args.length != 1 || args[0] == null || args[0] instanceof Number)
+                pause(Math.ceilDiv(sound.milliseconds(), 50));
+            return new Object[0];
+        }
         var callback = type(address).methods().get(method);
         if (callback == null) throw new NoSuchMethodException(method);
         if (!hostCall) {

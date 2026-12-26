@@ -9,6 +9,7 @@ import li.cil.oc.core.device.WiredModem;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.network.Visibility;
 import li.cil.oc.core.runtime.Architecture;
+import li.cil.oc.core.runtime.Beep;
 import li.cil.oc.core.runtime.ComputerRuntime;
 import li.cil.oc.core.runtime.ExecutionContext;
 import li.cil.oc.core.runtime.Machine;
@@ -30,7 +31,9 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(60)
 class LuaArchitectureTest {
     private UUID temporaryDisk;
+    private final java.util.List<Beep> tones = new java.util.ArrayList<>();
     private final RuntimeHost host = new RuntimeHost() {
+        public void beep(UUID computer, Beep sound) { tones.add(sound); }
         public long worldTime() { return 42; }
         public Optional<byte[]> load(UUID id, String name) { return Optional.empty(); }
         public void save(UUID id, String name, byte[] bytes) { fail(); }
@@ -85,6 +88,39 @@ class LuaArchitectureTest {
     private void runUntil(Machine.State expected) {
         for (int i = 0; i < 100 && machine.state() != expected && machine.state() != CRASHED; i++) machine.tick();
         assertEquals(expected, machine.state(), () -> String.valueOf(machine.lastError()));
+    }
+
+    @Test
+    void speakerUsesTheHostClockAndRejectsInvalidTones() throws Exception {
+        temporaryDisk = UUID.randomUUID();
+        boot("""
+                for _, bad in ipairs({19, 2001, 0/0, "x", string.rep(".", 33)}) do
+                  assert(not pcall(computer.beep, bad))
+                end
+                local before = computer.uptime()
+                computer.beep(880, 0.25)
+                assert(computer.uptime() - before >= 0.25)
+                computer.beep()
+                computer.beep(".-")
+                computer.beep(20, -1)
+                """);
+        runUntil(STOPPED);
+        assertEquals(java.util.List.of(new Beep(880, 250, "."), new Beep(440, 100, "."),
+                new Beep(1000, 200, ".-"), new Beep(20, 50, ".")), tones);
+    }
+
+    @Test
+    void firmwareCanUseTheSpeakerAndResumeWithoutReplayingIt() throws Exception {
+        boot("computer.beep(2000, 99); component.proxy(...).setData('done')");
+        runUntil(SLEEPING);
+        byte[] saved = machine.snapshot();
+        machine.stop();
+        machine.restore(saved);
+        for (int i=0; i<90; i++) machine.tick();
+        assertEquals(SLEEPING, machine.state());
+        runUntil(STOPPED);
+        assertEquals(java.util.List.of(new Beep(2000, 5000, ".")), tones);
+        assertArrayEquals("done".getBytes(UTF_8), (byte[]) chip.invoke("getData", machine)[0]);
     }
 
     @Test

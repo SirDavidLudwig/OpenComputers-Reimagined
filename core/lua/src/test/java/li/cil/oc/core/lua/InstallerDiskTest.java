@@ -1,12 +1,41 @@
 package li.cil.oc.core.lua;
 
 import li.cil.oc.core.component.CallContext;
-import li.cil.oc.core.device.DrivePerformance;
+import li.cil.oc.core.component.Component;
+import li.cil.oc.core.device.*;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class InstallerDiskTest {
+    @Test
+    void onlyGuestTransfersSignalTheCorrectDisk() throws Exception {
+        var activity = new java.util.ArrayList<Boolean>();
+        CallContext caller = new CallContext() {
+            public boolean signal(String name, Object... args) { return false; }
+            public void diskAccess(boolean floppy) { activity.add(floppy); }
+        };
+        var installer = OpenOS.installer();
+        var handle = installer.invoke("open", caller, "init.lua", "r")[0];
+        installer.invoke("read", caller, handle, 0);
+        installer.invoke("write", caller, handle, "denied");
+        assertTrue(activity.isEmpty());
+        installer.invoke("read", caller, handle, 5);
+        assertEquals(java.util.List.of(true), activity);
+
+        var media = new FloppyDisk(BlockDevice.wrap(java.nio.ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        var data = new Component<>(MemoryFileSystem.TYPE, media.filesystem());
+        data.invoke("write", caller, data.invoke("open", caller, "file", "w")[0], "a");
+        data.invoke("read", caller, data.invoke("open", caller, "file", "r")[0], 1);
+        media.flush();
+        var drive = new Component<>(Drive.TYPE, new Drive(32));
+        drive.invoke("writeByte", caller, 1, 10);
+        drive.invoke("readSector", caller, 1);
+        assertThrows(IllegalArgumentException.class, () -> drive.invoke("readSector", caller, 0));
+        drive.device().image();
+        assertEquals(java.util.List.of(true, true, true, false, false), activity);
+    }
+
     @Test
     void installerFitsOnOneFloppyAndRejectsEveryMutation() throws Exception {
         var fs = OpenOS.installer();

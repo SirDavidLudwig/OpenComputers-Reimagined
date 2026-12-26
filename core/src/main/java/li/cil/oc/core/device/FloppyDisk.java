@@ -26,7 +26,11 @@ public final class FloppyDisk {
         for (String name : List.of("read", "seek")) {
             var method = methods.get(name);
             methods.put(name, new Callback<>(method.doc(), DrivePerformance.FLOPPY.fileReads(),
-                    method.access(), method.handler()));
+                    method.access(), (d,c,a) -> {
+                        var result = method.handler().call(d,c,a);
+                        if (name.equals("read") && result[0] instanceof byte[]) c.diskAccess(true);
+                        return result;
+                    }));
         }
         var open = methods.get("open");
         methods.put("open", new Callback<>("Open for reading", open.directLimit(), open.access(), (d,c,a) -> {
