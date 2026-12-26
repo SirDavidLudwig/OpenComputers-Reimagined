@@ -3,6 +3,7 @@ package li.cil.oc.core.device;
 import li.cil.oc.core.component.Arguments;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
+import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 
 import java.io.DataInputStream;
@@ -16,7 +17,7 @@ import java.util.UUID;
 
 import static java.util.Map.entry;
 
-public final class GraphicsCard implements Callback.DirectCost {
+public final class GraphicsCard implements Callback.DirectCost, Component.DeviceInfo {
     private static final Callback<GraphicsCard> RESOLUTION =
             operation("Current dimensions", (g,s,a) -> new Object[]{s.width, s.height});
 
@@ -107,6 +108,19 @@ public final class GraphicsCard implements Callback.DirectCost {
     }
 
     private DisplayTier memoryTier() { return tier == null ? DisplayTier.THREE : tier; }
+
+    @Override
+    public Map<String, String> deviceInfo() {
+        var rates = new java.util.StringJoiner("/");
+        for (var name : List.of("setBackground", "setForeground", "setPaletteColor", "set", "copy", "fill")) {
+            rates.add(Integer.toString(20 * TYPE.methods().get(name).deviceLimit().applyAsInt(this)));
+        }
+        return Map.of("class", "display", "description", "Graphics controller",
+                "vendor", "MightyPirates GmbH & Co. KG",
+                "product", tier == null ? "True color GPU" : "MPG" + (tier.ordinal() + 1) + "000 GTZ",
+                "capacity", Integer.toString(memoryTier().width * memoryTier().height),
+                "width", Integer.toString(tier == null ? 24 : tier.depth), "clock", rates.toString());
+    }
 
     private int capacity() {
         var t = memoryTier();

@@ -7,6 +7,10 @@ public final class Component<T> {
     private final ComponentType<T> type;
     private final T device;
 
+    public interface DeviceInfo {
+        java.util.Map<String, String> deviceInfo();
+    }
+
     public Component(ComponentType<T> type, T device) {
         this.device = Objects.requireNonNull(device);
         if (type.methods().values().stream().anyMatch(callback -> callback.deviceLimit() != null)) {

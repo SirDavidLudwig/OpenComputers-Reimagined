@@ -12,8 +12,8 @@ function computer.getProgramLocations() return {} end
 function computer.addUser() return nil, "user management unavailable" end
 function computer.removeUser() return false end
 function computer.beep() return false end
-local processor = computer.processor
-computer.processor = nil
+local devices = computer.devices
+computer.devices = nil
 -- Eris can reorder hash keys while lshw is suspended between rows.
 local function devicePairs(devices)
   local keys, index = {}, 0
@@ -25,11 +25,7 @@ local function devicePairs(devices)
   end
 end
 function computer.getDeviceInfo()
-  local devices = {[computer.address()] = processor()}
-  for id, kind in component.list() do
-    devices[id] = {class=kind, description=kind, product=kind, vendor="OpenComputers"}
-  end
-  return setmetatable(devices, {__pairs = devicePairs})
+  return setmetatable(devices(), {__pairs = devicePairs})
 end
 
 local calendar = os.calendar

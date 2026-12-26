@@ -66,7 +66,7 @@ computer.installScheduler = function(suspend) pause = suspend end
 component = api("list methods doc")
 if environment then
   debug = {traceback=traceback}
-  computer.processor = function() return host("processor") end
+  computer.devices = api("devices").devices
   computer.tmpAddress = function() return host("tmpAddress") end
   os = api("time clock calendar")
   unicode = api("upper lower")

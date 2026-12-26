@@ -4,6 +4,7 @@ import li.cil.oc.core.ComputerConfig;
 import li.cil.oc.core.component.Arguments;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.CallContext;
+import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.network.ComponentNetwork;
 
@@ -95,6 +96,10 @@ public final class ExecutionContext implements CallContext {
 
     public Map<UUID, String> components() {
         return network().components();
+    }
+
+    public Map<String, String> deviceInfo(UUID address) {
+        return network().device(address) instanceof Component.DeviceInfo info ? info.deviceInfo() : Map.of();
     }
 
     public ComponentType<?> type(UUID address) {

@@ -5,6 +5,9 @@ import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.device.Eeprom;
+import li.cil.oc.core.device.DisplayTier;
+import li.cil.oc.core.device.GraphicsCard;
+import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.network.Visibility;
 import li.cil.oc.core.runtime.ComputerRuntime;
 import li.cil.oc.core.runtime.Machine;
@@ -709,6 +712,39 @@ class LuaLimitsTest {
         for (String operation : new String[]{"string.byte(s,1,#s)", "utf8.codepoint(s,1,#s)",
                 "string.reverse(s)", "string.upper(s)", "string.gsub(s,'x','y')", "string.format('%q',s)"}) {
             exhausted("local s=string.rep('x',110000); local a=" + operation);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void guestCanIdentifyTheGraphicsCardAndUploadAFrame(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
+        temporaryDisk = UUID.randomUUID();
+        try (var pc = boot(MachineHardware.DEFAULT, """
+                local id = next(component.list("gpu"))
+                local gpu = component.proxy(id)
+                local info = computer.getDeviceInfo()[id]
+                assert(info.class == "display" and info.product == "MPG3000 GTZ", "missing GPU info")
+                assert(info.width == "8" and info.capacity == "8000" and info.clock == "2560/2560/320/5120/1280/2560")
+                assert(gpu.totalMemory() == 24000)
+                local page = assert(gpu.allocateBuffer())
+                assert(gpu.buffers()[1] == page)
+                assert(gpu.setActiveBuffer(page) == 0)
+                assert(gpu.set(1,1,"frame"))
+                assert(gpu.bind(next(component.list("screen"))))
+                assert(gpu.bitblt())
+                assert(gpu.setActiveBuffer(0) == page)
+                assert(gpu.freeAllBuffers() == 1)
+                """)) {
+            var card = runtime.network().addNode(Visibility.NETWORK);
+            var panel = runtime.network().addNode(Visibility.NETWORK);
+            var screen = new TextScreen(DisplayTier.ONE);
+            card.attach(new Component<>(GraphicsCard.TYPE,new GraphicsCard(DisplayTier.THREE)),Visibility.NEIGHBORS);
+            panel.attach(new Component<>(TextScreen.TYPE,screen),Visibility.NETWORK);
+            pc.node().connect(card);
+            pc.node().connect(panel);
+            stopped(pc, 40);
+            assertEquals("frame", screen.line(1).strip());
         }
     }
 }

@@ -128,7 +128,7 @@ final class CobaltArchitecture implements Architecture {
         var debug = new LuaTable();
         debug.rawset("traceback", state.globals().rawget("debug").checkTable().rawget("traceback"));
         state.globals().rawset("debug", debug);
-        computer.rawset("processor", LibFunction.createV((s, args) -> lua(LuaArchitecture.processor(context))));
+        computer.rawset("devices", LibFunction.createV((s, args) -> lua(LuaArchitecture.devices(context))));
         computer.rawset("tmpAddress", LibFunction.createV((s, args) -> string(temporaryDisk.toString())));
         var os = new LuaTable();
         os.rawset("clock", LibFunction.createV((s, args) -> valueOf(instructions / (20.0 * instructionsPerTick))));

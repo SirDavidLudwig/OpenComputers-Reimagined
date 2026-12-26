@@ -32,6 +32,17 @@ public final class LuaArchitecture implements Architecture {
     }
     @Override public void close() { engine.close(); }
 
+    static Map<String, Map<String, String>> devices(ExecutionContext context) {
+        var devices = new java.util.LinkedHashMap<String, Map<String, String>>();
+        devices.put(context.address().toString(), processor(context));
+        context.components().forEach((id, kind) -> {
+            var info = context.deviceInfo(id);
+            devices.put(id.toString(), info.isEmpty() ? Map.of("class", kind, "description", kind,
+                    "product", kind, "vendor", "OpenComputers") : info);
+        });
+        return devices;
+    }
+
     static Map<String, String> processor(ExecutionContext context) {
         var cpu = context.hardware().cpu();
         String tier = switch (cpu) {

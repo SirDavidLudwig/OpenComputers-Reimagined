@@ -191,7 +191,8 @@ final class NativeLua implements Architecture {
                 yield Math.min(limit, (int)(state.getFreeMemory() / ramScale));
             }
             case "address" -> context.address().toString();
-            case "processor" -> LuaArchitecture.processor(context);
+            case "processor" -> LuaArchitecture.processor(context); // Earlier live images retain this closure.
+            case "devices" -> runner.onOwner(() -> LuaArchitecture.devices(context));
             case "tmpAddress" -> tmp.toString();
             case "uptime" -> context.uptimeTicks() / 20.0;
             case "time" -> runner.onOwner(context::worldTime) / 20;
