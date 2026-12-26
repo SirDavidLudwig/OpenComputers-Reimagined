@@ -60,6 +60,11 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
 
     void connect(CaseComputer computer) {
         if (session != null) disconnect(session);
+        // Structure copies can carry the address of an already connected screen.
+        if (computer.machine.node().canReach(address)) {
+            address = UUID.randomUUID();
+            setChanged();
+        }
         panel = computer.neighbor(address);
         session = computer;
         display = new TextScreen(((ScreenBlock) getBlockState().getBlock()).tier);

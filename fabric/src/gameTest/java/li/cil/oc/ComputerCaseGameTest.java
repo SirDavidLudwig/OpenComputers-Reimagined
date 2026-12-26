@@ -258,6 +258,43 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void separateScreens(GameTestHelper test) {
+        var player = near(test);
+        var pc = place(test, POS, "computer_case_3");
+        var parts = menu(pc, player);
+        equip(parts);
+        var primary = (TerminalMenu) terminal(test, POS.above(), player, 2);
+        var extra = (TerminalMenu) terminal(test, POS.east(), player, 1);
+        var registries = test.getLevel().registryAccess();
+        var saved = primary.screen.saveWithFullMetadata(registries);
+        var restored = (ScreenEntity) BlockEntity.loadStatic(primary.screen.getBlockPos(),
+                primary.screen.getBlockState(), saved, registries);
+        test.assertTrue(restored != null && restored.address().equals(primary.screen.address()), "Lost screen address");
+        // A structure copy carries the original block entity data.
+        extra.screen.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, saved));
+        test.setBlock(POS.north(), Blocks.STONE);
+        test.setBlock(POS.north().above(), BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:keyboard"))
+                .defaultBlockState().setValue(FACE, AttachFace.FLOOR).setValue(FACING, Direction.SOUTH));
+        parts.clickMenuButton(player, 0);
+        pc.tick();
+        test.assertTrue(pc.powered() && !primary.screen.address().equals(extra.screen.address()),
+                "Cloned screen broke machine: " + pc.error());
+        test.assertTrue(primary.screen.display.width() == 80 && extra.screen.display.width() == 50, "Shared display");
+        test.assertTrue(primary.clickMenuButton(player, 321), "Front keyboard rejected");
+        test.assertFalse(extra.clickMenuButton(player, 321), "Keyboard leaked to another screen");
+        place(test, POS.above(2), "computer_case");
+        test.assertFalse(primary.clickMenuButton(player, 321), "Shared screen routed input to wrong case");
+        for (int i = 0; i < 5; i++) pc.tick();
+        test.assertTrue(primary.screen.display == null && extra.screen.display != null, "Ambiguous screen still connected");
+        test.destroyBlock(POS.above(2));
+        for (int i = 0; i < 5; i++) pc.tick();
+        test.assertTrue(primary.clickMenuButton(player, 321), "Screen did not reconnect");
+        parts.clickMenuButton(player, 0);
+        test.assertTrue(primary.screen.display == null && extra.screen.display == null, "Shutdown left stale output");
+        test.succeed();
+    }
+
+    @GameTest
     public void diskTransfer(GameTestHelper test) {
         var player = near(test);
         var source = place(test, POS, "computer_case_3");
