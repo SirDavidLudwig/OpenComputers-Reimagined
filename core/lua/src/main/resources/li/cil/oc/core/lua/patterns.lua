@@ -3,8 +3,7 @@
 local find, match, gsub, sub = string.find, string.match, string.gsub, string.sub
 local pack, unpack, concat = table.pack, table.unpack, table.concat
 local type, tostring, tonumber, error = type, tostring, tonumber, error
-local floor, max, huge, tointeger = math.floor, math.max, math.huge, math.tointeger
-local reserve = computer.reserve
+local max, tointeger = math.max, math.tointeger
 
 local function stringArg(v)
   if type(v) == "number" then return tostring(v) end
@@ -14,9 +13,8 @@ end
 
 local function integer(v, default)
   if v == nil then return default end
-  local n = tonumber(v)
-  if tointeger then n = tointeger(v) end
-  if not n or n == huge or n == -huge or n ~= floor(n) then error("integer expected", 3) end
+  local n = tointeger(v)
+  if not n then error("integer expected", 3) end
   return n
 end
 
@@ -211,7 +209,6 @@ function string.gmatch(s, p)
     end
   end
 end
-if string.gfind then string.gfind = string.gmatch end
 
 function string.gsub(s, p, replacement, limit)
   s, p = stringArg(s), stringArg(p)
@@ -224,10 +221,9 @@ function string.gsub(s, p, replacement, limit)
   limit = integer(limit, #s+1)
   local anchored = sub(p, 1, 1) == "^"
   if anchored then p = sub(p, 2) end
-  local parts, count, pos, copied, last, size = {}, 0, 1, 1, nil, 0
+  local parts, count, pos, copied, last = {}, 0, 1, 1, nil
   local function add(value)
     value = stringArg(value)
-    size = size + #value
     if value ~= "" then parts[#parts+1] = value end
   end
   -- Single-byte substitutions can run in bounded blocks without splitting
@@ -273,6 +269,5 @@ function string.gsub(s, p, replacement, limit)
   end
   if count == 0 then return s, 0 end
   add(sub(s, copied))
-  if reserve then reserve(size) end
   return concat(parts), count
 end

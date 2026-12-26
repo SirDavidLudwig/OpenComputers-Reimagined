@@ -181,7 +181,7 @@ final class CaseComputer implements AutoCloseable {
 
     void checkpoint(long uptime) throws IOException {
         save();
-        if (temporary == null || !LuaArchitecture.supportsSnapshots()) return;
+        if (temporary == null) return;
         owner.save(owner.address(), "lua", DeviceImage.encode(FORMAT, out -> {
             out.writeUTF(owner.getLevel().dimension().identifier().toString());
             out.writeLong(owner.getBlockPos().asLong());

@@ -21,10 +21,6 @@ configure([project(':common'), project(':fabric'), project(':neoforge')]) {
 
     repositories {
         maven {
-            url = 'https://maven.squiddev.cc/'
-            content { includeModule 'cc.tweaked', 'cobalt' }
-        }
-        maven {
             url = "https://raw.githubusercontent.com/Fuzss/modresources/main/maven/"
             content { includeGroup "fuzs.forgeconfigapiport" }
         }
@@ -54,7 +50,6 @@ configure([project(':fabric'), project(':neoforge')]) {
 
     dependencies {
         implementation project(':core:lua')
-        include "cc.tweaked:cobalt:$cobalt_version"
         common(project(':common')) { transitive = false }
         bundledCommon(project(path: ':common', configuration: "transformProduction$platform")) {
             transitive = false

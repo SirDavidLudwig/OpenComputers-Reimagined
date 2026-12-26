@@ -209,7 +209,7 @@ local function display(names)
   if ops.l then
     lines.n = #names
     local max_size_width = 1
-    local max_date_width = 1 -- Cobalt rejects %0s when timestamps are unavailable.
+    local max_date_width = 1 -- Keep a nonzero width when timestamps are unavailable.
     for i=1,lines.n do
       local info = names[i]
       max_size_width = math.max(max_size_width, formatSize(info.size):len())

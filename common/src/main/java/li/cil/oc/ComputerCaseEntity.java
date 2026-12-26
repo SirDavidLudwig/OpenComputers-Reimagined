@@ -2,6 +2,7 @@ package li.cil.oc;
 
 import dev.architectury.registry.menu.ExtendedMenuDataProvider;
 import li.cil.oc.core.device.TextScreen;
+import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.runtime.Machine;
 import li.cil.oc.core.runtime.RuntimeHost;
 import net.minecraft.core.BlockPos;
@@ -79,6 +80,12 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     }
 
     void tick() {
+        if (session == null && !LuaArchitecture.isAvailable()) {
+            error = "Native Lua 5.3 unavailable";
+            // Leave saved cases suspended so a compatible server can resume the checkpoint.
+            if (checkpoint == null) stopCase();
+            return;
+        }
         try {
             if (session == null) {
                 error = "";

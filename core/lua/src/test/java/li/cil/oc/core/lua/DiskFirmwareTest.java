@@ -36,14 +36,12 @@ import static li.cil.oc.core.network.Visibility.NEIGHBORS;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DiskFirmwareTest {
-    private boolean nativeEngine;
     private UUID temporary;
     private final ComputerRuntime runtime = ComputerRuntime.builder(new RuntimeHost() {
         public long worldTime() { return 0; }
         public Optional<byte[]> load(UUID id, String name) { return Optional.empty(); }
         public void save(UUID id, String name, byte[] data) { fail(); }
-    }).architecture("lua", context -> nativeEngine ? new NativeLua(context, temporary)
-            : new CobaltArchitecture(context, temporary)).build();
+    }).architecture("lua", context -> new LuaArchitecture(context, temporary)).build();
     private final Machine machine = runtime.createMachine("lua", UUID.randomUUID());
     private final Component<Eeprom> chip = new Component<>(Eeprom.TYPE, new Eeprom());
 
@@ -81,8 +79,7 @@ class DiskFirmwareTest {
         machine.node().connect(node);
     }
 
-    private void setup(boolean nativeEngine) throws Exception {
-        this.nativeEngine = nativeEngine;
+    private void setup() throws Exception {
         chip.invoke("set", machine, LuaArchitecture.diskFirmware());
         attach(UUID.randomUUID(), switched(chip));
         assertTrue(machine.start());
@@ -154,7 +151,7 @@ class DiskFirmwareTest {
             attach(installer, switched(OpenOS.installer()));
             chip.invoke("setData", machine, installer.toString());
         }
-        setup(true);
+        setup();
         // The bootstrap case can afford init.lua alone. The boot library needs a full 2 KiB read.
         devicePower.configure(1, stage.equals("bootstrap") ? 0.1 : 0, false);
         runUntilHalted();
@@ -167,7 +164,7 @@ class DiskFirmwareTest {
     @Test
     void deniedBootAddressChangeStopsBeforeRunningTheInstaller() throws Exception {
         attach(UUID.randomUUID(), switched(OpenOS.installer()));
-        setup(true);
+        setup();
         devicePower.configure(1, 1, false);
         runUntilHalted();
         assertEquals("setData", denied);
@@ -189,7 +186,7 @@ class DiskFirmwareTest {
         var system = new Component<>(MemoryFileSystem.TYPE, OpenOS.disk(1024 * 1024));
         attach(boot, system);
         chip.invoke("setData", machine, boot.toString());
-        setup(true);
+        setup();
         var file = system.invoke("open", machine, "boot/99_power.lua", "w")[0];
         assertEquals(true, system.invoke("write", machine, file, """
                 local component = require("component")
@@ -337,10 +334,9 @@ class DiskFirmwareTest {
                 """.formatted(floppy.address(), format, format, format));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void bootsWholeDiskAheadOfOtherMedia(boolean nativeEngine) throws Exception {
-        setup(nativeEngine);
+    @Test
+    void bootsWholeDiskAheadOfOtherMedia() throws Exception {
+        setup();
         var fallback = new UUID(0, 1);
         attach(fallback, new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(2048)));
         writeInit(fallback, "error('unexpected fallback')");
@@ -348,10 +344,9 @@ class DiskFirmwareTest {
         expectBoot(id);
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void honorsPreferredPartitionAcrossDrivesAndEmptySlots(boolean nativeEngine) throws Exception {
-        setup(nativeEngine);
+    @Test
+    void honorsPreferredPartitionAcrossDrivesAndEmptySlots() throws Exception {
+        setup();
         volume(addDisk(), 1, 64, "error('wrong drive')");
         var disk = addDisk();
         volume(disk, 2, 12, "error('wrong partition')");
@@ -364,7 +359,7 @@ class DiskFirmwareTest {
     @Test
     void skipsBrokenPreferredInitAndExcludesTemporaryMedia() throws Exception {
         temporary = new UUID(0, 1);
-        setup(true);
+        setup();
         var broken = new UUID(0, 2);
         var fallback = new UUID(0, 3);
         for (var id : new UUID[]{temporary, broken, fallback}) {
@@ -380,7 +375,7 @@ class DiskFirmwareTest {
     @ParameterizedTest
     @ValueSource(strings = {"checksum", "version", "overlap", "pastEnd", "incomplete", "header", "overflow"})
     void invalidTableCannotExposeEvenItsFirstValidPartition(String fault) throws Exception {
-        setup(true);
+        setup();
         var disk = addDisk();
         var id = volume(disk, 2, 12, "error('mounted untrusted partition')");
         var data = table(2, 12);
@@ -419,7 +414,7 @@ class DiskFirmwareTest {
         assertEquals(true, fs.invoke("write", host, h, "local f=assert(io.open('/tmp/runs','a')); f:write('x'); f:close()")[0]);
         fs.invoke("close", host, h);
         disk.storage.device().close();
-        setup(true);
+        setup();
         for (int i = 0; i < 250; i++) machine.tick();
         assertNull(machine.lastError());
         assertEquals(1, tmp.invoke("size", host, "runs")[0]);
@@ -427,7 +422,7 @@ class DiskFirmwareTest {
 
     @Test
     void honorsAlreadyMountedDiskAcrossCheckpoints() throws Exception {
-        setup(true);
+        setup();
         var disk = addDisk();
         var id = volume(disk, 1, 64, "assert(computer.getBootAddress())");
         assertEquals(id, disk.storage.invoke("mount", machine, 1, 64)[0]);

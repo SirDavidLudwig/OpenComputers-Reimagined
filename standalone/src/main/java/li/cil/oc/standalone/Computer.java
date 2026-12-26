@@ -110,6 +110,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     }
 
     static Computer open(Path folder, boolean openOS) throws Exception {
+        LuaArchitecture.requireNative();
         Files.createDirectories(folder);
         var lock = FileChannel.open(folder.resolve("computer.lock"), CREATE, WRITE);
         try {
@@ -747,7 +748,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var bytes = new ByteArrayOutputStream();
         var crc = new CRC32();
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
-        boolean live = running() && LuaArchitecture.supportsSnapshots();
+        boolean live = running();
         out.writeInt(ASSEMBLED | POWER | (openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT)));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());

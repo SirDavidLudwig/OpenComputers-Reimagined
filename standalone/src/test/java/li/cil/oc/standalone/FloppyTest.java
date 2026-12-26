@@ -121,9 +121,7 @@ class FloppyTest {
         }
         try (var pc = Computer.open(folder, true)) {
             assertEquals(address, pc.floppyAddress());
-            if (li.cil.oc.core.lua.LuaArchitecture.supportsSnapshots()) {
-                expect(pc, "head /data/note", "retained\n");
-            }
+            expect(pc, "head /data/note", "retained\n");
         }
         var wrong = new byte[512 * 1024];
         Files.write(path, wrong);

@@ -15,10 +15,6 @@ repositories {
         metadataSources { artifact() }
     }
     mavenCentral()
-    exclusiveContent {
-        forRepository { maven { url = 'https://maven.squiddev.cc/' } }
-        filter { includeModule 'cc.tweaked', 'cobalt' }
-    }
 }
 
 dependencies {
@@ -26,7 +22,6 @@ dependencies {
     nativeLua name: 'OC-JNLua', version: '20230530.0', ext: 'jar'
     nativeLua name: 'OC-JNLua-Natives', version: '20220928.1', ext: 'jar'
     compileOnly files(configurations.nativeLua)
-    implementation 'cc.tweaked:cobalt:0.9.10'
 }
 
 tasks.withType(JavaCompile).configureEach {

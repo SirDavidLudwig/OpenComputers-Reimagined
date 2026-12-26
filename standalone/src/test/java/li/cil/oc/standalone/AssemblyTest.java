@@ -1,6 +1,5 @@
 package li.cil.oc.standalone;
 
-import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.runtime.Machine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -118,10 +117,6 @@ class AssemblyTest {
             expect(pc,"echo saved > /data/test","/home #");
         }
         try (var pc = Computer.open(folder,true)) {
-            if (!LuaArchitecture.supportsSnapshots()) {
-                awaitBoot(pc);
-                expect(pc,"mount data /data","/home #");
-            }
             expect(pc,"cat /data/test","saved");
         }
     }
@@ -148,7 +143,7 @@ class AssemblyTest {
         try (var pc = Computer.open(folder,true)) {
             assertEquals(dual,pc.hardware());
             assertTrue(pc.devices().containsKey(first));
-            if (LuaArchitecture.supportsSnapshots()) assertTrue(screen(pc).contains("/home #"), screen(pc));
+            assertTrue(screen(pc).contains("/home #"), screen(pc));
             pc.power("stop");
             pc.configure("3 TWO K512 K512 2 1 1 0 2");
             assertFalse(pc.devices().containsKey(first));

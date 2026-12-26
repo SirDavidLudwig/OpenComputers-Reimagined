@@ -8,12 +8,17 @@ import li.cil.oc.core.device.Keyboard;
 import li.cil.oc.core.device.WiredModem;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.network.Visibility;
+import li.cil.oc.core.runtime.Architecture;
 import li.cil.oc.core.runtime.ComputerRuntime;
+import li.cil.oc.core.runtime.ExecutionContext;
 import li.cil.oc.core.runtime.Machine;
 import li.cil.oc.core.runtime.RuntimeHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.io.InputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -25,14 +30,45 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(60)
 class LuaArchitectureTest {
     private UUID temporaryDisk;
-    private final ComputerRuntime runtime = ComputerRuntime.builder(new RuntimeHost() {
+    private final RuntimeHost host = new RuntimeHost() {
         public long worldTime() { return 42; }
         public Optional<byte[]> load(UUID id, String name) { return Optional.empty(); }
         public void save(UUID id, String name, byte[] bytes) { fail(); }
-    }).architecture("lua", ctx -> new LuaArchitecture(ctx, temporaryDisk)).build();
+    };
+    private final ComputerRuntime runtime = ComputerRuntime.builder(host).architecture("lua", ctx -> new LuaArchitecture(ctx, temporaryDisk)).build();
 
     private final Machine machine = runtime.createMachine("lua", UUID.randomUUID());
     private final Component<Eeprom> chip = new Component<>(Eeprom.TYPE, new Eeprom());
+
+    @Test
+    void missingNativeLibraryStopsOnlyTheGuestWithAClearReason() throws Exception {
+        // Isolate the static load probe without changing the host platform or JVM properties.
+        var classes = LuaArchitecture.class.getProtectionDomain().getCodeSource().getLocation();
+        try (var isolated = new URLClassLoader(new URL[]{classes}, getClass().getClassLoader()) {
+            @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (name.startsWith("li.cil.oc.core.lua.") && findLoadedClass(name) == null) return findClass(name);
+                return super.loadClass(name, resolve);
+            }
+            @Override public InputStream getResourceAsStream(String name) {
+                return name.startsWith("assets/opencomputers/lib/") ? null : super.getResourceAsStream(name);
+            }
+        }) {
+            var lua = isolated.loadClass(LuaArchitecture.class.getName());
+            assertEquals(false, lua.getMethod("supportsSnapshots").invoke(null));
+            var constructor = lua.getConstructor(ExecutionContext.class);
+            var unavailable = ComputerRuntime.builder(host).architecture("lua", ctx -> {
+                try { return (Architecture) constructor.newInstance(ctx); }
+                catch (java.lang.reflect.InvocationTargetException e) { throw (Exception) e.getCause(); }
+            }).build();
+            try (var pc = unavailable.createMachine("lua", UUID.randomUUID())) {
+                assertFalse(pc.start());
+                assertEquals(CRASHED, pc.state());
+                assertTrue(pc.lastError().getMessage().contains("Native Lua 5.3 unavailable"));
+            }
+        }
+        boot("assert(_VERSION == 'Lua 5.3')");
+        runUntil(STOPPED);
+    }
 
     private void attach(Component<?> component) {
         var node = runtime.network().addNode(Visibility.NETWORK);
