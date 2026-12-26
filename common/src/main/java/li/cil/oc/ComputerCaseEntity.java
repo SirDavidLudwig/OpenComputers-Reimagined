@@ -63,16 +63,28 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         return ByteBufCodecs.VAR_INT;
     }
 
-    boolean key(int character) {
-        if (session == null || !Character.isValidCodePoint(character)) return false;
-        int code = switch (character) {
-            case 8 -> 14;
-            case 9 -> 15;
-            case 13 -> 28;
-            default -> 0;
+    boolean key(int id) {
+        if (session == null) return false;
+        int character = id >= 256 ? id - 256 : 0;
+        if (!Character.isValidCodePoint(character) || character >= 0xd800 && character <= 0xdfff) return false;
+        boolean control = id >= 65 && id <= 90;
+        int code = switch (id) {
+            case 199, 200, 201, 203, 205, 207, 208, 209, 210, 211 -> id;
+            case 256 + 8 -> 14;
+            case 256 + 9 -> 15;
+            case 256 + 13 -> 28;
+            case 256 + 32 -> 57;
+            default -> {
+                if (!control && Character.isISOControl(character)) yield -1;
+                int key = control ? id : Character.toUpperCase(character);
+                yield Math.max(0, "  1234567890-=  QWERTYUIOP[]  ASDFGHJKL;'`  ZXCVBNM,./".indexOf(key));
+            }
         };
+        if (code < 0) return false;
+        if (control) session.keyboard.keyDown(0, 29);
         session.keyboard.keyDown(character, code);
         session.keyboard.keyUp(character, code);
+        if (control) session.keyboard.keyUp(0, 29);
         return true;
     }
 

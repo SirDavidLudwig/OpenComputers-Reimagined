@@ -29,3 +29,15 @@ loom.runs {
 tasks.named('runGameTest') {
     classpath sourceSets.gameTest.output
 }
+
+loom.runs {
+    clientGameTest {
+        inherit client
+        runDir "build/client-gametest"
+        vmArg "-Dfabric.client.gametest"
+    }
+}
+
+tasks.named('runClientGameTest') {
+    classpath sourceSets.gameTest.output
+}

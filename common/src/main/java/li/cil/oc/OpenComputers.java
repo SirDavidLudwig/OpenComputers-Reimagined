@@ -131,6 +131,8 @@ public final class OpenComputers {
         ITEMS.register();
         ENTITIES.register();
         MENUS.register();
+        CaseFrame.register();
+        if (Platform.getEnvironment() == dev.architectury.utils.Env.CLIENT) CASE_MENU.listen(CaseScreen::register);
         var tabs = DeferredRegister.create(MOD_ID, Registries.CREATIVE_MODE_TAB);
         tabs.register("main", () -> CreativeTabRegistry.create(builder -> builder
                 .title(Component.translatable("itemGroup.opencomputers"))

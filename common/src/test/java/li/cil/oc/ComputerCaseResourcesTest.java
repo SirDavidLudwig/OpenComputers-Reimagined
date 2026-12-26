@@ -19,6 +19,13 @@ class ComputerCaseResourcesTest {
     }
 
     @Test
+    void menuNamesEverySocketAndControl() throws IOException {
+        var names = json("assets/opencomputers/lang/en_us");
+        for (var label : "cpu ram card hdd eeprom floppy start stop terminal back".split(" "))
+            assertTrue(names.has("gui.opencomputers." + label), label);
+    }
+
+    @Test
     void caseAssetsCoverEveryFacingAndPowerState() throws IOException {
         String assets = "assets/opencomputers/";
         var variants = json(assets + "blockstates/computer_case").getAsJsonObject("variants");

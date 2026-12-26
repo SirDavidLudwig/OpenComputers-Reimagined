@@ -44,7 +44,7 @@ public class ComputerCaseGameTest {
         return pc.createMenu(1, player.getInventory(), player);
     }
 
-    private static void equip(AbstractContainerMenu menu) {
+    static void equip(AbstractContainerMenu menu) {
         menu.getSlot(0).set(item("cpu_2"));
         menu.getSlot(1).set(item("ram_4"));
         menu.getSlot(2).set(item("ram_4"));
