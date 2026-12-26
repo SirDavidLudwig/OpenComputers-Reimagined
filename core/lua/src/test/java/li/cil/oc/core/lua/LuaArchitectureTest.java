@@ -506,4 +506,23 @@ class LuaArchitectureTest {
                 """);
         runUntil(STOPPED);
     }
+
+    @Test
+    void upgradesOldBootMediaWithoutReplacingProgramsOrFillingFullDisks() throws Exception {
+        var old = OpenOS.disk(1024 * 1024);
+        var fs = new Component<>(MemoryFileSystem.TYPE, old);
+        var tools = java.util.List.of("boot/95_partitions.lua", "bin/fdisk.lua", "bin/mkfs.lua", "lib/partition.lua");
+        // A pre-existing tool can depend on a different partition library.
+        for (int i = 0; i < 3; i++) assertEquals(true, fs.invoke("remove", machine, tools.get(i))[0]);
+        assertSame(old, OpenOS.upgrade(old));
+        assertEquals(true, fs.invoke("remove", machine, tools.getLast())[0]);
+        fs.invoke("setLabel", machine, "personal");
+        int used = (int)fs.invoke("spaceUsed", machine)[0];
+        var full = MemoryFileSystem.restore(used + 2048, old.snapshot());
+        assertSame(full, OpenOS.upgrade(full));
+        assertArrayEquals(old.snapshot(), full.snapshot());
+        var updated = new Component<>(MemoryFileSystem.TYPE, OpenOS.upgrade(old));
+        for (String tool : tools) assertEquals(true, updated.invoke("exists", machine, tool)[0], tool);
+        assertEquals("personal", updated.invoke("getLabel", machine)[0]);
+    }
 }

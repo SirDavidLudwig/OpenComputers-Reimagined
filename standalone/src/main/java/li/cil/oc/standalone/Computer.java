@@ -166,10 +166,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 int length = in.readInt();
                 if (length < 0 || length > 8192) throw new IOException("Invalid EEPROM size");
                 chip = Eeprom.restore(in.readNBytes(length));
-                if (version >= LIVE && version != OPEN_OS_DRIVE) {
-                    disk = MemoryFileSystem.restore(CAPACITY, DeviceImage.read(in, in.readInt(), 8 * CAPACITY));
-                    live = in.readAllBytes();
-                } else disk = MemoryFileSystem.restore(CAPACITY, in.readAllBytes());
+                boolean running = version >= LIVE && version != OPEN_OS_DRIVE;
+                var system = MemoryFileSystem.restore(CAPACITY,
+                        running ? DeviceImage.read(in, in.readInt(), 8 * CAPACITY) : in.readAllBytes());
+                disk = openOS && driveCrc == null ? OpenOS.upgrade(system) : system;
+                if (running) live = in.readAllBytes();
                 if (version < FORMAT) installConsole(true);
             }
         }
