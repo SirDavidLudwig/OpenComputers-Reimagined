@@ -4,9 +4,11 @@ local shell = require("shell")
 local tmp = require("computer").tmpAddress()
 
 local pendingAutoruns = {}
+-- EEPROM mounts can be announced by both the network and OpenOS startup.
+local announced = {}
 
 local function onComponentAdded(_, address, componentType)
-  if componentType == "filesystem" and tmp ~= address then
+  if componentType == "filesystem" and tmp ~= address and not announced[address] then
     local proxy = fs.proxy(address)
     if proxy then
       local name = address:sub(1, 3)
@@ -16,7 +18,8 @@ local function onComponentAdded(_, address, componentType)
         name = address:sub(1, name:len() + 1)
       end
       name = fs.concat("/mnt", name)
-      fs.mount(proxy, name)
+      if not fs.mount(proxy, name) then return end
+      announced[address] = true
       if not fs.exists("/etc/filesystem.cfg") or fs.isAutorunEnabled() then
         local file = shell.resolve(fs.concat(name, "autorun"), "lua") or
                       shell.resolve(fs.concat(name, ".autorun"), "lua")
@@ -35,6 +38,7 @@ end
 
 local function onComponentRemoved(_, address, componentType)
   if componentType == "filesystem" then
+    announced[address] = nil
     if fs.get(shell.getWorkingDirectory()).address == address then
       shell.setWorkingDirectory("/")
     end
