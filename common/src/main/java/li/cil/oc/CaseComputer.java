@@ -146,9 +146,15 @@ final class CaseComputer implements AutoCloseable {
     }
 
     void save() throws IOException {
+        IOException failure = null;
         for (var entry : disks.entrySet()) {
-            entry.getValue().run();
-            entry.getKey().save();
+            try {
+                entry.getValue().run();
+                entry.getKey().save();
+            } catch (IOException | RuntimeException problem) {
+                if (failure == null) failure = new IOException("Could not save disk", problem);
+                else failure.addSuppressed(problem);
+            }
         }
         if (chip != null) {
             var current = chip.snapshot();
@@ -159,6 +165,7 @@ final class CaseComputer implements AutoCloseable {
                 owner.setChanged();
             }
         }
+        if (failure != null) throw failure;
     }
 
     @Override public void close() throws IOException {

@@ -141,6 +141,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         super.loadAdditional(input);
         shutdown();
         address = input.read("address", UUIDUtil.CODEC).orElseGet(UUID::randomUUID);
+        parts.getItems().clear();
         ContainerHelper.loadAllItems(input, parts.getItems());
     }
 

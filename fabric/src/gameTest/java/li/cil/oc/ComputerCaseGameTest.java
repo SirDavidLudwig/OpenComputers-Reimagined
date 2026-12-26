@@ -3,9 +3,11 @@ package li.cil.oc;
 import li.cil.oc.core.runtime.Machine;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -14,6 +16,12 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.level.storage.TagValueInput;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.UUID;
 
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
@@ -105,6 +113,18 @@ public class ComputerCaseGameTest {
         test.succeed();
     }
 
+    @GameTest
+    public void reloadReplacesInventory(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var menu = menu(pc, near(test));
+        var registries = test.getLevel().registryAccess();
+        var empty = pc.saveWithFullMetadata(registries);
+        equip(menu);
+        pc.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, empty));
+        for (int i = 0; i < 10; i++) test.assertFalse(menu.getSlot(i).hasItem(), "Stale slot " + i);
+        test.succeed();
+    }
+
     @GameTest(maxTicks = 50)
     public void serverBootAndRemoval(GameTestHelper test) {
         var computer = place(test, POS, "computer_case_3");
@@ -158,6 +178,10 @@ public class ComputerCaseGameTest {
         test.fail("Missing " + expected + " " + text(pc));
     }
 
+    private static void command(AbstractContainerMenu menu, Player player, String input) {
+        for (char c : (input + "\r").toCharArray()) menu.clickMenuButton(player, 256 + c);
+    }
+
     @GameTest
     public void diskTransfer(GameTestHelper test) {
         var player = near(test);
@@ -168,8 +192,33 @@ public class ComputerCaseGameTest {
         equip(from);
         from.clickMenuButton(player, 0);
         await(test, source, "1024k RAM", 500);
-        for (char c : "install\r".toCharArray()) from.clickMenuButton(player, 256 + c);
+        command(from, player, "install");
         await(test, source, "Installation complete!", 3000);
+        from.clickMenuButton(player, 0);
+        from.getSlot(9).set(item("floppy_disk"));
+        from.getSlot(7).set(item("hard_drive_2"));
+        from.clickMenuButton(player, 0);
+        await(test, source, "OpenOS", 500);
+        command(from, player, "mount Floppy /data");
+        await(test, source, "mount Floppy", 300);
+        command(from, player, "echo retained > /data/note");
+        await(test, source, "echo retained", 300);
+
+        // A damaged second HDD must not prevent the floppy from being saved.
+        var diskId = from.getSlot(7).getItem().get(DataComponents.CUSTOM_DATA).copyTag().getStringOr("oc_id", "");
+        var folder = test.getLevel().getServer().getWorldPath(LevelResource.ROOT).resolve("opencomputers");
+        try {
+            Files.write(folder.resolve(UUID.fromString(diskId) + ".ocdisk"), new byte[]{1, 2});
+        } catch (IOException e) { throw new AssertionError(e); }
+        from.clickMenuButton(player, 0);
+        test.assertFalse(source.error().isEmpty(), "Disk failure not reported");
+        from.getSlot(7).remove(1);
+        from.clickMenuButton(player, 0);
+        await(test, source, "OpenOS", 500);
+        command(from, player, "mount Floppy /data");
+        await(test, source, "mount Floppy", 300);
+        command(from, player, "cat /data/note");
+        await(test, source, "retained", 300);
         from.clickMenuButton(player, 0);
         for (int i = 0; i < 9; i++) if (from.getSlot(i).hasItem()) to.getSlot(i).set(from.getSlot(i).remove(1));
         to.clickMenuButton(player, 0);
