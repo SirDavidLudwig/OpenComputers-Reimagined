@@ -82,5 +82,9 @@
   "block.opencomputers.computer_case_2": "Computer Case (Tier 2)",
   "block.opencomputers.computer_case_3": "Computer Case (Tier 3)",
   "block.opencomputers.computer_case_creative": "Creative Computer Case",
-  "container.opencomputers.case": "Computer"
+  "container.opencomputers.case": "Computer",
+  "block.opencomputers.keyboard": "Keyboard",
+  "block.opencomputers.screen_1": "Screen (Tier 1)",
+  "block.opencomputers.screen_2": "Screen (Tier 2)",
+  "block.opencomputers.screen_3": "Screen (Tier 3)"
 }

@@ -29,5 +29,9 @@
   "item.opencomputers.drone_case_creative": "Boîtier de drone (Créatif)",
   "container.opencomputers.case": "Ordinateur",
   "gui.opencomputers.start": "Allumer",
-  "gui.opencomputers.stop": "Éteindre"
+  "gui.opencomputers.stop": "Éteindre",
+  "block.opencomputers.keyboard": "Clavier",
+  "block.opencomputers.screen_1": "Ecran (Niveau 1)",
+  "block.opencomputers.screen_2": "Ecran (Niveau 2)",
+  "block.opencomputers.screen_3": "Ecran (Niveau 3)"
 }

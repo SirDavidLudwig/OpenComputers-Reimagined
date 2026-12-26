@@ -31,5 +31,9 @@
   "item.opencomputers.drone_case_creative": "Drohnengehäuse (Kreativ)",
   "container.opencomputers.case": "Computer",
   "gui.opencomputers.start": "Einschalten",
-  "gui.opencomputers.stop": "Ausschalten"
+  "gui.opencomputers.stop": "Ausschalten",
+  "block.opencomputers.keyboard": "Tastatur",
+  "block.opencomputers.screen_1": "Bildschirm (Stufe 1)",
+  "block.opencomputers.screen_2": "Bildschirm (Stufe 2)",
+  "block.opencomputers.screen_3": "Bildschirm (Stufe 3)"
 }

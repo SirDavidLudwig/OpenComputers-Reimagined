@@ -21,5 +21,9 @@
   "item.opencomputers.tablet_case_creative": "Custodia Tablet (Creativo)",
   "container.opencomputers.case": "Computer",
   "gui.opencomputers.start": "Accendi",
-  "gui.opencomputers.stop": "Spegni"
+  "gui.opencomputers.stop": "Spegni",
+  "block.opencomputers.keyboard": "Tastiera",
+  "block.opencomputers.screen_1": "Schermo (Livello 1)",
+  "block.opencomputers.screen_2": "Schermo (Livello 2)",
+  "block.opencomputers.screen_3": "Schermo (Livello 3)"
 }

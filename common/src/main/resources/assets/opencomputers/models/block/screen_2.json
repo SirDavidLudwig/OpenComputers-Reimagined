@@ -1,0 +1,6 @@
+{
+  "parent": "opencomputers:block/screen_1",
+  "textures": {
+    "trim": "minecraft:block/gold_block"
+  }
+}

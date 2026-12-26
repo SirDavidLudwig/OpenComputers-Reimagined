@@ -20,6 +20,10 @@
     "opencomputers:artificial_end_stone",
     "opencomputers:computer_case_2",
     "opencomputers:computer_case_3",
-    "opencomputers:computer_case_creative"
+    "opencomputers:computer_case_creative",
+    "opencomputers:keyboard",
+    "opencomputers:screen_1",
+    "opencomputers:screen_2",
+    "opencomputers:screen_3"
   ]
 }

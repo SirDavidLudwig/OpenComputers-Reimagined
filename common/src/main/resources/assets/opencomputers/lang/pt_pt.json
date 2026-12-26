@@ -17,5 +17,9 @@
   "item.opencomputers.numeric_keypad": "Teclado Numérico",
   "container.opencomputers.case": "Computador",
   "gui.opencomputers.start": "Ligar",
-  "gui.opencomputers.stop": "Desligar"
+  "gui.opencomputers.stop": "Desligar",
+  "block.opencomputers.keyboard": "Teclado",
+  "block.opencomputers.screen_1": "Ecrã Básico",
+  "block.opencomputers.screen_2": "Ecrã Avançado",
+  "block.opencomputers.screen_3": "Ecrã Superior"
 }

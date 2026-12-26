@@ -74,6 +74,22 @@ public class MaterialGameTest {
     }
 
     @GameTest
+    public void displays(GameTestHelper test) {
+        for (String name : List.of("screen_1", "screen_2", "screen_3", "keyboard")) {
+            test.assertTrue(BuiltInRegistries.BLOCK.getValue(id(name)).asItem() == item(name), name);
+        }
+        craft(test, "screen_1", 1, 3, IRON_INGOT, REDSTONE, IRON_INGOT, REDSTONE, item("microchip_1"),
+                GLASS, IRON_INGOT, REDSTONE, IRON_INGOT);
+        craft(test, "screen_2", 1, 3, GOLD_INGOT, DYE.red(), GOLD_INGOT, DYE.green(), item("microchip_2"),
+                GLASS, GOLD_INGOT, DYE.blue(), GOLD_INGOT);
+        craft(test, "screen_3", 1, 3, OBSIDIAN, GLOWSTONE_DUST, OBSIDIAN, GLOWSTONE_DUST, item("microchip_3"),
+                GLASS, OBSIDIAN, GLOWSTONE_DUST, OBSIDIAN);
+        var buttons = item("button_group");
+        craft(test, "keyboard", 1, 3, buttons, buttons, buttons, buttons, item("arrow_keys"), item("numeric_keypad"));
+        test.succeed();
+    }
+
+    @GameTest
     public void electronics(GameTestHelper test) {
         var level = test.getLevel();
         var iron = IRON_NUGGET;

@@ -31,5 +31,9 @@
   "item.opencomputers.drone_case_creative": "Carcasa de Dron (Creativo)",
   "container.opencomputers.case": "Computador",
   "gui.opencomputers.start": "Encender",
-  "gui.opencomputers.stop": "Apagar"
+  "gui.opencomputers.stop": "Apagar",
+  "block.opencomputers.keyboard": "Teclado",
+  "block.opencomputers.screen_1": "Pantalla (Nivel 1)",
+  "block.opencomputers.screen_2": "Pantalla (Nivel 2)",
+  "block.opencomputers.screen_3": "Pantalla (Nivel 3)"
 }

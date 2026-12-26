@@ -31,5 +31,9 @@
   "item.opencomputers.drone_case_creative": "Drone Kasası (3. Seviye)",
   "container.opencomputers.case": "Bilgisayar",
   "gui.opencomputers.start": "Aç",
-  "gui.opencomputers.stop": "Kapat"
+  "gui.opencomputers.stop": "Kapat",
+  "block.opencomputers.keyboard": "Klavye",
+  "block.opencomputers.screen_1": "Ekran (1. Seviye)",
+  "block.opencomputers.screen_2": "Ekran (2. Seviye)",
+  "block.opencomputers.screen_3": "Ekran (3. Seviye)"
 }

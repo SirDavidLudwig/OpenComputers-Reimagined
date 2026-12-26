@@ -31,5 +31,9 @@
   "item.opencomputers.drone_case_creative": "Корпус дрона (Креатив)",
   "container.opencomputers.case": "Компьютер",
   "gui.opencomputers.start": "Включить",
-  "gui.opencomputers.stop": "Выключить"
+  "gui.opencomputers.stop": "Выключить",
+  "block.opencomputers.keyboard": "Клавиатура",
+  "block.opencomputers.screen_1": "Монитор (1-ый уровень)",
+  "block.opencomputers.screen_2": "Монитор (2-ой уровень)",
+  "block.opencomputers.screen_3": "Монитор (3-ий уровень)"
 }

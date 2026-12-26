@@ -66,7 +66,20 @@ public final class OpenComputers {
                 .setId(ResourceKey.create(Registries.ITEM, id)), type, model));
     }
 
+    private static RegistrySupplier<ScreenBlock> screen(int tier) {
+        var id = Identifier.fromNamespaceAndPath(MOD_ID, "screen_" + tier);
+        var block = BLOCKS.register(id, () -> new ScreenBlock(BlockBehaviour.Properties.of()
+                .setId(ResourceKey.create(Registries.BLOCK, id)).strength(2).sound(BlockSoundSets.METAL), tier));
+        blockItem(block);
+        return block;
+    }
+
+    private static final List<RegistrySupplier<ScreenBlock>> SCREENS = List.of(screen(1), screen(2), screen(3));
+
     private static void registerHardware() {
+        var id = Identifier.fromNamespaceAndPath(MOD_ID, "keyboard");
+        blockItem(BLOCKS.register(id, () -> new KeyboardBlock(BlockBehaviour.Properties.of()
+                .setId(ResourceKey.create(Registries.BLOCK, id)).strength(0.5f).noOcclusion().sound(BlockSoundSets.METAL))));
         for (int i = 1; i <= 3; i++) {
             part("cpu_" + i, HardwareItem.Type.CPU, i);
             part("graphics_card_" + i, HardwareItem.Type.GPU, i);

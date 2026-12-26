@@ -31,5 +31,9 @@
   "item.opencomputers.drone_case_creative": "Obudowa drona (Kreatywna)",
   "container.opencomputers.case": "Komputer",
   "gui.opencomputers.start": "Włącz",
-  "gui.opencomputers.stop": "Wyłącz"
+  "gui.opencomputers.stop": "Wyłącz",
+  "block.opencomputers.keyboard": "Klawiatura",
+  "block.opencomputers.screen_1": "Ekran (poziom 1)",
+  "block.opencomputers.screen_2": "Ekran (poziom 2)",
+  "block.opencomputers.screen_3": "Ekran (poziom 3)"
 }

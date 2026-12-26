@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iri",
+    "rCG",
+    "iri"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "r": "#c:dusts/redstone",
+    "G": "minecraft:glass",
+    "C": "opencomputers:microchip_1"
+  },
+  "result": {
+    "id": "opencomputers:screen_1"
+  }
+}

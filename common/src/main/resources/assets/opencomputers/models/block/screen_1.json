@@ -1,0 +1,9 @@
+{
+  "parent": "opencomputers:block/computer_case",
+  "textures": {
+    "top": "opencomputers:block/generic_top",
+    "side": "opencomputers:block/generic_side",
+    "front": "opencomputers:block/screen_front",
+    "back": "opencomputers:block/screen_back"
+  }
+}

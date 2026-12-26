@@ -31,5 +31,9 @@
   "item.opencomputers.drone_case_creative": "创造模式无人机外壳",
   "container.opencomputers.case": "电脑",
   "gui.opencomputers.start": "开启",
-  "gui.opencomputers.stop": "关闭"
+  "gui.opencomputers.stop": "关闭",
+  "block.opencomputers.keyboard": "键盘",
+  "block.opencomputers.screen_1": "T1显示屏",
+  "block.opencomputers.screen_2": "T2显示屏",
+  "block.opencomputers.screen_3": "T3显示屏"
 }

@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "opencomputers:block/screen_1"
+    },
+    "facing=east": {
+      "model": "opencomputers:block/screen_1",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "opencomputers:block/screen_1",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "opencomputers:block/screen_1",
+      "y": 270
+    }
+  }
+}

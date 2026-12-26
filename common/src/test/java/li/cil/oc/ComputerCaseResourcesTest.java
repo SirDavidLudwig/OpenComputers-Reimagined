@@ -61,6 +61,22 @@ class ComputerCaseResourcesTest {
     }
 
     @Test
+    void displayBlocksHaveModelsAndDrops() throws IOException {
+        String assets = "assets/opencomputers/";
+        for (String name : new String[]{"screen_1", "screen_2", "screen_3", "keyboard"}) {
+            var variants = json(assets + "blockstates/" + name).getAsJsonObject("variants");
+            assertEquals(name.equals("keyboard") ? 12 : 4, variants.size());
+            assertTrue(json(assets + "models/block/" + name).has("textures"));
+            assertEquals("opencomputers:block/" + name,
+                    json(assets + "items/" + name).getAsJsonObject("model").get("model").getAsString());
+            assertTrue(json(assets + "lang/en_us").has("block.opencomputers." + name));
+            var pool = json("data/opencomputers/loot_table/blocks/" + name).getAsJsonArray("pools").get(0);
+            assertEquals("opencomputers:" + name, pool.getAsJsonObject().getAsJsonArray("entries")
+                    .get(0).getAsJsonObject().get("name").getAsString());
+        }
+    }
+
+    @Test
     void caseAssetsCoverEveryFacingAndPowerState() throws IOException {
         String assets = "assets/opencomputers/";
         var variants = json(assets + "blockstates/computer_case").getAsJsonObject("variants");

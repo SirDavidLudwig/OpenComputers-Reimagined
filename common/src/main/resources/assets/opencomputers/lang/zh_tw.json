@@ -30,5 +30,9 @@
   "item.opencomputers.drone_case_creative": "無人機外殼 (創造模式)",
   "container.opencomputers.case": "電腦",
   "gui.opencomputers.start": "開啟",
-  "gui.opencomputers.stop": "關閉"
+  "gui.opencomputers.stop": "關閉",
+  "block.opencomputers.keyboard": "鍵盤",
+  "block.opencomputers.screen_1": "黑白電腦顯示器",
+  "block.opencomputers.screen_2": "彩色電腦顯示器",
+  "block.opencomputers.screen_3": "高畫質電腦顯示器"
 }

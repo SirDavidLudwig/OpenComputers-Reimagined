@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ogo",
+    "gCG",
+    "ogo"
+  ],
+  "key": {
+    "g": "minecraft:glowstone_dust",
+    "G": "minecraft:glass",
+    "o": "minecraft:obsidian",
+    "C": "opencomputers:microchip_3"
+  },
+  "result": {
+    "id": "opencomputers:screen_3"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gcg",
+    "pCG",
+    "gyg"
+  ],
+  "key": {
+    "c": "minecraft:red_dye",
+    "p": "minecraft:green_dye",
+    "y": "minecraft:blue_dye",
+    "g": "#c:ingots/gold",
+    "G": "minecraft:glass",
+    "C": "opencomputers:microchip_2"
+  },
+  "result": {
+    "id": "opencomputers:screen_2"
+  }
+}
