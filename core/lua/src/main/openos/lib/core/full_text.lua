@@ -215,8 +215,9 @@ function text.internal.writer(ostream, mode, append_txt)
       if not _.txt then
         return nil, "bad file descriptor"
       end
-      ostream((append_txt or "") .. _.txt)
+      local ok, reason = ostream((append_txt or "") .. _.txt)
       _.txt = nil
+      if not ok and reason then return nil, reason end
       return true
     end,
   }, {__index=text.internal.stream_base((mode or ""):match("b"))})

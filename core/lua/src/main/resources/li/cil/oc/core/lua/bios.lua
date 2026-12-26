@@ -2,8 +2,10 @@ local computer = computer
 local eeprom = component.proxy(...)
 computer.getBootAddress = function() return eeprom.getData() end
 computer.setBootAddress = function(address)
-  eeprom.setData(address or "")
-  return computer.getBootAddress() == (address or "")
+  local _, reason = eeprom.setData(address or "")
+  if reason then return nil, reason end
+  if computer.getBootAddress() ~= (address or "") then return nil, "could not set boot address" end
+  return true
 end
 
 -- Validate the entire OCPT v1 table before mounting anything.
@@ -30,11 +32,16 @@ local function ranges(data, sectors)
   return entries
 end
 
-local mounted = {}
+local mounted, readError = {}
 local function discover(address)
   local storage = component.proxy(address)
   local drive = component.proxy(storage.getDrive())
-  local entries = ranges(drive.readSector(1), drive.getCapacity() / drive.getSectorSize())
+  local sector, reason = drive.readSector(1)
+  if not sector then
+    readError = reason
+    return
+  end
+  local entries = ranges(sector, drive.getCapacity() / drive.getSectorSize())
   local active = storage.volumes()
   for _, entry in ipairs(entries) do
     local id
@@ -65,6 +72,7 @@ local function loadInit(address)
     if not ok or not bytes then
       disk.close(file)
       if ok and not reason then return loadstring(table.concat(chunks), "=/init.lua") end
+      if ok then readError = reason end
       return
     end
     chunks[#chunks + 1] = bytes
@@ -86,8 +94,8 @@ for _, id in ipairs(other) do candidates[#candidates + 1] = id end
 for _, address in ipairs(candidates) do
   local ok, init = pcall(loadInit, address)
   if ok and init then
-    if address ~= preferred then computer.setBootAddress(address) end
+    if address ~= preferred then assert(computer.setBootAddress(address)) end
     return init()
   end
 end
-error("No bootable filesystem")
+error(readError or "No bootable filesystem")

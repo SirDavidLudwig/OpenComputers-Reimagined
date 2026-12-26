@@ -1,11 +1,16 @@
 package li.cil.oc.core.lua;
 
+import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
+import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.device.BlockDevice;
 import li.cil.oc.core.device.Drive;
 import li.cil.oc.core.device.Eeprom;
+import li.cil.oc.core.device.FloppyDisk;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.device.VolumeManager;
 import li.cil.oc.core.runtime.ComputerRuntime;
+import li.cil.oc.core.runtime.EnergyBuffer;
 import li.cil.oc.core.runtime.Machine;
 import li.cil.oc.core.runtime.RuntimeHost;
 import org.junit.jupiter.api.AfterEach;
@@ -18,6 +23,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.nio.ByteBuffer;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.zip.Adler32;
@@ -92,6 +98,205 @@ class DiskFirmwareTest {
         for (int i = 0; machine.state() == Machine.State.RUNNING && i < 200; i++) machine.tick();
         assertEquals(Machine.State.STOPPED, machine.state(), () -> String.valueOf(machine.lastError()));
         assertEquals(expected, new String((byte[]) chip.invoke("getData", machine)[0], UTF_8));
+    }
+
+    private void runPowered() {
+        for (int i = 0; i < 500; i++) {
+            if (machine.state() != Machine.State.RUNNING && machine.state() != Machine.State.SLEEPING) break;
+            machine.power().charge(1);
+            machine.tick();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"drive", "installer", "bootstrap"})
+    void deniedBootReadsReportPowerFailure(String stage) throws Exception {
+        if (stage.equals("drive")) addDisk();
+        else {
+            var installer = UUID.randomUUID();
+            attach(installer, OpenOS.installer());
+            chip.invoke("setData", machine, installer.toString());
+        }
+        setup(true);
+        // The bootstrap case can afford init.lua alone. The boot library needs a full 2 KiB read.
+        machine.power().configure(stage.equals("bootstrap") ? 0.6 : 0.5, 0, false);
+        runPowered();
+        assertEquals(Machine.State.CRASHED, machine.state());
+        assertTrue(machine.lastError().getMessage().contains("not enough energy"), () -> machine.lastError().toString());
+    }
+
+    @Test
+    void deniedBootAddressChangeStopsBeforeRunningTheInstaller() throws Exception {
+        attach(UUID.randomUUID(), OpenOS.installer());
+        setup(true);
+        machine.power().configure(1, 0, false);
+        runPowered();
+        assertEquals(Machine.State.CRASHED, machine.state());
+        assertTrue(machine.lastError().getMessage().contains("not enough energy"), () -> machine.lastError().toString());
+        assertArrayEquals(new byte[0], (byte[]) chip.invoke("getData", machine)[0]);
+    }
+
+    private void checkOpenOS(String script) throws Exception {
+        temporary = UUID.randomUUID();
+        attach(temporary, new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(8192)));
+        // The test supply can run the CPU alone or power the devices as well.
+        var supply = new ComponentType<EnergyBuffer>("supply", Map.of(
+                "set", new Callback<>("Supply device power", (d,c,a) -> {
+                    d.configure(0.5, 0, a.checkBoolean(0));
+                    return null;
+                })));
+        attach(UUID.randomUUID(), new Component<>(supply, machine.power()));
+        var boot = UUID.randomUUID();
+        var system = new Component<>(MemoryFileSystem.TYPE, OpenOS.disk(1024 * 1024));
+        attach(boot, system);
+        chip.invoke("setData", machine, boot.toString());
+        setup(true);
+        var file = system.invoke("open", machine, "boot/99_power.lua", "w")[0];
+        assertEquals(true, system.invoke("write", machine, file, """
+                local component = require("component")
+                local power = component.supply.set
+                local function denied(result, reason)
+                  assert(not result and reason == "not enough energy", tostring(reason or result))
+                end
+                """ + script + "\nrequire('computer').shutdown()")[0]);
+        system.invoke("close", machine, file);
+        runPowered();
+        assertEquals(Machine.State.STOPPED, machine.state(), () -> String.valueOf(machine.lastError()));
+    }
+
+    @Test
+    void partitionReadAndUpdatePropagateDeniedAccessWithoutChangingTheTable() throws Exception {
+        var disk = addDisk();
+        checkOpenOS("""
+                local p = require("partition")
+                local disk = assert(p.read())
+                power(false)
+                denied(p.read())
+                denied(p.init(disk))
+                disk.drive.readSector = function() return disk.raw end
+                denied(p.init(disk))
+                assert(disk.kind == "blank")
+                """);
+        assertArrayEquals(new byte[64 * Drive.SECTOR], disk.drive.image());
+    }
+
+    @Test
+    void discoveryStopsWhenPowerIsLostAfterReadingThePartitionTable() throws Exception {
+        var disk = addDisk();
+        save(disk, table(2, 32));
+        checkOpenOS("""
+                local p = require("partition")
+                local disk = assert(p.read())
+                p.read = function() return disk end
+                power(false)
+                denied(p.discover(disk.storage))
+                """);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "0"})
+    void installerStopsWhenItsBlankDriveScanOrFormatProbeIsDenied(String index) throws Exception {
+        addDisk();
+        checkOpenOS("""
+                local p = require("partition")
+                local disk = assert(p.read())
+                disk.sectors = 2048
+                p.read = function() return disk end
+                local message
+                io.stderr = {write = function(_, text) message = text end}
+                io.stdout = {tty = false}
+                print = function() end
+                power(false)
+                assert(loadfile("/bin/install.lua"))(%s)
+                assert(message and message:find("not enough energy"), message)
+                """.formatted(index.isEmpty() ? "" : "'0'"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void installerReportsFailureToSaveTheBootAddress(boolean mounted) throws Exception {
+        addDisk();
+        checkOpenOS("""
+                local computer = require("computer")
+                local fs = require("filesystem")
+                local previous, set = computer.getBootAddress(), computer.setBootAddress
+                local attempted = false
+                computer.setBootAddress = function(address)
+                  attempted = true
+                  power(false)
+                  return set(address)
+                end
+                local message
+                io.stderr = {write = function(_, text) message = text end}
+                io.stdout = {tty = false}
+                print = function() end
+                local install = assert(loadfile("/bin/install.lua"))
+                if %s then
+                  assert(fs.makeDirectory("/minimal"))
+                  local prop = assert(io.open("/minimal/.prop", "w"))
+                  assert(prop:write("{setboot=true}"))
+                  assert(prop:close())
+                  assert(fs.copy("/init.lua", "/minimal/init.lua"))
+                  io.write = function() end
+                  io.read = function() return "y" end
+                  install("--from=/minimal", "--to=/tmp")
+                else
+                  fs.get("/").list = function() return {"init.lua"} end
+                  install("0")
+                end
+                assert(attempted, "expected an EEPROM write")
+                assert(message and message:find("not enough energy"), message or "missing EEPROM error")
+                assert(computer.getBootAddress() == previous)
+                """.formatted(mounted));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"seek", "close", "flush"})
+    void bufferedWritesReportPowerFailuresAndOnlyRetryPendingData(String operation) throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                local fs = require("filesystem")
+                assert(fs.mount("%s", "/disk"))
+                local file = assert(io.open("/disk/test", "a"))
+                file:setvbuf("full", 3)
+                assert(file:write("abc"))
+                assert(file:write("def"))
+                power(false)
+                denied(file:%s())
+                assert(fs.size("/disk/test") == 3)
+                assert(file.closed == ("%s" == "close"))
+                if not file.closed then
+                  power(true)
+                  assert(file:flush())
+                  assert(file:close())
+                  local input = assert(io.open("/disk/test"))
+                  assert(input:read("*a") == "abcdef")
+                  input:close()
+                end
+                """.formatted(floppy.address(), operation, operation));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"'*n'", "3"})
+    void retryAfterDeniedReadIncludesTheBufferedPrefix(String format) throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                assert(require("filesystem").mount("%s", "/disk"))
+                local file = assert(io.open("/disk/test", "w"))
+                assert(file:write("X123"))
+                assert(file:close())
+                local input = assert(io.open("/disk/test"))
+                input:setvbuf("full", 3)
+                assert(input:read(1) == "X")
+                power(false)
+                denied(input:read(%s))
+                power(true)
+                local expected = %s == 3 and "123" or 123
+                assert(input:read(%s) == expected)
+                input:close()
+                """.formatted(floppy.address(), format, format, format));
     }
 
     @ParameterizedTest
@@ -202,5 +407,130 @@ class DiskFirmwareTest {
             disk.storage.device().readHandles(machine, new DataInputStream(new ByteArrayInputStream(handles.toByteArray())));
         }
         expectBoot(id);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"copy", "rename", "cp", "mv", "cp -u", "write"})
+    void powerLossDuringCopyKeepsBothFilesAndAllowsARetry(String operation) throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                local fs = require("filesystem")
+                assert(fs.mount("%s", "/disk"))
+                local op = "%s"
+                local src = op == "write" and "/tmp/source" or "/disk/source"
+                local dst = (op == "write" or op == "cp -u") and "/disk/target" or "/tmp/target"
+                local function put(path, value)
+                  local file = assert(fs.open(path, "w"))
+                  assert(file:write(value))
+                  assert(file:close())
+                end
+                local function get(path)
+                  local file = assert(fs.open(path, "r"))
+                  local data = assert(file:read(1024))
+                  assert(file:close())
+                  return data
+                end
+                put(src, "new data")
+                put(dst, "old data")
+                local message
+                io.stderr = {write = function(_, text) message = text end}
+                local function transfer()
+                  if op == "copy" or op == "write" then return fs.copy(src, dst) end
+                  if op == "rename" then return fs.rename(src, dst) end
+                  if op == "cp -u" then return assert(loadfile("/bin/cp.lua"))("-u", src, dst) end
+                  return assert(loadfile("/bin/" .. op .. ".lua"))(src, dst)
+                end
+                power(false)
+                local ok, reason = transfer()
+                if type(ok) == "number" then
+                  assert(ok == 1 and message and message:find("not enough energy"), message or ok)
+                else
+                  denied(ok, reason)
+                end
+                power(true)
+                assert(get(src) == "new data")
+                assert(get(dst) == "old data")
+                local retried = transfer()
+                assert(retried == true or retried == 0)
+                assert(get(dst) == "new data")
+                assert(fs.exists(src) == (op ~= "rename" and op ~= "mv"))
+                """.formatted(floppy.address(), operation));
+    }
+
+    @Test
+    void deniedSecondChunkDoesNotLeaveAPartialFileOrDeleteADeviceStream() throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                local fs = require("filesystem")
+                assert(fs.mount("%s", "/disk"))
+                local source = assert(fs.open("/disk/input", "w"))
+                assert(source:write(string.rep("x", 1025)))
+                source:close()
+                local disk = fs.get("/disk/input")
+                local read, count = disk.read, 0
+                disk.read = function(...)
+                  count = count + 1
+                  if count == 2 then power(false) end
+                  return read(...)
+                end
+                denied(fs.rename("/disk/input", "/tmp/new"))
+                assert(count == 2 and not fs.exists("/tmp/new"))
+                assert(fs.size("/disk/input") == 1025)
+                local opened, removed = false, false
+                assert(fs.mount({
+                  address = "stream",
+                  exists = function() return true end,
+                  isDirectory = function() return false end,
+                  open = function() opened = true return 1 end,
+                  close = function() return true end,
+                  remove = function() removed = true end
+                }, "/stream"))
+                denied(fs.copy("/disk/input", "/stream/sink"))
+                assert(not removed, "existing stream removed after denied read")
+                assert(not opened, "existing stream opened after denied first read")
+                """.formatted(floppy.address()));
+    }
+
+    @Test
+    void renameIntoAnEepromStreamKeepsTheSourceWhenProgrammingIsDeniedOnClose() throws Exception {
+        checkOpenOS("""
+                local fs = require("filesystem")
+                local target = "/dev/components/by-address/" .. component.eeprom.address .. "/data"
+                assert(fs.exists(target), target)
+                local old = component.eeprom.getData()
+                local file = assert(fs.open("/tmp/boot", "w"))
+                assert(file:write("boot"))
+                file:close()
+                power(false)
+                denied(fs.rename("/tmp/boot", target))
+                assert(fs.exists("/tmp/boot"))
+                assert(component.eeprom.getData() == old)
+                power(true)
+                assert(fs.rename("/tmp/boot", target))
+                assert(not fs.exists("/tmp/boot"))
+                assert(component.eeprom.getData() == "boot")
+                """);
+    }
+
+    @Test
+    void installerRefusesAnUnreadablePropertiesFile() throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                local fs = require("filesystem")
+                assert(fs.mount("%s", "/disk"))
+                local file = assert(io.open("/disk/.prop", "w"))
+                assert(file:write("{setboot=true}"))
+                assert(file:close())
+                local install = assert(loadfile("/bin/install.lua"))
+                local message
+                io.stderr = {write = function(_, text) message = text end}
+                io.read = function() error("should not start installing") end
+                power(false)
+                assert(install("--from=/disk", "--to=/tmp") == 1)
+                assert(message and message:find("not enough energy"), tostring(message))
+                """.formatted(floppy.address()));
     }
 }

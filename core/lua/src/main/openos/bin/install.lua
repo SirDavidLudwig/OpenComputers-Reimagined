@@ -51,7 +51,8 @@ local function installDisk(index)
     print("Checking for existing data...")
     local zero = string.rep("\0", sector)
     for i = 2, disk.sectors do
-      assert(disk.drive.readSector(i) == zero, "drive is not blank")
+      local bytes = assert(disk.drive.readSector(i))
+      assert(bytes == zero, "drive is not blank")
       if i % 128 == 0 or i == disk.sectors then progress(i, disk.sectors, "sectors") end
     end
     assert(partition.init(disk))
@@ -63,7 +64,7 @@ local function installDisk(index)
     if volume.start == entry.start and volume.count == entry.count then address = volume.address end
   end
   if not address then
-    if disk.drive.readSector(entry.start):sub(1, 4) == "OCF1" then
+    if assert(disk.drive.readSector(entry.start)):sub(1, 4) == "OCF1" then
       address = assert(storage.mount(entry.start, entry.count))
     else
       -- Native formatting verifies the entire range and refuses to erase existing bytes.
@@ -111,7 +112,8 @@ local function installDisk(index)
   end
   copy("/init.lua", staging)
   assert(target.rename(staging, "/init.lua"))
-  assert(computer.setBootAddress(address), "could not set boot address")
+  local ok, reason = computer.setBootAddress(address)
+  assert(ok, reason or "could not set boot address")
   print("Installation complete! Run reboot to boot from the hard drive.")
 end
 
@@ -154,7 +156,11 @@ do
     io.stderr:write("failed to load install: " .. tostring(reason) .. "\n")
     return 1
   end
-  options = basic(...)
+  options, reason = basic(...)
+  if reason then
+    io.stderr:write("install: " .. reason .. "\n")
+    return 1
+  end
 end
 
 if not options then
@@ -176,18 +182,21 @@ for _, inst in ipairs(options.cp_args) do
   end
 end
 
-print("Installation complete!")
-
 if options.setlabel then
   pcall(options.target.dev.setLabel, options.label)
 end
 
 if options.setboot then
   local address = options.target.dev.address
-  if computer.setBootAddress(address) then
-    print("Boot address set to " .. address)
+  local ok, reason = computer.setBootAddress(address)
+  if not ok then
+    io.stderr:write("install: " .. (reason or "could not set boot address") .. "\n")
+    return 1
   end
+  print("Boot address set to " .. address)
 end
+
+print("Installation complete!")
 
 if options.reboot then
   io.write("Reboot now? [Y/n] ")

@@ -119,23 +119,60 @@ function filesystem.isLink(path)
   return false
 end
 
+local function copyTemp(path)
+  local base = filesystem.path(path) .. ".copy"
+  local n = 1
+  while filesystem.exists(base .. n) do n = n + 1 end
+  return base .. n
+end
+
 function filesystem.copy(fromPath, toPath)
-  local data = false
+  local target, reason = filesystem.realPath(toPath)
+  if not target then return nil, reason end
+  if filesystem.isDirectory(target) then return nil, "is a directory" end
+  -- Keep the old file until the replacement has been written in full.
+  -- Device streams such as /dev/null have no rename operation.
+  local exists = filesystem.exists(target)
+  local replace = exists and filesystem.get(target).rename
+  local path = replace and copyTemp(target) or target
   local input, reason = filesystem.open(fromPath, "rb")
-  if input then
-    local output = filesystem.open(toPath, "wb")
-    if output then
-      repeat
-        data, reason = input:read(1024)
-        if not data then break end
-        data, reason = output:write(data)
-        if not data then data, reason = false, "failed to write" end
-      until not data
-      output:close()
-    end
+  if not input then return nil, reason end
+  -- Some device streams commit even an empty write when closed.
+  local data, reason = input:read(1024)
+  if reason then
     input:close()
+    return nil, reason
   end
-  return data == nil, reason
+  local output, reason = filesystem.open(path, "wb")
+  if not output then
+    input:close()
+    return nil, reason
+  end
+  while data do
+    local ok, err = output:write(data)
+    if not ok then
+      reason = err or "failed to write"
+      break
+    end
+    data, reason = input:read(1024)
+  end
+  local _, closeError = output:close()
+  input:close()
+  reason = reason or closeError
+  if not reason and replace then
+    local backup = copyTemp(target)
+    local ok, err = filesystem.rename(target, backup)
+    if ok then
+      ok, err = filesystem.rename(path, target)
+      if ok then filesystem.remove(backup) else filesystem.rename(backup, target) end
+    end
+    if not ok then reason = err or "failed to replace file" end
+  end
+  if reason then
+    if replace or not exists then filesystem.remove(path) end
+    return nil, reason
+  end
+  return true
 end
 
 local function readonly_wrap(proxy)

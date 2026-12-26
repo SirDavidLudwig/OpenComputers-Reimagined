@@ -38,10 +38,13 @@ function buffer:close()
   end
   local parent = self.parent
 
-  if parent.mode.w or parent.mode.a then
-    parent:flush()
-  end
+  local ok, reason = true
+  if parent.mode.w or parent.mode.a then ok, reason = parent:flush() end
   parent.closed = true
+  if not ok then
+    self.close(parent.stream)
+    return nil, reason
+  end
   return self.close(parent.stream)
 end
 
@@ -51,6 +54,7 @@ function buffer:flush()
     self.bufferWrite = ""
     local result, reason = self.stream:write(tmp)
     if not result then
+      self.bufferWrite = tmp .. self.bufferWrite
       return nil, reason or "bad file descriptor"
     end
   end

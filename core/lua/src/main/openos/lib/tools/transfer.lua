@@ -31,14 +31,16 @@ end
 
 local function areEqual(path1, path2)
   local f1, f2 = fs.open(path1, "rb")
-  local result = true
+  local result, reason = true
   if f1 then
     f2 = fs.open(path2, "rb")
     if f2 then
       local chunkSize = 4 * 1024
       repeat
-        local s1, s2 = f1:read(chunkSize), f2:read(chunkSize)
-        if s1 ~= s2 then
+        local s1, err1 = f1:read(chunkSize)
+        local s2, err2 = f2:read(chunkSize)
+        reason = err1 or err2
+        if reason or s1 ~= s2 then
           result = false
           break
         end
@@ -48,7 +50,7 @@ local function areEqual(path1, path2)
     f1:close()
   end
   assert(f1 and f2, "could not open files for reading: " .. path1 .. ", " .. path2)
-  return result
+  return result, reason
 end
 
 local function status(verbose, from, to)
@@ -194,8 +196,10 @@ function lib.recurse(fromPath, toPath, options, origin, top)
       if options.n then
         return true
       end
-      if options.u and not toIsDir and areEqual(fromReal, toReal) then
-        return true
+      if options.u and not toIsDir then
+        local equal, reason = areEqual(fromReal, toReal)
+        if reason then return nil, reason end
+        if equal then return true end
       end
       if options.i then
         if not prompt("overwrite '" .. toPath .. "'?") then
@@ -205,7 +209,6 @@ function lib.recurse(fromPath, toPath, options, origin, top)
       if toIsDir then
         return nil, "cannot overwrite directory '" .. toPath .. "' with non-directory"
       end
-      fs.remove(toReal)
     end
     status(verbose, fromPath, toPath)
     return release(fs.copy(fromPathFull, toPathFull))

@@ -3,11 +3,15 @@ do
   local function loadfile(file)
     local handle = assert(invoke(addr, "open", file))
     local buffer = ""
-    repeat
-      local data = invoke(addr, "read", handle, math.maxinteger or math.huge)
-      buffer = buffer .. (data or "")
-    until not data
-    invoke(addr, "close", handle)
+    while true do
+      local data, reason = invoke(addr, "read", handle, math.maxinteger or math.huge)
+      if not data then
+        invoke(addr, "close", handle)
+        if reason then error(reason) end
+        break
+      end
+      buffer = buffer .. data
+    end
     return load(buffer, "=" .. file, "bt", _G)
   end
   loadfile("/lib/core/boot.lua")(loadfile)

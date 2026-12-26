@@ -40,7 +40,8 @@ function partition.read(storage)
   end
   local drive, reason = component.proxy(storage.getDrive())
   if not drive then return nil, reason end
-  local raw = drive.readSector(1)
+  local raw, err = drive.readSector(1)
+  if not raw then return nil, err end
   local disk = {storage = storage, drive = drive, entries = {}, raw = raw,
     sectors = math.floor(drive.getCapacity() / drive.getSectorSize())}
   if raw:sub(1, 4) ~= "OCPT" then
@@ -76,7 +77,9 @@ local function save(disk, index, replacement)
   end
   raw = raw .. string.rep("\0", #disk.raw - #raw - 4)
   raw = raw .. checksum(raw)
-  if disk.drive.readSector(1) ~= disk.raw then return nil, "partition table changed" end
+  local current, err = disk.drive.readSector(1)
+  if not current then return nil, err end
+  if current ~= disk.raw then return nil, "partition table changed" end
   local ok, reason = disk.drive.writeSector(1, raw)
   if not ok then return nil, reason end
   disk.raw, disk.kind = raw, "table"
@@ -153,14 +156,16 @@ end
 -- Let OpenOS's ordinary component_added handler mount each newly attached
 -- filesystem. An unknown format belongs to its own driver.
 function partition.discover(storage)
-  local disk = partition.read(storage)
-  if not disk or (disk.kind ~= "table" and disk.kind ~= "filesystem") then return end
+  local disk, reason = partition.read(storage)
+  if not disk then return nil, reason end
+  if disk.kind ~= "table" and disk.kind ~= "filesystem" then return end
   local mounted = storage.volumes()
   for i = 0, slots do
     local entry = partition.range(disk, i)
-    if entry and not overlaps(mounted, entry.start, entry.count)
-        and disk.drive.readSector(entry.start):sub(1, 4) == "OCF1" then
-      storage.mount(entry.start, entry.count)
+    if entry and not overlaps(mounted, entry.start, entry.count) then
+      local raw, err = disk.drive.readSector(entry.start)
+      if not raw then return nil, err end
+      if raw:sub(1, 4) == "OCF1" then storage.mount(entry.start, entry.count) end
     end
   end
 end

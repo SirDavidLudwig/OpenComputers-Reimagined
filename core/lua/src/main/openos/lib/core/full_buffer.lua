@@ -18,7 +18,8 @@ function buffer:seek(whence, offset)
   assert(math.floor(offset) == offset, "bad argument #2 (not an integer)")
 
   if self.mode.w or self.mode.a then
-    self:flush()
+    local ok, reason = self:flush()
+    if not ok then return nil, reason end
   elseif whence == "cur" then
     offset = offset - #self.bufferRead
   end
@@ -109,8 +110,12 @@ function buffer:readNumber(readChunk)
   end
 
   while true do
-    local peeked = peek()
+    local peeked, reason = peek()
     if not peeked then
+      if reason then
+        self.bufferRead = number_text .. self.bufferRead
+        return nil, reason
+      end
       break
     end
 
@@ -154,6 +159,7 @@ function buffer:readBytesOrChars(readChunk, n)
       local result, reason = readChunk(self)
       if not result then
         if reason then
+          self.bufferRead = data .. self.bufferRead
           return result, reason
         else -- eof
           return current_data_len > 0 and data or nil
