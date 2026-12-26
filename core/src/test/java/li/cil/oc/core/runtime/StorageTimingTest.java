@@ -69,9 +69,12 @@ class StorageTimingTest {
         for (int i = 0; i < 15; i++) assertNotNull(context.tryInvoke(raw, "readSector", 1));
         assertNotNull(context.tryInvoke(fs, "write", writer, "abc"));
         assertNull(context.tryInvoke(raw, "readByte", 1));
+        assertEquals(16, pc.driveAccesses());
+        assertEquals(0, pc.floppyAccesses());
         pc.tick();
         assertNotNull(context.tryInvoke(raw, "readByte", 1));
         assertNull(context.tryInvoke(fs, "write", writer, new byte[2049]));
+        assertEquals(17, pc.driveAccesses());
         assertEquals(3, pc.node().invoke(fs, "size", "file")[0]);
     }
 

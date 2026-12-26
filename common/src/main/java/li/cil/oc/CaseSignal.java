@@ -1,0 +1,38 @@
+package li.cil.oc;
+
+import dev.architectury.networking.NetworkManager;
+import li.cil.oc.core.runtime.Beep;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+
+import java.util.Optional;
+
+record CaseSignal(BlockPos pos, String event, Optional<Beep> tone) implements CustomPacketPayload {
+    private static final Type<CaseSignal> TYPE = new Type<>(Identifier.fromNamespaceAndPath(OpenComputers.MOD_ID, "case_signal"));
+
+    @Override public Type<CaseSignal> type() { return TYPE; }
+
+    static void register() {
+        var beep = StreamCodec.composite(ByteBufCodecs.VAR_INT, Beep::frequency,
+                ByteBufCodecs.VAR_INT, Beep::milliseconds, ByteBufCodecs.stringUtf8(32), Beep::pattern, Beep::new);
+        NetworkManager.registerS2C(TYPE, StreamCodec.composite(BlockPos.STREAM_CODEC, CaseSignal::pos,
+                ByteBufCodecs.stringUtf8(16), CaseSignal::event, ByteBufCodecs.optional(beep), CaseSignal::tone,
+                CaseSignal::new), (signal, context) -> context.queue(() -> {
+            var level = context.getPlayer().level();
+            if (level.isLoaded(signal.pos) && level.getBlockEntity(signal.pos) instanceof ComputerCaseEntity computer)
+                CaseSound.receive(computer, signal);
+        }));
+    }
+
+    static void send(ComputerCaseEntity computer, String event, Beep tone) {
+        if (!(computer.getLevel() instanceof ServerLevel level) || computer.isRemoved()) return;
+        var pos = computer.getBlockPos();
+        var signal = new CaseSignal(pos, event, Optional.ofNullable(tone));
+        for (var player : level.players())
+            if (pos.closerToCenterThan(player.position(), 16)) NetworkManager.sendToPlayer(player, signal);
+    }
+}

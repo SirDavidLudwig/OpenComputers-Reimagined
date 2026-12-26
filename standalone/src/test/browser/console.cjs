@@ -97,11 +97,13 @@ async function test() {
     await page.waitForSelector("#gpuTier", {state:"detached"});
     await page.click("#power");
     await page.waitForFunction(() => document.querySelector("#error").textContent.includes("no GPU"));
+    await page.waitForSelector("#status.fault");
     await page.selectOption("#caseGpu", "2");
     await page.click("#applyParts");
     await page.waitForSelector("#gpuTier");
     await page.click("#power");
     await line("> █");
+    assert.equal(await page.locator("#status.fault").count(), 0);
     assert(await page.isDisabled("#cpu"));
     await page.click("#assembly summary");
     const screenTier = page.getByLabel("Screen tier", {exact:true});

@@ -3,14 +3,18 @@ package li.cil.oc;
 import dev.architectury.registry.menu.ExtendedMenuDataProvider;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.lua.LuaArchitecture;
+import li.cil.oc.core.runtime.Beep;
 import li.cil.oc.core.runtime.Machine;
 import li.cil.oc.core.runtime.RuntimeHost;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.Containers;
@@ -43,10 +47,24 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     private long uptime;
     private boolean refreshDue, saveDue;
     private String error = "";
+    private boolean floppyPresent;
+    private long hdd, floppy;
+
+    // Client feedback is transient and never written to the machine checkpoint.
+    long activityUntil, nextHdd, nextFloppy;
+    boolean fault;
+    java.util.function.BooleanSupplier humming = () -> false;
+    Runnable stopTone = () -> {};
+
     final SimpleContainer parts = new SimpleContainer(CaseSocket.values().length) {
         @Override public void setChanged() {
             super.setChanged();
             ComputerCaseEntity.this.setChanged();
+            boolean present = !getItem(CaseSocket.FLOPPY.ordinal()).isEmpty();
+            if (floppyPresent != present) {
+                floppyPresent = present;
+                CaseSignal.send(ComputerCaseEntity.this, present ? "floppy_insert" : "floppy_eject", null);
+            }
         }
     };
 
@@ -79,6 +97,10 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         return ByteBufCodecs.VAR_INT;
     }
 
+    @Override public void beep(UUID computer, Beep sound) {
+        CaseSignal.send(this, "beep", sound);
+    }
+
     void tick() {
         if (session == null && !LuaArchitecture.isAvailable()) {
             error = "Native Lua 5.3 unavailable";
@@ -89,6 +111,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         try {
             if (session == null) {
                 error = "";
+                hdd = floppy = 0;
                 session = new CaseComputer(this);
                 uptime = session.boot(folder());
             } else {
@@ -105,7 +128,13 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
             session.machine.tick();
             if (session == null) return;
             level.getChunkAt(worldPosition).markUnsaved();
-            uptime++;
+            if (uptime++ % 4 == 0) {
+                long drive = session.machine.driveAccesses(), disk = session.machine.floppyAccesses();
+                if (drive != hdd) CaseSignal.send(this, "hdd_access", null);
+                if (disk != floppy) CaseSignal.send(this, "floppy_access", null);
+                hdd = drive;
+                floppy = disk;
+            }
             if (session.machine.lastError() != null) throw session.machine.lastError();
             return;
         } catch (Exception failure) {
@@ -123,6 +152,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
 
     private void stopCase() {
         powerOff();
+        if (!error.isEmpty()) CaseSignal.send(this, "fault", Beep.fault(error));
         level.setBlockAndUpdate(worldPosition, getBlockState().setValue(LIT, false));
     }
 
@@ -155,7 +185,11 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
 
     @Override public void setBlockState(BlockState state) {
         super.setBlockState(state);
-        if (!state.getValue(LIT)) powerOff();
+        if (state.getValue(LIT)) fault = false;
+        else {
+            activityUntil = 0;
+            powerOff();
+        }
     }
 
     @Override public void preRemoveSideEffects(BlockPos pos, BlockState state) {
@@ -169,13 +203,26 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         super.setRemoved();
     }
 
+    @Override public ClientboundBlockEntityDataPacket getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
+    }
+
+    @Override public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
+        var tag = new CompoundTag();
+        tag.putBoolean("fault", !powered() && !error.isEmpty());
+        return tag;
+    }
+
     @Override protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
+        fault = input.getBooleanOr("fault", false);
+        if (level != null && level.isClientSide()) return;
         shutdown();
         address = input.read("address", UUIDUtil.CODEC).orElseGet(UUID::randomUUID);
         checkpoint = input.read("checkpoint", UUIDUtil.CODEC).orElse(null);
         parts.getItems().clear();
         ContainerHelper.loadAllItems(input, parts.getItems());
+        floppyPresent = !parts.getItem(CaseSocket.FLOPPY.ordinal()).isEmpty();
     }
 
     @Override protected void saveAdditional(ValueOutput output) {

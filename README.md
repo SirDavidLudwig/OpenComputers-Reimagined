@@ -14,7 +14,11 @@ Start with a **Tier 3 Computer Case** or a **Creative Computer Case**. Both have
 
 Sneak and use the case with an empty hand to toggle power directly. Turn off the computer to change parts. The case displays any boot error near the power switch. Older empty cases need hardware to start. Tier 1 and 2 cases can boot an installed drive of a compatible tier. Mining a case drops its installed parts separately. A placed case gets a new address.
 
-The case and terminal use the original 1.16.5 textures and Unscii font ([credits](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). Existing cases now need physical peripherals for terminal access. Each screen connects to one adjacent case through its back, sides, top or bottom. Keep other cases clear of those faces. A case can drive multiple independent screens. Use the GPU’s `bind` method to select a screen by address. Without a keyboard the terminal is read-only.
+The case and terminal use the original 1.16.5 hardware sounds, textures and Unscii font ([credits](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). Existing cases now need physical peripherals for terminal access. Each screen connects to one adjacent case through its back, sides, top or bottom. Keep other cases clear of those faces. A case can drive multiple independent screens. Use the GPU’s `bind` method to select a screen by address. Without a keyboard the terminal is read-only.
+
+The green light on the front of the case shows power. The smaller light flashes for hard drive or floppy activity. A failed start flashes red and plays a diagnostic pattern. Adjust **Blocks** in Minecraft's sound settings to control the hum, drives and speaker. Drive sounds are limited to one per drive type every half second at 20 ticks per second.
+
+Try `computer.beep(880, 0.25)` or `computer.beep(".-")` at the OpenOS Lua prompt in either host. Numeric tones accept 20–2000 Hz, pause the computer for 0.05–5 seconds and default to 440 Hz for 0.1 seconds. Patterns play asynchronously and accept up to 32 dots and dashes. Reboot a computer suspended on an older runtime to load the new speaker API.
 
 The lower of the screen and GPU tiers sets the maximum mode. Tier 1 supports 50 × 16 in black and white, Tier 2 supports 80 × 25 with 16 colors, and Tier 3 supports 160 × 50 with 256 colors. Each case has a private component network and unlimited power. Cables, multiblock screens and connections to power mods are still pending. With native Lua, a lit case [resumes its session](#live-checkpoints) after a world save and reload. Turning off the case or mining it ends the session. Worlds saved without a live checkpoint boot from disk the first time.
 
@@ -37,6 +41,8 @@ The original recipe set skips the intermediate Circuit Board. It remains availab
 ## Run a standalone computer
 
 Use JDK 25 or newer. On Windows, use `gradlew.bat`.
+
+Use the speaker button below the display to enable sound for this tab. The console starts muted. In OpenOS mode the **HDD** and **FDD** indicators show hard drive and floppy activity even when muted.
 
 ### Computer case
 
@@ -96,7 +102,7 @@ The installer contains [OpenOS](core/lua/src/main/openos) from the supplied Open
 
 The standalone host keeps machine state in `standalone/run/openos/computer.bin`, drives A, B and C in `drive.ocdisk`, `drive-2.ocdisk` and `drive-3.ocdisk` and one writable 512 KiB floppy in `floppy.ocdisk`. It creates the floppy on first insertion. Eject it before moving its file between stopped hosts. All writable media are memory-mapped. Drive A reports 1 MiB to the guest. Its host file starts at 268 bytes and grows by 512 bytes per nonzero sector, even for writes at the end of the drive. The file never exceeds 1 MiB. Clearing sectors to zero reclaims their space at the next save. The host filesystem may round these sizes up to its allocation unit. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. OpenOS and the basic console reject each other's saves.
 
-OpenOS runs on the installed virtual devices. Internet, redstone, user management and speaker output are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU, 1 MiB of guest RAM and a tier-one HDD. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
+OpenOS runs on the installed virtual devices. Internet, redstone and user management are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU, 1 MiB of guest RAM and a tier-one HDD. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
 
 ### Using the blank hard drive
 

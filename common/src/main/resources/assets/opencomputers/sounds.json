@@ -1,0 +1,127 @@
+{
+  "computer_running": {
+    "sounds": [
+      {
+        "name": "opencomputers:computer_running",
+        "stream": true
+      }
+    ],
+    "subtitle": "subtitles.opencomputers.computer_running"
+  },
+  "floppy_access": {
+    "sounds": [
+      {
+        "name": "opencomputers:floppy_access1",
+        "preload": true
+      },
+      {
+        "name": "opencomputers:floppy_access2",
+        "preload": true
+      },
+      {
+        "name": "opencomputers:floppy_access3",
+        "preload": true
+      },
+      {
+        "name": "opencomputers:floppy_access4",
+        "preload": true
+      },
+      {
+        "name": "opencomputers:floppy_access5",
+        "preload": true
+      },
+      {
+        "name": "opencomputers:floppy_access6",
+        "preload": true
+      }
+    ],
+    "subtitle": "subtitles.opencomputers.floppy_access"
+  },
+  "floppy_eject": {
+    "sounds": [
+      {
+        "name": "opencomputers:floppy_eject",
+        "preload": true
+      }
+    ],
+    "subtitle": "subtitles.opencomputers.floppy_eject"
+  },
+  "floppy_insert": {
+    "sounds": [
+      {
+        "name": "opencomputers:floppy_insert",
+        "preload": true
+      }
+    ],
+    "subtitle": "subtitles.opencomputers.floppy_insert"
+  },
+  "hdd_access": {
+    "sounds": [
+      {
+        "name": "opencomputers:hdd_access1",
+        "preload": true
+      },
+      {
+        "name": "opencomputers:hdd_access2",
+        "preload": true
+      },
+      {
+        "name": "opencomputers:hdd_access3",
+        "preload": true
+      },
+      {
+        "name": "opencomputers:hdd_access4",
+        "preload": true
+      },
+      {
+        "name": "opencomputers:hdd_access5",
+        "preload": true
+      },
+      {
+        "name": "opencomputers:hdd_access6",
+        "preload": true
+      },
+      {
+        "name": "opencomputers:hdd_access7",
+        "preload": true
+      }
+    ],
+    "subtitle": "subtitles.opencomputers.hdd_access"
+  },
+  "tone_40": {
+    "sounds": [
+      {
+        "name": "opencomputers:tone_40",
+        "preload": true
+      }
+    ],
+    "subtitle": "subtitles.opencomputers.beep"
+  },
+  "tone_160": {
+    "sounds": [
+      {
+        "name": "opencomputers:tone_160",
+        "preload": true
+      }
+    ],
+    "subtitle": "subtitles.opencomputers.beep"
+  },
+  "tone_640": {
+    "sounds": [
+      {
+        "name": "opencomputers:tone_640",
+        "preload": true
+      }
+    ],
+    "subtitle": "subtitles.opencomputers.beep"
+  },
+  "tone_1000": {
+    "sounds": [
+      {
+        "name": "opencomputers:tone_1000",
+        "preload": true
+      }
+    ],
+    "subtitle": "subtitles.opencomputers.beep"
+  }
+}

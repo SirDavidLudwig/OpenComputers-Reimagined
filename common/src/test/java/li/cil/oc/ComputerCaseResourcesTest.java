@@ -20,6 +20,26 @@ class ComputerCaseResourcesTest {
     }
 
     @Test
+    void caseSoundsHaveSubtitlesAndPlayableSamples() throws IOException {
+        var sounds = json("assets/opencomputers/sounds");
+        var names = json("assets/opencomputers/lang/en_us");
+        for (var id : "computer_running floppy_insert floppy_eject floppy_access hdd_access tone_40 tone_160 tone_640 tone_1000".split(" ")) {
+            var event = sounds.getAsJsonObject(id);
+            assertTrue(names.has(event.get("subtitle").getAsString()));
+            var variants = event.getAsJsonArray("sounds");
+            assertEquals(id.equals("hdd_access") ? 7 : id.equals("floppy_access") ? 6 : 1, variants.size());
+            for (var sample : variants) {
+                var name = sample.getAsJsonObject().get("name").getAsString();
+                try (var in = getClass().getResourceAsStream(name.replace("opencomputers:", "/assets/opencomputers/sounds/") + ".ogg")) {
+                    assertNotNull(in, name);
+                    assertEquals("OggS", new String(in.readNBytes(4), StandardCharsets.US_ASCII));
+                    assertTrue(in.readAllBytes().length > 3700, name);
+                }
+            }
+        }
+    }
+
+    @Test
     void menuNamesEverySocketAndControl() throws IOException {
         var names = json("assets/opencomputers/lang/en_us");
         for (var label : "cpu ram card hdd eeprom floppy start stop".split(" "))

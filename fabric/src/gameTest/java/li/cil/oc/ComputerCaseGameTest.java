@@ -91,6 +91,9 @@ public class ComputerCaseGameTest {
         test.runAfterDelay(4, () -> {
             test.assertBlockProperty(POS, LIT, false);
             test.assertTrue(computer.error().contains("no CPU"), "Missing boot diagnostic");
+            var tag = computer.getUpdateTag(test.getLevel().registryAccess());
+            test.assertTrue(tag.getBooleanOr("fault", false), "Late viewers need the failed case light");
+            test.assertTrue(tag.keySet().equals(java.util.Set.of("fault")), "Leaked case inventory or checkpoint");
             test.succeed();
         });
     }

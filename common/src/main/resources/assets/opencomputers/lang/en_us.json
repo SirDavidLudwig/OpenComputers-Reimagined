@@ -1,4 +1,10 @@
 {
+  "subtitles.opencomputers.computer_running": "Computer hums",
+  "subtitles.opencomputers.floppy_insert": "Floppy disk inserted",
+  "subtitles.opencomputers.floppy_eject": "Floppy disk ejected",
+  "subtitles.opencomputers.floppy_access": "Floppy drive whirs",
+  "subtitles.opencomputers.hdd_access": "Hard drive clicks",
+  "subtitles.opencomputers.beep": "Computer beeps",
   "block.opencomputers.computer_case": "Computer Case (Tier 1)",
   "gui.opencomputers.cpu": "CPU",
   "gui.opencomputers.ram": "RAM",

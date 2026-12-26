@@ -46,7 +46,8 @@ final class ComputerCaseBlock extends HorizontalDirectionalBlock implements Enti
 
     @Override
     public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
-        if (level.isClientSide() || !state.getValue(LIT) || type != OpenComputers.CASE_ENTITY.get()) return null;
+        if (!state.getValue(LIT) || type != OpenComputers.CASE_ENTITY.get()) return null;
+        if (level.isClientSide()) return (world, pos, current, entity) -> CaseSound.hum((ComputerCaseEntity) entity);
         return (world, pos, current, entity) -> ((ComputerCaseEntity) entity).tick();
     }
 

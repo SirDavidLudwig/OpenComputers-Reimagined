@@ -20,12 +20,18 @@ public class CaseClientTest implements FabricClientGameTest {
         try (var world = context.worldBuilder().create()) {
             var connection = world.getConnection();
             connection.waitForChunksDownload();
+            var sounds = new java.util.concurrent.ConcurrentHashMap<String, net.minecraft.client.resources.sounds.SoundInstance>();
+            net.minecraft.client.sounds.SoundEventListener listener = (sound, event, range, relative) -> {
+                if (sound.getIdentifier().getNamespace().equals("opencomputers"))
+                    sounds.put(sound.getIdentifier().getPath(), sound);
+            };
+            context.runOnClient(mc -> mc.getSoundManager().addListener(listener));
             world.getServer().runOnServer(server -> {
                 var player = connection.getServerPlayer();
                 var level = connection.getServerLevel();
                 var pos = player.blockPosition().east(2);
                 var state = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:computer_case_3"))
-                        .defaultBlockState();
+                        .defaultBlockState().setValue(ComputerCaseBlock.FACING, Direction.WEST);
                 level.setBlockAndUpdate(pos, state);
                 level.setBlockAndUpdate(pos.above(), BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:screen_2"))
                         .defaultBlockState().setValue(ScreenBlock.FACING, Direction.WEST));
@@ -54,6 +60,8 @@ public class CaseClientTest implements FabricClientGameTest {
             context.getInput().pressKey(InputConstants.KEY_ESCAPE);
             use(context, world, 1);
             awaitText(context, "/home #");
+            if (!sounds.keySet().containsAll(java.util.List.of("floppy_insert", "computer_running", "floppy_access")))
+                throw new AssertionError("Missing case sounds during boot: " + sounds.keySet());
             checkTextInput(context, true);
             context.runOnClient(mc -> mc.keyboardHandler.textInput(mc.getWindow().handle(), "echo 1235"));
             context.getInput().pressKey(InputConstants.KEY_LEFT);
@@ -71,6 +79,12 @@ public class CaseClientTest implements FabricClientGameTest {
             context.getInput().typeChars("lua");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             awaitPrompt(context, "lua>");
+            context.getInput().typeChars("computer.beep(880,1)");
+            context.getInput().pressKey(InputConstants.KEY_RETURN);
+            context.waitFor(mc -> sounds.containsKey("tone_640"));
+            if (sounds.get("tone_640").getPitch() != 880f / 640)
+                throw new AssertionError("Incorrect computer.beep pitch");
+            awaitPrompt(context, "lua>");
             context.getInput().typeChars("clear");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu
@@ -85,9 +99,30 @@ public class CaseClientTest implements FabricClientGameTest {
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.screen.display != null
                     && menu.screen.display.cell(40, 16).background() != 0);
+            sounds.remove("hdd_access");
+            context.getInput().typeChars("for i=1,20 do component.drive.readSector(1); os.sleep(0.1) end");
+            context.getInput().pressKey(InputConstants.KEY_RETURN);
+            context.waitFor(mc -> sounds.containsKey("hdd_access"));
             context.getInput().pressKey(InputConstants.KEY_ESCAPE);
             context.waitFor(mc -> mc.gui.screen() == null);
             checkTextInput(context, false);
+            context.getInput().lookAt(context.computeOnClient(mc -> mc.player.blockPosition().east(2)));
+            context.waitTicks(3);
+            var face = screenshot(context, "case-lights");
+            int lamps = 0;
+            for (int y = 0; y < face.getHeight(); y++) {
+                int strips = 0;
+                boolean lit = false;
+                for (int x = face.getWidth() / 4; x < 3 * face.getWidth() / 4; x++) {
+                    int rgb = face.getRGB(x, y);
+                    boolean green = Math.abs((rgb >> 16 & 255) - 51) < 10 && Math.abs((rgb >> 8 & 255) - 204) < 10
+                            && Math.abs((rgb & 255) - 51) < 10;
+                    if (green && !lit) strips++;
+                    lit = green;
+                }
+                if (strips == 2) lamps++;
+            }
+            if (lamps < 3) throw new AssertionError("Missing full-bright power and disk lights");
             context.getInput().lookAt(context.computeOnClient(mc -> mc.player.blockPosition().east(2).above()));
             context.waitTicks(5);
             var panel = screenshot(context, "world-display");
@@ -105,6 +140,7 @@ public class CaseClientTest implements FabricClientGameTest {
             use(context, world, 2);
             context.waitFor(mc -> mc.gui.screen() instanceof TerminalScreen);
             checkTextInput(context, true);
+            awaitPrompt(context, "lua>");
             context.getInput().typeChars("component.screen.turnOff()");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.screen.display == null);
@@ -118,6 +154,19 @@ public class CaseClientTest implements FabricClientGameTest {
             context.waitTicks(2);
             context.clickScreenButton("gui.opencomputers.stop");
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && !menu.powered());
+            context.waitFor(mc -> !mc.getSoundManager().isActive(sounds.get("computer_running")));
+            world.getServer().runOnServer(server -> {
+                var menu = connection.getServerPlayer().containerMenu;
+                menu.getSlot(0).remove(1);
+                menu.getSlot(9).remove(1);
+            });
+            context.waitFor(mc -> sounds.containsKey("floppy_eject"));
+            sounds.remove("tone_640");
+            context.clickScreenButton("gui.opencomputers.start");
+            context.waitFor(mc -> sounds.containsKey("tone_640") && mc.level.getBlockEntity(mc.player.blockPosition().east(2))
+                    instanceof ComputerCaseEntity computer && computer.fault && !computer.powered());
+            if (sounds.get("tone_640").getPitch() != 1000f / 640) throw new AssertionError("Missing boot fault tone");
+            context.runOnClient(mc -> mc.getSoundManager().removeListener(listener));
         }
     }
 
