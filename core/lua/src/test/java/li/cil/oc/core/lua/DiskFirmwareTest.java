@@ -1,5 +1,6 @@
 package li.cil.oc.core.lua;
 
+import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
@@ -22,7 +23,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -44,6 +47,34 @@ class DiskFirmwareTest {
     private final Machine machine = runtime.createMachine("lua", UUID.randomUUID());
     private final Component<Eeprom> chip = new Component<>(Eeprom.TYPE, new Eeprom());
 
+    private final EnergyBuffer devicePower = new EnergyBuffer();
+    private String denied;
+
+    // Cut power to the tested media without starving the CPU, test scripts or temporary disk.
+    private final CallContext peripheral = new CallContext() {
+        public boolean signal(String name, Object... args) { return machine.signal(name, args); }
+        public boolean consumeEnergy(double amount) { return devicePower.consume(amount); }
+        public double callBudget() { return machine.callBudget(); }
+        public void pause(int ticks) { machine.pause(ticks); }
+    };
+
+    private <T> Component<T> switched(Component<T> original) {
+        var type = original.type();
+        var methods = new HashMap<>(type.methods());
+        methods.replaceAll((name, op) -> new Callback<>(op.doc(), op.directLimit(), op.access(), (d, c, a) -> {
+            // Raw drives draw no transfer energy. Simulate an unavailable sector explicitly.
+            if (d instanceof Drive && !devicePower.unlimited()
+                    && (name.equals("readSector") || name.equals("writeSector"))) {
+                denied = name;
+                return new Object[]{null, "not enough energy"};
+            }
+            var result = op.handler().call(d, peripheral, a);
+            if (result != null && result.length == 2 && "not enough energy".equals(result[1])) denied = name;
+            return result;
+        }));
+        return new Component<>(new ComponentType<>(type.name(), methods, type.slotQuarters()), original.device());
+    }
+
     private void attach(UUID address, Component<?> component) {
         var node = runtime.network().addNode(address, NEIGHBORS);
         node.attach(component, NEIGHBORS);
@@ -53,7 +84,7 @@ class DiskFirmwareTest {
     private void setup(boolean nativeEngine) throws Exception {
         this.nativeEngine = nativeEngine;
         chip.invoke("set", machine, LuaArchitecture.diskFirmware());
-        attach(UUID.randomUUID(), chip);
+        attach(UUID.randomUUID(), switched(chip));
         assertTrue(machine.start());
     }
 
@@ -65,12 +96,18 @@ class DiskFirmwareTest {
         machine.node().invoke(address, "close", h);
     }
 
+    private FloppyDisk addFloppy() throws IOException {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), switched(new Component<>(MemoryFileSystem.TYPE, floppy.filesystem())));
+        return floppy;
+    }
+
     private record Disk(Drive drive, Component<VolumeManager> storage) {}
 
     private Disk addDisk() {
         var drive = new Drive(64);
         var id = UUID.randomUUID();
-        attach(id, new Component<>(Drive.TYPE, drive));
+        attach(id, switched(new Component<>(Drive.TYPE, drive)));
         var storage = new Component<>(VolumeManager.TYPE, new VolumeManager(runtime.network(), machine.node(), id));
         attach(UUID.randomUUID(), storage);
         return new Disk(drive, storage);
@@ -100,10 +137,9 @@ class DiskFirmwareTest {
         assertEquals(expected, new String((byte[]) chip.invoke("getData", machine)[0], UTF_8));
     }
 
-    private void runPowered() {
+    private void runUntilHalted() {
         for (int i = 0; i < 500; i++) {
             if (machine.state() != Machine.State.RUNNING && machine.state() != Machine.State.SLEEPING) break;
-            machine.power().charge(1);
             machine.tick();
         }
     }
@@ -114,23 +150,26 @@ class DiskFirmwareTest {
         if (stage.equals("drive")) addDisk();
         else {
             var installer = UUID.randomUUID();
-            attach(installer, OpenOS.installer());
+            attach(installer, switched(OpenOS.installer()));
             chip.invoke("setData", machine, installer.toString());
         }
         setup(true);
         // The bootstrap case can afford init.lua alone. The boot library needs a full 2 KiB read.
-        machine.power().configure(stage.equals("bootstrap") ? 0.6 : 0.5, 0, false);
-        runPowered();
+        devicePower.configure(1, stage.equals("bootstrap") ? 0.1 : 0, false);
+        runUntilHalted();
+        assertEquals(stage.equals("drive") ? "readSector" : "read", denied);
+        if (stage.equals("bootstrap")) assertTrue(devicePower.stored() < 0.1, "init.lua must be read first");
         assertEquals(Machine.State.CRASHED, machine.state());
         assertTrue(machine.lastError().getMessage().contains("not enough energy"), () -> machine.lastError().toString());
     }
 
     @Test
     void deniedBootAddressChangeStopsBeforeRunningTheInstaller() throws Exception {
-        attach(UUID.randomUUID(), OpenOS.installer());
+        attach(UUID.randomUUID(), switched(OpenOS.installer()));
         setup(true);
-        machine.power().configure(1, 0, false);
-        runPowered();
+        devicePower.configure(1, 1, false);
+        runUntilHalted();
+        assertEquals("setData", denied);
         assertEquals(Machine.State.CRASHED, machine.state());
         assertTrue(machine.lastError().getMessage().contains("not enough energy"), () -> machine.lastError().toString());
         assertArrayEquals(new byte[0], (byte[]) chip.invoke("getData", machine)[0]);
@@ -139,13 +178,12 @@ class DiskFirmwareTest {
     private void checkOpenOS(String script) throws Exception {
         temporary = UUID.randomUUID();
         attach(temporary, new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(8192)));
-        // The test supply can run the CPU alone or power the devices as well.
         var supply = new ComponentType<EnergyBuffer>("supply", Map.of(
                 "set", new Callback<>("Supply device power", (d,c,a) -> {
-                    d.configure(0.5, 0, a.checkBoolean(0));
+                    d.configure(1, 0, a.checkBoolean(0));
                     return null;
                 })));
-        attach(UUID.randomUUID(), new Component<>(supply, machine.power()));
+        attach(UUID.randomUUID(), new Component<>(supply, devicePower));
         var boot = UUID.randomUUID();
         var system = new Component<>(MemoryFileSystem.TYPE, OpenOS.disk(1024 * 1024));
         attach(boot, system);
@@ -160,8 +198,9 @@ class DiskFirmwareTest {
                 end
                 """ + script + "\nrequire('computer').shutdown()")[0]);
         system.invoke("close", machine, file);
-        runPowered();
+        runUntilHalted();
         assertEquals(Machine.State.STOPPED, machine.state(), () -> String.valueOf(machine.lastError()));
+        assertNotNull(denied, "OpenOS must reach the denied device operation");
     }
 
     @Test
@@ -253,8 +292,7 @@ class DiskFirmwareTest {
     @ParameterizedTest
     @ValueSource(strings = {"seek", "close", "flush"})
     void bufferedWritesReportPowerFailuresAndOnlyRetryPendingData(String operation) throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 local fs = require("filesystem")
                 assert(fs.mount("%s", "/disk"))
@@ -280,8 +318,7 @@ class DiskFirmwareTest {
     @ParameterizedTest
     @ValueSource(strings = {"'*n'", "3"})
     void retryAfterDeniedReadIncludesTheBufferedPrefix(String format) throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 assert(require("filesystem").mount("%s", "/disk"))
                 local file = assert(io.open("/disk/test", "w"))
@@ -376,7 +413,7 @@ class DiskFirmwareTest {
         var disk = addDisk();
         var id = (String) disk.storage.invoke("format", machine, 1, 64)[0];
         var fs = new Component<>(MemoryFileSystem.TYPE, (MemoryFileSystem)machine.device(UUID.fromString(id)));
-        li.cil.oc.core.component.CallContext host = (name, args) -> false;
+        CallContext host = (name, args) -> false;
         var h = fs.invoke("open", host, "autorun.lua", "w")[0];
         assertEquals(true, fs.invoke("write", host, h, "local f=assert(io.open('/tmp/runs','a')); f:write('x'); f:close()")[0]);
         fs.invoke("close", host, h);
@@ -412,8 +449,7 @@ class DiskFirmwareTest {
     @ParameterizedTest
     @ValueSource(strings = {"copy", "rename", "cp", "mv", "cp -u", "write"})
     void powerLossDuringCopyKeepsBothFilesAndAllowsARetry(String operation) throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 local fs = require("filesystem")
                 assert(fs.mount("%s", "/disk"))
@@ -460,8 +496,7 @@ class DiskFirmwareTest {
 
     @Test
     void deniedSecondChunkDoesNotLeaveAPartialFileOrDeleteADeviceStream() throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 local fs = require("filesystem")
                 assert(fs.mount("%s", "/disk"))
@@ -516,8 +551,7 @@ class DiskFirmwareTest {
 
     @Test
     void installerRefusesAnUnreadablePropertiesFile() throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 local fs = require("filesystem")
                 assert(fs.mount("%s", "/disk"))
@@ -537,8 +571,7 @@ class DiskFirmwareTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void flashPreservesBothFirmwareAndBackupOnDiskFailure(boolean backup) throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 local fs = require("filesystem")
                 assert(fs.mount("%s", "/disk"))
@@ -578,8 +611,7 @@ class DiskFirmwareTest {
     @ParameterizedTest
     @ValueSource(strings = {"backup", "write"})
     void editorSaveRetainsTheOriginalAndRetriesAfterPowerLoss(String stage) throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 local fs, term, keys = require("filesystem"), require("term"), require("keyboard")
                 assert(fs.mount("%s", "/disk"))
@@ -637,8 +669,7 @@ class DiskFirmwareTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void autorunRemainsDisabledWhenItsSettingsCannotBeReadOrUpdated(boolean update) throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 local fs = require("filesystem")
                 assert(fs.mount("%s", "/etc"))
@@ -665,8 +696,7 @@ class DiskFirmwareTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void editorPowerLossNeitherReplacesConfigNorLeavesAnEmptyDefault(boolean existing) throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 local fs, term = require("filesystem"), require("term")
                 assert(fs.mount("%s", "/etc"))
@@ -701,8 +731,7 @@ class DiskFirmwareTest {
 
     @Test
     void deviceStreamCannotCommitPartialFirmwareIfPowerReturnsDuringClose() throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 local fs = require("filesystem")
                 assert(fs.mount("%s", "/disk"))
@@ -733,8 +762,7 @@ class DiskFirmwareTest {
     @ParameterizedTest
     @ValueSource(strings = {"hostname", "rc", "labels"})
     void settingsCommandsKeepTheirOldFilesOnDeniedWrites(String command) throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 local fs = require("filesystem")
                 assert(fs.mount("%s", "/etc"))
@@ -775,8 +803,7 @@ class DiskFirmwareTest {
 
     @Test
     void failedSettingsReadsPreserveTheLastKnownHostnameAndDeviceLabels() throws Exception {
-        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
-        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        var floppy = addFloppy();
         checkOpenOS("""
                 local fs = require("filesystem")
                 assert(fs.mount("%s", "/etc"))
