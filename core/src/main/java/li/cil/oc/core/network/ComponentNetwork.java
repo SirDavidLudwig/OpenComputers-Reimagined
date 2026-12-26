@@ -297,14 +297,20 @@ public final class ComponentNetwork {
             return target == null ? null : target.component.device();
         }
 
+        /** Host-thread snapshot of directly connected devices, excluding indirect cable paths. */
+        public <T> List<T> neighbors(Class<T> type) {
+            checkActive();
+            var devices = new ArrayList<T>();
+            for (var peer : neighbors) {
+                if (peer.visibility != Visibility.NONE && type.isInstance(peer.component.device()))
+                    devices.add(type.cast(peer.component.device()));
+            }
+            return devices;
+        }
+
         /** Only directly attached components receive the computer's stop notification. */
         public List<Component.StopListener> stopListeners() {
-            var listeners = new ArrayList<Component.StopListener>();
-            for (var peer : neighbors) {
-                if (view.devices.containsKey(peer.address) && peer.component.device() instanceof Component.StopListener listener)
-                    listeners.add(listener);
-            }
-            return listeners;
+            return neighbors(Component.StopListener.class);
         }
 
         /** A shared device draws from the lowest-address active computer that can see it. */

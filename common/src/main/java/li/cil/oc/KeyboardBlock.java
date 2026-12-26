@@ -16,6 +16,8 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import java.util.List;
+
 final class KeyboardBlock extends FaceAttachedHorizontalDirectionalBlock implements EntityBlock {
     @Override public WiredEntity newBlockEntity(BlockPos pos, BlockState state) {
         return new WiredEntity(pos, state);
@@ -51,27 +53,20 @@ final class KeyboardBlock extends FaceAttachedHorizontalDirectionalBlock impleme
         return side != normal && (!normal.getAxis().isVertical() || side != state.getValue(FACING).getOpposite());
     }
 
-    static BlockPos screen(Level level, BlockPos pos) {
-        if (!level.isLoaded(pos)) return null;
-        var state = level.getBlockState(pos);
-        if (!(state.getBlock() instanceof KeyboardBlock)) return null;
-        var normal = getConnectedDirection(state);
-        var support = pos.relative(normal.getOpposite());
-        if (isScreen(level, support)) return support;
-        if (normal.getAxis().isVertical()) {
-            var front = pos.relative(state.getValue(FACING));
-            return isScreen(level, front) ? front : null;
-        }
-        if (isScreen(level, pos.above())) return pos.above();
-        return isScreen(level, pos.below()) ? pos.below() : null;
-    }
-
-    private static boolean isScreen(Level level, BlockPos pos) {
-        return level.isLoaded(pos) && level.getBlockState(pos).getBlock() instanceof ScreenBlock;
+    // Right-click and legacy keyboard IDs use the original screen preference, independent of shared input.
+    static List<Direction> preferredScreens(BlockState state) {
+        var support = getConnectedDirection(state).getOpposite();
+        return support.getAxis().isVertical() ? List.of(support, state.getValue(FACING))
+                : List.of(support, Direction.UP, Direction.DOWN);
     }
 
     @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                          BlockHitResult hit) {
-        return ScreenBlock.open(level, screen(level, pos), player);
+        for (var side : preferredScreens(state)) {
+            var target = pos.relative(side);
+            if (level.isLoaded(target) && level.getBlockState(target).getBlock() instanceof ScreenBlock)
+                return ScreenBlock.open(level, target, player);
+        }
+        return InteractionResult.PASS;
     }
 }

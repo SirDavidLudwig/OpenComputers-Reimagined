@@ -28,7 +28,9 @@ The lower of the screen and GPU tiers sets the maximum mode. Tier 1 supports 50 
 
 Place cases and screens against one another or join them with **Network Cable**. Use the sides, top, bottom or back. Keep the front clear for access and keyboard input. Craft four cables by placing redstone dust in the center with an iron nugget above, below, left and right. Branches and loops work. A second path keeps a device connected if the first path breaks.
 
-All computers on a connected network can use its screens and receive keyboard events. **Keep private terminals on separate networks.** Cards and drives inside a case are private. Install a wired network card in each case for modem messages. Screens and keyboards work without a card.
+A keyboard serves every screen touching one of its connection faces. For example, put a keyboard on top of one screen and place another screen immediately to its left. Both screens can use that keyboard. A cable alone does not attach a keyboard to a screen. Each screen lists its attached keyboards through `screen.getKeyboards()` and sends input through all of them.
+
+All computers on a connected network can use its screens and receive raw keyboard events. OpenOS filters terminal input by keyboard address. **Keep private terminals on separate networks.** Cards and drives inside a case are private. Install a wired network card in each case for modem messages. Screens and keyboards work without a card.
 
 Hover over the CPU to check its limit. Tiers 1, 2 and 3 support **8, 12 and 16** components respectively. Creative CPUs support **1024**. Internal devices and visible peripherals count together. Each HDD, floppy and temporary filesystem costs a quarter slot. Partitions on the same drive share its cost. The total rounds down. Cables are free.
 

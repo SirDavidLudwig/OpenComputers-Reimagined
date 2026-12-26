@@ -295,6 +295,15 @@ public class ComputerCaseGameTest {
         test.setBlock(pos.east(), wall.setValue(FACING, Direction.EAST));
         for (int i = 0; i < 5; i++) step(pc);
         test.assertTrue(terminal.clickMenuButton(player, 321), "Side keyboard rejected input");
+        // A legacy wall keyboard belonged to its supporting screen, even with a screen above it.
+        var upper = (TerminalMenu) terminal(test, pos.east().above(), player, 1);
+        test.getLevel().removeBlockEntity(test.absolutePos(pos.east()));
+        test.assertTrue(upper.clickMenuButton(player, 321), "Upper panel couldn't share wall keyboard");
+        var wallId = UUID.nameUUIDFromBytes((((TerminalMenu) terminal).screen.address() + "/east")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        test.assertTrue(test.getBlockEntity(pos.east(), WiredEntity.class).port.address().equals(wallId),
+                "Second panel changed the legacy keyboard address");
+        test.destroyBlock(pos.east().above());
         player.setPos(player.getX(), player.getY() + 40, player.getZ());
         test.assertFalse(terminal.clickMenuButton(player, 321), "Remote key injection");
         test.destroyBlock(pos);
@@ -462,6 +471,57 @@ public class ComputerCaseGameTest {
         for (int i = 0; i < 40; i++) step(pc);
         test.assertTrue(pc.screen() != null && text(pc).isBlank(), "Replacement inherited the old terminal");
         pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void sharedKeyboardNeedsADirectConnection(GameTestHelper test) throws Exception {
+        var player = near(test);
+        var key = POS.east().above();
+        var base = (TerminalMenu) terminal(test, key.below(), player, 2);
+        var side = (TerminalMenu) terminal(test, key.east(), player, 2);
+        var rear = (TerminalMenu) terminal(test, key.south(), player, 2);
+        cable(test, key.west());
+        var remote = (TerminalMenu) terminal(test, key.west(2), player, 2);
+        cable(test, key.below().south());
+        test.setBlock(key, BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:keyboard"))
+                .defaultBlockState().setValue(FACE, AttachFace.FLOOR).setValue(FACING, Direction.NORTH));
+        var keyboard = test.getBlockEntity(key, WiredEntity.class).port.address().toString();
+        var input = new java.util.ArrayList<String>();
+        var observer = base.screen.grid.network.addComputer(UUID.randomUUID(), (name, args) -> {
+            if (name.equals("key_down") || name.equals("key_up")) input.add(name + ":" + args[0]);
+            return true;
+        });
+        try {
+            observer.connect(base.screen.port);
+            test.assertTrue(base.screen.hasKeyboard() && side.screen.hasKeyboard(), "Only one adjacent screen found the keyboard");
+            for (var menu : java.util.List.of(base, side)) {
+                var keys = observer.invoke(menu.screen.address(), "getKeyboards")[0];
+                test.assertTrue(keys.equals(java.util.List.of(keyboard)), "Missing shared keyboard: " + keys);
+                input.clear();
+                test.assertTrue(menu.clickMenuButton(player, 321), "Adjacent screen rejected input");
+                test.assertTrue(input.equals(java.util.List.of("key_down:" + keyboard, "key_up:" + keyboard)),
+                        "Unexpected keyboard events: " + input);
+            }
+            for (var menu : java.util.List.of(rear, remote)) {
+                var keys = observer.invoke(menu.screen.address(), "getKeyboards")[0];
+                test.assertTrue(keys.equals(java.util.List.of()) && !menu.screen.hasKeyboard(), "Indirect keyboard attached");
+                test.assertFalse(menu.clickMenuButton(player, 321), "Indirect keyboard accepted input");
+            }
+            var second = key.east().above();
+            keyboard(test, second);
+            var other = test.getBlockEntity(second, WiredEntity.class).port.address().toString();
+            input.clear();
+            test.assertTrue(side.clickMenuButton(player, 321), "Two keyboards rejected input");
+            test.assertTrue(input.equals(java.util.List.of("key_down:" + keyboard, "key_down:" + other,
+                    "key_up:" + keyboard, "key_up:" + other)), "Expected one event per adjacent keyboard: " + input);
+            test.destroyBlock(second);
+            test.destroyBlock(key);
+            test.assertFalse(base.screen.hasKeyboard() || side.screen.hasKeyboard(), "Removed keyboard remained attached");
+            test.assertFalse(side.clickMenuButton(player, 321), "Removed keyboard accepted input");
+        } finally {
+            observer.remove();
+        }
         test.succeed();
     }
 

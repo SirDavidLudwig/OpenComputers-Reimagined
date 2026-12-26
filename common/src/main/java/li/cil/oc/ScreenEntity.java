@@ -5,6 +5,7 @@ import dev.architectury.registry.menu.ExtendedMenuDataProvider;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.device.Keyboard;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.network.ComponentNetwork.Node;
 import li.cil.oc.core.runtime.Machine;
@@ -54,7 +55,7 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
         var methods = new HashMap<>(TextScreen.TYPE.methods());
         methods.put("getKeyboards", new Callback<>("Attached keyboard addresses",
                 (device, caller, args) -> new Object[]{keyboards().stream()
-                        .map(key -> key.port.address().toString()).toList()}));
+                        .map(key -> key.node().address().toString()).toList()}));
         node.attach(new Component<>(new ComponentType<>(TextScreen.TYPE.name(), methods), buffer), NETWORK);
         revision = -1;
         return node;
@@ -69,23 +70,24 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
         clearRemoved();
     }
 
-    private List<WiredEntity> keyboards() {
-        var keys = new ArrayList<WiredEntity>();
+    private boolean keyboardAt(BlockPos pos, Direction side) {
+        if (!level.isLoaded(pos)) return false;
+        var state = level.getBlockState(pos);
+        return state.getBlock() instanceof KeyboardBlock && CableBlock.connects(getBlockState(), side, state);
+    }
+
+    private List<Keyboard> keyboards() {
+        // Older saves have keyboard blocks without block entities. Minecraft creates them on lookup.
         for (var side : Direction.values()) {
             var pos = worldPosition.relative(side);
-            var key = grid.blocks.get(pos);
-            // Saves from before cables have keyboard blocks without block entities. Minecraft creates them on lookup.
-            if (key == null && level.isLoaded(pos) && level.getBlockState(pos).getBlock() instanceof KeyboardBlock
-                    && level.getBlockEntity(pos) instanceof WiredEntity loaded) key = loaded;
-            if (key != null && key.keyboard != null && worldPosition.equals(KeyboardBlock.screen(level, key.getBlockPos()))
-                    && CableBlock.connects(getBlockState(), side, key.getBlockState())) keys.add(key);
+            if (!grid.blocks.containsKey(pos) && keyboardAt(pos, side)) level.getBlockEntity(pos);
         }
-        return keys;
+        return port.neighbors(Keyboard.class);
     }
 
     boolean hasKeyboard() {
-        for (var direction : Direction.values())
-            if (worldPosition.equals(KeyboardBlock.screen(level, worldPosition.relative(direction)))) return true;
+        for (var side : Direction.values())
+            if (keyboardAt(worldPosition.relative(side), side)) return true;
         return false;
     }
 
@@ -94,11 +96,10 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
         var keys = keyboards();
         var listeners = port.observers();
         if (keys.isEmpty() || listeners.isEmpty()) return false;
-        var input = keys.getFirst().keyboard;
-        if (control) input.keyDown(0, 29);
-        input.keyDown(character, code);
-        input.keyUp(character, code);
-        if (control) input.keyUp(0, 29);
+        if (control) keys.forEach(key -> key.keyDown(0, 29));
+        keys.forEach(key -> key.keyDown(character, code));
+        keys.forEach(key -> key.keyUp(character, code));
+        if (control) keys.forEach(key -> key.keyUp(0, 29));
         for (var listener : listeners) if (listener instanceof Machine machine) machine.wake();
         return true;
     }

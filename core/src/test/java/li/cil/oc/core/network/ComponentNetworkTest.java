@@ -51,6 +51,26 @@ class ComponentNetworkTest {
     }
 
     @Test
+    void onlyDirectlyConnectedVisibleDevicesAreNeighborsEvenWithAnotherCablePath() {
+        var panel = network.addNode(NETWORK);
+        var cable = network.addNode(NONE);
+        panel.connect(cable);
+        cable.connect(device);
+        device.attach(new Component<>(TYPE, state), NETWORK);
+        assertTrue(panel.canReach(DEVICE));
+        assertTrue(panel.neighbors(AtomicInteger.class).isEmpty());
+        panel.connect(device);
+        assertEquals(List.of(state), panel.neighbors(AtomicInteger.class));
+        device.setVisibility(NONE);
+        assertTrue(panel.neighbors(AtomicInteger.class).isEmpty());
+        device.setVisibility(NEIGHBORS);
+        assertEquals(List.of(state), panel.neighbors(AtomicInteger.class));
+        panel.disconnect(device);
+        assertTrue(panel.canReach(DEVICE));
+        assertTrue(panel.neighbors(AtomicInteger.class).isEmpty());
+    }
+
+    @Test
     void reachabilityIsDirectionalAndCablesRelayWithoutBeingAddressable() {
         var cable = network.addNode(NONE);
         var local = network.addNode(NEIGHBORS);

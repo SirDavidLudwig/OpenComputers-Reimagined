@@ -31,7 +31,6 @@ class WiredEntity extends BlockEntity {
 
     Grid grid;
     Node port;
-    Keyboard keyboard;
     private UUID keyboardId;
 
     WiredEntity(BlockPos pos, BlockState state) {
@@ -56,7 +55,7 @@ class WiredEntity extends BlockEntity {
         if (!(getBlockState().getBlock() instanceof KeyboardBlock)) return grid.network.addNode(NONE);
         if (keyboardId == null) {
             // Suspended OpenOS sessions cache the old screen-relative keyboard address.
-            for (var side : Direction.values()) {
+            for (var side : KeyboardBlock.preferredScreens(getBlockState())) {
                 if (grid.blocks.get(worldPosition.relative(side)) instanceof ScreenEntity screen) {
                     var name = screen.address() + "/" + side.getOpposite().getName();
                     keyboardId = UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8));
@@ -66,8 +65,7 @@ class WiredEntity extends BlockEntity {
         }
         if (keyboardId == null || grid.network.contains(keyboardId)) keyboardId = UUID.randomUUID();
         var node = grid.network.addNode(keyboardId, NETWORK);
-        keyboard = new Keyboard(node);
-        node.attach(new Component<>(Keyboard.TYPE, keyboard), NETWORK);
+        node.attach(new Component<>(Keyboard.TYPE, new Keyboard(node)), NETWORK);
         return node;
     }
 
@@ -102,7 +100,6 @@ class WiredEntity extends BlockEntity {
         grid.screens.remove(port.address());
         port.remove();
         port = null;
-        keyboard = null;
     }
 
     @Override public void setRemoved() {
