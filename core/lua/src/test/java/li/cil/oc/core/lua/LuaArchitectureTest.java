@@ -526,4 +526,20 @@ class LuaArchitectureTest {
         for (String tool : tools) assertEquals(true, updated.invoke("exists", machine, tool)[0], tool);
         assertEquals("personal", updated.invoke("getLabel", machine)[0]);
     }
+
+    @Test
+    void guestReadsCurrentEnergyAcrossSleepsAndPowerChanges() throws Exception {
+        boot("""
+                assert(computer.energy() == math.huge and computer.maxEnergy() == 500)
+                computer.pullSignal(1)
+                local first = computer.energy()
+                assert(first > 0 and first < 20 and computer.maxEnergy() == 30)
+                computer.pullSignal(1)
+                assert(computer.energy() < first and computer.maxEnergy() == 30)
+                """);
+        runUntil(SLEEPING);
+        machine.power().configure(30, 20, false);
+        runUntil(STOPPED);
+        assertTrue(machine.energy() < 20);
+    }
 }

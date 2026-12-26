@@ -61,7 +61,7 @@ local function api(names)
   end
   return result
 end
-computer = api("address uptime pushSignal totalMemory freeMemory")
+computer = api("address uptime energy maxEnergy pushSignal totalMemory freeMemory")
 computer.installScheduler = function(suspend) pause = suspend end
 component = api("list methods doc")
 if environment then

@@ -62,6 +62,8 @@ final class CobaltArchitecture implements Architecture {
         var computer = new LuaTable();
         memory.install(computer);
         computer.rawset("address", LibFunction.createV((s, args) -> string(context.address().toString())));
+        computer.rawset("energy", LibFunction.createV((s, args) -> valueOf(context.energy())));
+        computer.rawset("maxEnergy", LibFunction.createV((s, args) -> valueOf(context.maxEnergy())));
         computer.rawset("uptime", LibFunction.createV((s, args) -> valueOf(context.uptimeTicks() / 20.0)));
         computer.rawset("pushSignal", LibFunction.createV((s, args) ->
                 valueOf(context.signal(text(args.first()), arguments(args.subargs(2))))));

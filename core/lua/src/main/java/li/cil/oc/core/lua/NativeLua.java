@@ -195,6 +195,8 @@ final class NativeLua implements Architecture {
             case "devices" -> runner.onOwner(() -> LuaArchitecture.devices(context));
             case "tmpAddress" -> tmp.toString();
             case "uptime" -> context.uptimeTicks() / 20.0;
+            case "energy" -> context.energy();
+            case "maxEnergy" -> context.maxEnergy();
             case "time" -> runner.onOwner(context::worldTime) / 20;
             case "clock" -> cpuTime();
             case "calendar" -> {
