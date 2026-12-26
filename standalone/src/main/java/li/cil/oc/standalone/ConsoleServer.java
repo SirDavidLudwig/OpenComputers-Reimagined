@@ -78,14 +78,20 @@ final class ConsoleServer implements AutoCloseable {
                 return;
             }
             String path = exchange.getRequestURI().getPath();
-            if (ASSETS.containsKey(path)) {
+            String asset = ASSETS.get(path);
+            if (path.startsWith("/sounds/") && path.matches("/sounds/(computer_running|floppy_(insert|eject|access[1-6])|hdd_access[1-7])[.]ogg"))
+                asset = "audio/ogg";
+            if (asset != null) {
                 if (!exchange.getRequestMethod().equals("GET")) {
                     exchange.sendResponseHeaders(405, -1);
                     return;
                 }
                 try (var in = getClass().getResourceAsStream(path.equals("/") ? "/index.html" : path)) {
                     if (in == null) exchange.sendResponseHeaders(404, -1);
-                    else reply(exchange, ASSETS.get(path), in.readAllBytes());
+                    else {
+                        if (asset.equals("audio/ogg")) headers.set("Cache-Control", "private, max-age=3600");
+                        reply(exchange, asset, in.readAllBytes());
+                    }
                 }
                 return;
             }
@@ -145,7 +151,7 @@ final class ConsoleServer implements AutoCloseable {
                         int screenTier, int gpuTier, int width, int height,
                         int depth, boolean on, List<List<Run>> rows, boolean openOS, UUID diskAddress,
                         String hardware, Map<Integer, UUID> drives, String floppy, UUID floppyAddress, UUID temporaryAddress,
-                        double energy, double capacity, double supply, boolean unlimited) {}
+                        double energy, double capacity, double supply, boolean unlimited, Computer.Activity activity) {}
 
     private static double energyValue(String text) {
         if (!text.matches("\\d{1,7}(\\.\\d{1,6})?")) throw new IllegalArgumentException();
@@ -205,7 +211,7 @@ final class ConsoleServer implements AutoCloseable {
                 return new View(pc.address(), pc.state(), pc.uptime(), pc.error(), pc.devices(),
                         screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.viewportWidth(), screen.viewportHeight(), screen.depth(), on, on ? rows(screen) : List.of(),
                         pc.openOS, pc.diskAddress, pc.hardware(), pc.driveAddresses(), pc.openOS ? pc.floppy() : null,
-                        pc.floppyAddress(), pc.temporaryAddress(), pc.energy(), pc.capacity(), pc.supply(), pc.unlimited());
+                        pc.floppyAddress(), pc.temporaryAddress(), pc.energy(), pc.capacity(), pc.supply(), pc.unlimited(), pc.activity());
             }
             default -> throw new IllegalArgumentException();
         }

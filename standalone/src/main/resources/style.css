@@ -75,7 +75,17 @@ button[hidden] { display:none }
 .foot { height:50px }
 #status { color:#ccdad7; min-width:90px }
 #status.active i { background:#81efaf; box-shadow:0 0 9px #70efaa97 }
-.vents { width:112px; height:12px; background:repeating-linear-gradient(105deg,transparent 0 5px,#131e21 5px 9px,#3d4a4b 9px 10px) }
+#status.fault i { background:#ff735d; box-shadow:0 0 8px #ff735d; animation:fault 1s steps(2,end) infinite }
+@keyframes fault { to { opacity:.12 } }
+@media (prefers-reduced-motion:reduce) { #status.fault i { animation:none } }
+#activity:not([hidden]),#activity span { display:flex; align-items:center; gap:10px }
+#activity span { gap:5px; color:#bdcaca; font:12px var(--mono) }
+#activity i { background:#536465; box-shadow:inset 0 1px 2px #152222 }
+#activity .active i { background:#ffbf55; box-shadow:0 0 9px #ffb03d }
+#sound { border-color:#526062; padding:6px; border-radius:6px; box-shadow:none; background:#263133 }
+#sound:hover { background:#405052 }
+#sound[aria-pressed=false] svg { color:#bdcaca }
+#sound[aria-pressed=false] #waves,#sound[aria-pressed=true] #mute { display:none }
 aside { display:grid; gap:18px }
 .panel { padding:20px; background:#fdfefc; border:1px solid var(--border); border-radius:14px; box-shadow:0 2px 3px #1d37230a }
 #count { font:12px var(--mono); color:#4c6357; background:#ebf0eb; padding:3px 7px; border-radius:6px }
@@ -165,7 +175,7 @@ kbd { padding:2px 5px; border:1px solid var(--border); border-bottom-width:2px; 
   .monitor { padding:0 8px }
   .glass { padding:8px }
   .bezel { height:44px }
-  .vents { width:68px }
+  #status { min-width:0 }
   aside { display:flex; flex-direction:column-reverse; align-items:stretch; gap:14px }
   :is(#commands, .keys) button { padding:7px 10px }
 }

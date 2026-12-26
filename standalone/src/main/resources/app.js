@@ -348,9 +348,122 @@ el("energyForm").onsubmit = async event => {
   savingEnergy = false;
 };
 
+const sound = el("sound");
+let audio, hum, lastActivity, lastFloppy;
+const samples = new Map();
+const oscillators = new Set();
+function silence() {
+  for (const tone of oscillators) tone.stop();
+  oscillators.clear();
+}
+const nextClick = {hdd:0, fdd:0};
+
+function sample(name, volume = 0.45) {
+  if (!audio || document.hidden) return;
+  const player = samples.get(name) || new Audio("/sounds/" + name + ".ogg");
+  samples.set(name, player);
+  player.volume = volume;
+  player.loop = name === "computer_running";
+  player.currentTime = 0;
+  player.play().catch(() => {});
+  return player;
+}
+
+function motor(running) {
+  if (audio && running && !document.hidden) {
+    if (!hum) hum = sample("computer_running", 0.22);
+  } else {
+    hum?.pause();
+    hum = null;
+  }
+}
+
+function stopSounds() {
+  silence();
+  for (const player of samples.values()) player.pause();
+  hum = null;
+  audio?.close();
+  audio = null;
+}
+
+sound.onclick = () => {
+  if (audio) stopSounds();
+  else {
+    audio = new AudioContext();
+    audio.resume();
+    motor(active);
+  }
+  sound.setAttribute("aria-pressed", String(!!audio));
+  sound.title = audio ? "Mute computer sounds" : "Enable computer sounds";
+  if (active) input.focus({preventScroll:true});
+};
+document.addEventListener("visibilitychange", () => {
+  silence();
+  motor(active);
+  lastActivity = null;
+});
+
+function beep(tone, start) {
+  const output = audio.createGain();
+  output.gain.value = 0.06;
+  output.connect(audio.destination);
+  for (const part of tone.pattern) {
+    const oscillator = audio.createOscillator();
+    oscillator.type = "square";
+    oscillator.frequency.value = tone.frequency;
+    oscillator.connect(output);
+    oscillators.add(oscillator);
+    oscillator.addEventListener("ended", () => oscillators.delete(oscillator));
+    oscillator.start(start);
+    start += tone.milliseconds / 1000 * (part === "." ? 1 : 2);
+    oscillator.stop(start);
+    start += 0.05;
+  }
+  return start;
+}
+
+function feedback(view, running) {
+  const current = view.activity;
+  el("activity").hidden = !view.openOS;
+  el("status").classList.toggle("fault", !!current.fault);
+  const humWasOn = !!hum;
+  motor(running);
+  if (lastActivity && !document.hidden) {
+    for (const id of ["hdd","fdd"]) {
+      if (!running || current[id] === lastActivity[id]) continue;
+      const light = el(id);
+      light.classList.add("active");
+      clearTimeout(light.timer);
+      light.timer = setTimeout(() => light.classList.remove("active"), 400);
+      if (performance.now() >= nextClick[id]) {
+        const variant = 1 + Math.floor(Math.random() * (id === "hdd" ? 7 : 6));
+        sample((id === "hdd" ? "hdd" : "floppy") + "_access" + variant);
+        nextClick[id] = performance.now() + 500;
+      }
+    }
+    if (view.floppy !== lastFloppy) {
+      if (lastFloppy !== "empty") sample("floppy_eject");
+      if (view.floppy !== "empty") sample("floppy_insert");
+    }
+    if (audio) {
+      const count = current.sequence - lastActivity.sequence;
+      if (!running && humWasOn || count > 0 || !!current.fault !== !!lastActivity.fault) silence();
+      if (current.fault && !lastActivity.fault) beep(current.fault, audio.currentTime);
+      if (count > 0 && running) {
+        let start = audio.currentTime;
+        for (const tone of current.tones.slice(-count)) start = beep(tone, start);
+      }
+    }
+  }
+  if (!running) for (const id of ["hdd","fdd"]) el(id).classList.remove("active");
+  lastActivity = current;
+  lastFloppy = view.floppy;
+}
+
 function render(view) {
   const running = ["SLEEPING","RUNNING"].includes(view.state);
   enable(true, running);
+  feedback(view, running);
   energy(view);
   hardware(view);
   assembly(view);
@@ -404,6 +517,9 @@ async function poll() {
     }
   } catch (error) {
     enable(false, false);
+    silence();
+    motor(false);
+    lastActivity = null;
     el("error").hidden = false;
     el("error").textContent = error instanceof TypeError ? "Host unavailable. Reconnecting…" : error.message;
     el("status").classList.remove("active");

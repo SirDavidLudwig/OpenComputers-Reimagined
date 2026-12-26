@@ -48,7 +48,13 @@
         </div>
         <div class="bezel foot">
           <span id="status"><i></i><span>Starting</span></span>
-          <span class="vents"></span>
+          <div id="activity" hidden>
+            <span id="hdd" title="Hard drive activity"><i></i>HDD</span>
+            <span id="fdd" title="Floppy drive activity"><i></i>FDD</span>
+          </div>
+          <button id="sound" aria-label="Computer sounds" aria-pressed="false" title="Enable computer sounds">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="waves" d="M16 8q4 4 0 8m3-11q7 7 0 14"/><path id="mute" d="m16 9 6 6m0-6-6 6"/></svg>
+          </button>
           <time id="uptime">00:00:00</time>
         </div>
       </section>

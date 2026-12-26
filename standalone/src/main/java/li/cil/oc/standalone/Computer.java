@@ -9,6 +9,7 @@ import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.device.BlockDevice;
 import li.cil.oc.core.device.DeviceImage;
 import li.cil.oc.core.device.DisplayTier;
+import li.cil.oc.core.runtime.Beep;
 import li.cil.oc.core.runtime.ComputerCase;
 import li.cil.oc.core.runtime.ComputerCase.Kind;
 import li.cil.oc.core.runtime.ComputerCase.Part;
@@ -584,6 +585,23 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var node = node(type.name());
         node.attach(new Component<>(type, device), NEIGHBORS);
         return node;
+    }
+
+    record Activity(long hdd, long fdd, long sequence, List<Beep> tones, Beep fault) {}
+    private final java.util.ArrayDeque<Beep> tones = new java.util.ArrayDeque<>();
+    private long sequence;
+
+    @Override public void beep(UUID computer, Beep sound) {
+        if (tones.size() == 8) tones.removeFirst();
+        tones.addLast(sound);
+        sequence++;
+    }
+
+    // Polling one browser tab must not consume another tab's sounds.
+    Activity activity() {
+        var fault = state() == Machine.State.CRASHED && machine.lastError() != null
+                ? Beep.fault(machine.lastError().getMessage()) : null;
+        return new Activity(machine.driveAccesses(), machine.floppyAccesses(), sequence, List.copyOf(tones), fault);
     }
 
     Machine.State state() { return machine.state(); }

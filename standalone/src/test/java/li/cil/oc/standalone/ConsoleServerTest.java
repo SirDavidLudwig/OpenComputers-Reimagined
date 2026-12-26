@@ -18,6 +18,33 @@ class ConsoleServerTest {
     @TempDir Path folder;
 
     @Test
+    void publishesBoundedSpeakerHistoryAndBundledSounds() throws Exception {
+        try (var server = ConsoleServer.start(folder); var client = HttpClient.newHttpClient()) {
+            var home = server.url().resolve("/");
+            var token = "Bearer " + server.url().getFragment();
+            assertEquals(200, request(client, home.resolve("sounds/hdd_access1.ogg"), null, null).statusCode());
+            assertEquals(404, request(client, home.resolve("sounds/missing.ogg"), null, null).statusCode());
+            request(client, home.resolve("paste"), token, "for i=1,12 do computer.beep(440+i,0.05) end");
+            request(client, home.resolve("down"), token, "13 28");
+            for (int i=0; i<100; i++) {
+                var state = JsonParser.parseString(request(client, home.resolve("state"), token, null).body()).getAsJsonObject();
+                var feedback = state.getAsJsonObject("activity");
+                assertNotNull(feedback);
+                if (feedback.get("sequence").getAsLong() == 12) {
+                    var tones = feedback.getAsJsonArray("tones");
+                    assertEquals(8, tones.size());
+                    assertEquals(452, tones.get(7).getAsJsonObject().get("frequency").getAsInt());
+                    var again = JsonParser.parseString(request(client, home.resolve("state"), token, null).body()).getAsJsonObject();
+                    assertEquals(feedback, again.get("activity"));
+                    return;
+                }
+                Thread.sleep(100);
+            }
+            fail("No speaker events");
+        }
+    }
+
+    @Test
     void limitsAccessAndForwardsInputAndPowerToTheLiveMachine() throws Exception {
         try (var server = ConsoleServer.start(folder); var client = HttpClient.newHttpClient()) {
             var link = server.url();

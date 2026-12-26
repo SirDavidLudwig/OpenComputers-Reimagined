@@ -202,13 +202,38 @@ async function test() {
     await page.goto("about:blank");
     await stop();
 
+    await page.addInitScript(() => {
+      window.played = [];
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function() {
+        return play.call(this).then(() => window.played.push(this.src.split("/").at(-1)));
+      };
+      const start = OscillatorNode.prototype.start;
+      OscillatorNode.prototype.start = function(...args) {
+        if (this.frequency.value === 660) this.onended = () => window.toneEnded = true;
+        window.played.push(this.type + this.frequency.value);
+        return start.apply(this, args);
+      };
+    });
     await open(page, true);
+    await page.click("#sound");
+    await page.waitForFunction(() => window.played.includes("computer_running.ogg"));
+    await page.evaluate(() => {
+      const view = {activity:{...lastActivity, sequence:lastActivity.sequence + 1,
+        tones:[{frequency:660, milliseconds:5000, pattern:"."}]}, floppy:lastFloppy, openOS:true};
+      feedback(view, true);
+      feedback(view, false);
+    });
+    await page.waitForFunction(() => window.toneEnded, null, {timeout:1500});
     assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
     await page.setViewportSize({width:1280,height:840});
     await page.getByText("OpenOS", {exact:true}).waitFor();
     await button("lua").click();
     await page.keyboard.press("Enter");
     await line("lua>");
+    await page.keyboard.insertText("computer.beep(880,0.2)");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => window.played.includes("square880"));
     await page.keyboard.insertText("6*7");
     await page.keyboard.press("Enter");
     await line("42");
@@ -244,10 +269,16 @@ async function test() {
     await page.keyboard.press("Enter");
     await screen.getByText(/\d+%\s+\d+\/\d+\s+sectors/).waitFor({timeout:30000});
     await screen.getByText(/\d+%\s+\d+\/\d+\s+\/bin\//).waitFor({timeout:30000});
+    await page.waitForFunction(() => document.querySelector("#hdd.active") && document.querySelector("#fdd.active")
+      && window.played.some(s => s.startsWith("floppy_access")) && window.played.some(s => s.startsWith("hdd_access")));
+    assert.equal(await page.evaluate(() => window.played.filter(s => s === "square880").length), 1);
     await screen.getByText(/Installation complete!/).waitFor({timeout:120000});
     await page.click("#power");
     await page.getByText("Powered off", {exact:true}).waitFor();
     await floppy.selectOption("empty");
+    await page.waitForFunction(() => window.played.includes("floppy_eject.ogg"));
+    await page.click("#sound");
+    assert.equal(await page.getAttribute("#sound", "aria-pressed"), "false");
     await page.waitForFunction(() => !document.querySelector("#floppy").disabled &&
       !document.querySelector("#hardware").textContent.includes("Floppy disk"));
     await page.click("#power");

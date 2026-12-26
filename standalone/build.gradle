@@ -21,3 +21,10 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 apply from: '../gradle/junit.gradle'
+
+// Share the original hardware recordings with the Minecraft resource pack.
+processResources {
+    from('../common/src/main/resources/assets/opencomputers') {
+        include 'sounds/computer_running.ogg', 'sounds/floppy*.ogg', 'sounds/hdd_access*.ogg'
+    }
+}
