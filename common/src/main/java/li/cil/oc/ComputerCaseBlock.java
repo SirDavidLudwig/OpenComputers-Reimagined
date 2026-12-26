@@ -2,7 +2,8 @@ package li.cil.oc;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.network.chat.Component;
+import dev.architectury.registry.menu.MenuRegistry;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -53,14 +54,10 @@ final class ComputerCaseBlock extends HorizontalDirectionalBlock implements Enti
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                BlockHitResult hit) {
         if (!player.getMainHandItem().isEmpty()) return InteractionResult.PASS;
+        if (!player.mayBuild() || player.isSpectator()) return InteractionResult.PASS;
         if (!level.isClientSide() && level.getBlockEntity(pos) instanceof ComputerCaseEntity computer) {
-            if (player.isShiftKeyDown()) {
-                player.sendOverlayMessage(Component.translatable("message.opencomputers.case_status",
-                        computer.address().toString(), computer.uptime() / 20));
-            } else if (player.mayBuild() && level.setBlockAndUpdate(pos, state.cycle(LIT))) {
-                player.sendOverlayMessage(Component.translatable(state.getValue(LIT)
-                        ? "message.opencomputers.case_off" : "message.opencomputers.case_on"));
-            }
+            if (player.isShiftKeyDown()) computer.toggle();
+            else if (player instanceof ServerPlayer server) MenuRegistry.openExtendedMenu(server, computer);
         }
         return InteractionResult.SUCCESS;
     }

@@ -7,6 +7,8 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -16,51 +18,106 @@ import net.minecraft.world.level.block.Blocks;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
 public class ComputerCaseGameTest {
-    @GameTest
-    public void computerCase(GameTestHelper test) {
-        var id = Identifier.parse("opencomputers:computer_case");
+    private static final BlockPos POS = new BlockPos(1, 1, 1);
+
+    private static ComputerCaseEntity place(GameTestHelper test, BlockPos pos, String name) {
+        var id = Identifier.parse("opencomputers:" + name);
         var block = BuiltInRegistries.BLOCK.getValue(id);
         test.assertTrue(block != Blocks.AIR, "Missing case block");
         test.assertTrue(block.asItem() != Items.AIR && block.asItem() == BuiltInRegistries.ITEM.getValue(id), "Missing case item");
-        var pos = new BlockPos(1, 1, 1);
         test.setBlock(pos, block);
         test.assertBlockProperty(pos, LIT, false);
+        return test.getBlockEntity(pos, ComputerCaseEntity.class);
+    }
+
+    private static ItemStack item(String name) {
+        return BuiltInRegistries.ITEM.getValue(Identifier.parse("opencomputers:" + name)).getDefaultInstance();
+    }
+
+    private static Player near(GameTestHelper test) {
+        var p = test.makeMockPlayer(GameType.SURVIVAL);
+        var pos = test.absolutePos(POS); p.setPos(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
+        return p;
+    }
+
+    private static AbstractContainerMenu menu(ComputerCaseEntity pc, Player player) {
+        return pc.createMenu(1, player.getInventory(), player);
+    }
+
+    private static void equip(AbstractContainerMenu menu) {
+        menu.getSlot(0).set(item("cpu_2"));
+        menu.getSlot(1).set(item("ram_4"));
+        menu.getSlot(2).set(item("ram_4"));
+        menu.getSlot(3).set(item("graphics_card_2"));
+        menu.getSlot(4).set(item("network_card"));
+        menu.getSlot(6).set(item("hard_drive_1"));
+        menu.getSlot(8).set(item("eeprom"));
+        menu.getSlot(9).set(item("openos_disk"));
+    }
+
+    @GameTest
+    public void computerCase(GameTestHelper test) {
+        var computer = place(test, POS, "computer_case");
         var visitor = test.makeMockPlayer(GameType.ADVENTURE);
-        // Mock players have default abilities until the game mode is applied.
         visitor.gameMode().updatePlayerAbilities(visitor.getAbilities());
         test.assertFalse(visitor.mayBuild(), "Adventure permissions missing");
-        test.useBlock(pos, visitor);
-        test.assertBlockProperty(pos, LIT, false);
-        var player = test.makeMockPlayer(GameType.SURVIVAL);
+        visitor.setShiftKeyDown(true);
+        test.useBlock(POS, visitor);
+        test.assertBlockProperty(POS, LIT, false);
+        var player = near(test);
         player.setItemInHand(InteractionHand.MAIN_HAND, Items.STICK.getDefaultInstance());
-        test.useBlock(pos, player);
-        test.assertBlockProperty(pos, LIT, false);
+        test.useBlock(POS, player);
+        test.assertBlockProperty(POS, LIT, false);
         player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
-        test.useBlock(pos, player);
-        test.assertBlockProperty(pos, LIT, true);
+        test.useBlock(POS, player);
+        test.assertBlockProperty(POS, LIT, false);
         player.setShiftKeyDown(true);
-        test.useBlock(pos, player);
-        test.assertBlockProperty(pos, LIT, true);
-        player.setShiftKeyDown(false);
-        test.useBlock(pos, player);
-        test.assertBlockProperty(pos, LIT, false);
+        test.useBlock(POS, player);
+        test.assertBlockProperty(POS, LIT, true);
+        test.runAfterDelay(4, () -> {
+            test.assertBlockProperty(POS, LIT, false);
+            test.assertTrue(computer.error().contains("no CPU"), "Missing boot diagnostic");
+            test.succeed();
+        });
+    }
+
+    @GameTest
+    public void restrictedSlotsAndRemoval(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_2");
+        var player = near(test);
+        var menu = menu(pc, player);
+        test.assertTrue(menu.stillValid(player), "Menu unusable");
+        test.assertTrue(menu.getSlot(0).mayPlace(item("cpu_2")), "Tier 2 CPU rejected");
+        test.assertFalse(menu.getSlot(0).mayPlace(item("cpu_3")), "CPU tier bypass");
+        test.assertFalse(menu.getSlot(0).mayPlace(item("ram_1")), "Wrong socket");
+        test.assertFalse(menu.getSlot(1).mayPlace(item("ram_5")), "Memory tier bypass");
+        test.assertFalse(menu.getSlot(4).mayPlace(item("graphics_card_2")), "Card tier bypass");
+        test.assertFalse(menu.getSlot(7).mayPlace(item("hard_drive_2")), "Drive tier bypass");
+        test.assertFalse(menu.getSlot(9).mayPlace(item("floppy_disk")), "Invisible floppy");
+        menu.getSlot(10).set(item("cpu_2"));
+        menu.quickMoveStack(player, 10);
+        test.assertTrue(menu.getSlot(0).hasItem() && !menu.getSlot(10).hasItem(), "Quick move lost CPU");
+        player.setPos(player.getX(), player.getY() + 40, player.getZ());
+        test.assertFalse(menu.stillValid(player), "Remote access");
+        test.assertFalse(menu.clickMenuButton(player, 0), "Remote power");
+        test.destroyBlock(POS);
+        test.assertItemEntityCountIs(item("cpu_2").getItem(), POS, 2, 1);
         test.succeed();
     }
 
     @GameTest(maxTicks = 50)
     public void serverBootAndRemoval(GameTestHelper test) {
-        var block = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:computer_case"));
-        var pos = new BlockPos(1, 1, 1);
-        var other = pos.east();
-        test.setBlock(pos, block);
-        test.setBlock(other, block);
-        var computer = test.getBlockEntity(pos, ComputerCaseEntity.class);
-        var idle = test.getBlockEntity(other, ComputerCaseEntity.class);
+        var computer = place(test, POS, "computer_case_3");
+        var idle = place(test, POS.east(), "computer_case_creative");
         test.assertFalse(computer.address().equals(idle.address()), "Duplicate computer address");
-        var player = test.makeMockPlayer(GameType.SURVIVAL);
-        test.useBlock(pos, player);
+        var player = near(test);
+        var menu = menu(computer, player);
+        equip(menu);
+        test.assertTrue(menu.clickMenuButton(player, 0), "Power button");
+        test.assertFalse(menu.getSlot(0).mayPickup(player), "Live CPU removal");
+        test.assertFalse(menu.getSlot(7).mayPlace(item("hard_drive_1")), "Live insertion");
         test.runAfterDelay(8, () -> {
-            test.assertTrue(computer.state() == Machine.State.SLEEPING, "Firmware did not reach pullSignal");
+            test.assertTrue(computer.state() != Machine.State.STOPPED, "Boot failed " + computer.error());
             test.assertTrue(computer.uptime() >= 3, "No server ticks");
             test.assertTrue(idle.state() == Machine.State.STOPPED && idle.uptime() == 0, "Idle case started");
             var registries = test.getLevel().registryAccess();
@@ -69,16 +126,56 @@ public class ComputerCaseGameTest {
                     computer.getBlockState(), image, registries);
             test.assertTrue(restored != null && restored.address().equals(computer.address()), "Lost case address");
             test.assertTrue(restored.uptime() == 0, "Serialized a live VM");
-            test.useBlock(pos, player);
-            test.assertBlockProperty(pos, LIT, false);
+            for (int i = 0; i < 10; i++) test.assertTrue(ItemStack.matches(menu.getSlot(i).getItem(),
+                    menu(restored, player).getSlot(i).getItem()), "Lost slot " + i);
+            menu.clickMenuButton(player, 0);
+            test.assertBlockProperty(POS, LIT, false);
             test.assertTrue(computer.state() == Machine.State.STOPPED && computer.uptime() == 0, "Still powered");
-            test.useBlock(pos, player);
+            menu.clickMenuButton(player, 0);
             test.runAfterDelay(8, () -> {
-                test.assertTrue(computer.state() == Machine.State.SLEEPING, "Restart failed");
-                test.destroyBlock(pos);
+                test.assertTrue(computer.state() != Machine.State.STOPPED, "Restart failed");
+                test.destroyBlock(POS);
                 test.assertTrue(computer.isRemoved() && computer.state() == Machine.State.STOPPED, "Leaked machine");
+                test.assertItemEntityCountIs(item("hard_drive_1").getItem(), POS, 2, 1);
                 test.succeed();
             });
         });
+    }
+
+    private static String text(ComputerCaseEntity pc) {
+        var screen = pc.screen();
+        if (screen == null) return pc.error();
+        var lines = new StringBuilder();
+        for (int y = 1; y <= screen.viewportHeight(); y++) lines.append(screen.line(y).stripTrailing()).append('\n');
+        return lines.toString().strip();
+    }
+
+    private static void await(GameTestHelper test, ComputerCaseEntity pc, String expected, int ticks) {
+        for (int i = 0; i < ticks && pc.getBlockState().getValue(LIT); i++) {
+            pc.tick();
+            if (i % 10 == 9 && text(pc).contains(expected) && text(pc).endsWith("/home #")) return;
+        }
+        test.fail("Missing " + expected + " " + text(pc));
+    }
+
+    @GameTest
+    public void diskTransfer(GameTestHelper test) {
+        var player = near(test);
+        var source = place(test, POS, "computer_case_3");
+        var dest = place(test, POS.east(), "computer_case_2");
+        var from = menu(source, player);
+        var to = menu(dest, player);
+        equip(from);
+        from.clickMenuButton(player, 0);
+        await(test, source, "1024k RAM", 500);
+        for (char c : "install\r".toCharArray()) from.clickMenuButton(player, 256 + c);
+        await(test, source, "Installation complete!", 3000);
+        from.clickMenuButton(player, 0);
+        for (int i = 0; i < 9; i++) if (from.getSlot(i).hasItem()) to.getSlot(i).set(from.getSlot(i).remove(1));
+        to.clickMenuButton(player, 0);
+        await(test, dest, "OpenOS", 500);
+        test.assertFalse(text(dest).contains("/home is temporary"), "Booted installer");
+        to.clickMenuButton(player, 0);
+        test.succeed();
     }
 }

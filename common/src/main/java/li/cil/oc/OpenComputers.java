@@ -1,6 +1,9 @@
 package li.cil.oc;
 
 import dev.architectury.platform.Platform;
+import dev.architectury.registry.menu.MenuRegistry;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.world.inventory.MenuType;
 import dev.architectury.registry.CreativeTabRegistry;
 import dev.architectury.registry.registries.DeferredRegister;
 import dev.architectury.registry.registries.RegistrySupplier;
@@ -34,6 +37,11 @@ public final class OpenComputers {
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(MOD_ID, Registries.ITEM);
     private static final DeferredRegister<BlockEntityType<?>> ENTITIES =
             DeferredRegister.create(MOD_ID, Registries.BLOCK_ENTITY_TYPE);
+
+    private static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(MOD_ID, Registries.MENU);
+    static final RegistrySupplier<MenuType<CaseMenu>> CASE_MENU = MENUS.register(CASE_ID,
+            () -> MenuRegistry.ofExtended((id, inventory, tier) -> new CaseMenu(id, inventory, tier, null),
+                    ByteBufCodecs.VAR_INT));
 
     private static final List<RegistrySupplier<ComputerCaseBlock>> CASES = List.of(
             computerCase("computer_case", 1), computerCase("computer_case_2", 2),
@@ -122,6 +130,7 @@ public final class OpenComputers {
         BLOCKS.register();
         ITEMS.register();
         ENTITIES.register();
+        MENUS.register();
         var tabs = DeferredRegister.create(MOD_ID, Registries.CREATIVE_MODE_TAB);
         tabs.register("main", () -> CreativeTabRegistry.create(builder -> builder
                 .title(Component.translatable("itemGroup.opencomputers"))
