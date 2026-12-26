@@ -9,6 +9,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class InstallerDiskTest {
     @Test
+    void bothKindsOfFloppyIdentifyThemselvesAsRemovable() throws Exception {
+        CallContext host = (name, args) -> false;
+        var floppy = new FloppyDisk(BlockDevice.wrap(java.nio.ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        assertEquals(true, OpenOS.installer().invoke("isRemovable", host)[0]);
+        assertEquals(true, new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()).invoke("isRemovable", host)[0]);
+        assertEquals(false, new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(2048)).invoke("isRemovable", host)[0]);
+    }
+
+    @Test
     void onlyGuestTransfersSignalTheCorrectDisk() throws Exception {
         var activity = new java.util.ArrayList<Boolean>();
         CallContext caller = new CallContext() {

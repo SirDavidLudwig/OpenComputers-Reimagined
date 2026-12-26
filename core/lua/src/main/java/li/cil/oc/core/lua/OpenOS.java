@@ -2,17 +2,46 @@ package li.cil.oc.core.lua;
 
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Component;
+import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.device.FloppyDisk;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.Set;
+import java.util.UUID;
 import java.util.zip.ZipInputStream;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Install the bundled distribution on a fresh, private virtual drive. */
 public final class OpenOS {
     private OpenOS() {}
+
+    /** Update the stock disk BIOS at cold boot. Only explicit installer insertion selects a floppy. */
+    public static void prepareBoot(Eeprom chip, UUID installer) throws Exception {
+        var rom = new Component<>(Eeprom.TYPE, chip);
+        CallContext host = (name, args) -> false;
+        var code = (byte[]) rom.invoke("get", host)[0];
+        var source = new String(code, UTF_8).replace("\r\n", "\n");
+        var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(source.getBytes(UTF_8)));
+        boolean v3 = hash.equals("88c03e1791c09674dd78559592ab39002b5d73560ae1968abedecea13894de93");
+        if (!v3 && installer == null) return;
+        boolean v1 = hash.equals("09e681ab21d829324a443b02a2f1108846cc1c188b74d6f0fb00b89812bdfd60");
+        boolean v2 = hash.equals("2dd6e5be3e6b3c23cf684aa8c3c514bca6e979faaede0348b6b53b807543af2a");
+        var bios = LuaArchitecture.diskFirmware();
+        if (v1 || v2 || v3) {
+            if (rom.invoke("set", host, bios).length != 0) {
+                if (v1) throw new IOException("Locked legacy EEPROM cannot boot a hard drive");
+                // Locked v2/v3 chips understand plain addresses only.
+                if (installer != null) rom.invoke("setData", host, installer.toString());
+                return;
+            }
+        } else if (!source.equals(new String(bios, UTF_8).replace("\r\n", "\n"))) return;
+        if (installer != null) rom.invoke("setData", host, "!" + installer);
+    }
 
     // Upgrade a copy before restoring handles. Leave full or customized installations intact.
     public static MemoryFileSystem upgrade(MemoryFileSystem disk) throws Exception {

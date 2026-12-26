@@ -86,7 +86,10 @@ final class CaseComputer implements AutoCloseable {
             var primary = screens.stream().filter(ScreenEntity::hasKeyboard).findFirst().orElse(screens.getFirst());
             machine.node().invoke(gpu.address(), "bind", primary.address().toString());
         }
-        if (temporary == null) temporary = new MemoryFileSystem(TMP_SIZE);
+        if (temporary == null) {
+            OpenOS.prepareBoot(chip, null);
+            temporary = new MemoryFileSystem(TMP_SIZE);
+        }
         var tmp = neighbor(owner.address(), "tmp");
         tmp.attach(new Component<>(MemoryFileSystem.TYPE, temporary), NEIGHBORS);
         machine.onShutdown(caller -> {

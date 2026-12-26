@@ -90,6 +90,7 @@ async function test() {
     await page.click("#power");
     await page.getByText("Powered off", {exact:true}).waitFor();
     await page.click("#assembly summary");
+    assert.equal(await page.getAttribute("#cpu", "title"), "Architecture: Lua 5.3");
     await page.selectOption("#cpu", "THREE");
     await page.selectOption("#memory1", "K1024");
     await page.selectOption("#caseGpu", "0");
@@ -277,6 +278,23 @@ async function test() {
     await screen.getByText(/Installation complete!/).waitFor({timeout:120000});
     await page.click("#power");
     await page.getByText("Powered off", {exact:true}).waitFor();
+    await page.click("#assembly summary");
+    for (const drive of ["1", "0", "1"]) {
+      if (await page.inputValue("#bay1") !== drive) {
+        await page.selectOption("#bay1", drive);
+        await page.click("#applyParts");
+        await page.waitForFunction(drive => document.querySelector("#hardware").textContent.includes("Drive A") === (drive === "1"), drive);
+      }
+      await page.click("#power");
+      // The powered screen can show the previous frame until OpenOS initializes the GPU.
+      await page.waitForFunction(() => document.querySelector("#uptime").textContent >= "00:00:03" &&
+        document.querySelector("#display").textContent.includes("/home #"), null, {timeout:30000});
+      assert.equal(await floppy.inputValue(), "installer");
+      const boot = await screen.textContent();
+      assert.equal(boot.includes("/home is temporary"), drive === "0", boot);
+      await page.click("#power");
+      await page.getByText("Powered off", {exact:true}).waitFor();
+    }
     await floppy.selectOption("empty");
     await page.waitForFunction(() => window.played.includes("floppy_eject.ogg"));
     await page.click("#sound");

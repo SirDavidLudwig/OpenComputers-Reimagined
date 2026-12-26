@@ -41,6 +41,8 @@ public final class MemoryFileSystem implements Callback.DirectCost {
             })),
             entry("spaceTotal", direct("Capacity", (d,c,a) -> result(d.capacity))),
             entry("spaceUsed", direct("Allocated bytes", (d,c,a) -> result(d.used))),
+            entry("isRemovable", direct("Removable media", (d,c,a) ->
+                    result(d.drive != null && d.drive.performance() == DrivePerformance.FLOPPY))),
             entry("isReadOnly", direct("Write protection", (d,c,a) -> result(false))),
             entry("exists", direct("Test path", (d,c,a) -> result(d.files.containsKey(path(a, 0))))),
             entry("isDirectory", direct("Test directory", (d,c,a) -> result(d.directory(path(a, 0))))),

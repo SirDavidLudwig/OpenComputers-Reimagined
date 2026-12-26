@@ -181,6 +181,7 @@ function assembly(view) {
     currentParts = view.hardware;
     sockets.forEach((socket,i) => { socket.value = values[i]; });
   }
+  el("cpu").title = el("cpu").value === "NONE" ? "" : "Architecture: Lua 5.3";
   const level = Number(values[0]);
   const kib = values.slice(2,4).reduce((sum,s) => sum + (Number(s.slice(1)) || 0),0);
   el("caseSummary").textContent = (level === 4 ? "Creative" : "Tier "+level) + " · " + kib + " KiB";

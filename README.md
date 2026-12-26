@@ -7,10 +7,12 @@ An Architectury mod for Minecraft Java Edition 26.4.1 on Fabric and NeoForge. Mi
 Start with a **Tier 3 Computer Case** or a **Creative Computer Case**. Both have a floppy slot for the installer. Find the parts in the **OpenComputers** creative tab or craft the survival versions.
 
 1. Place the case. Put a **Tier 2 Screen** on top, facing you, and attach a **Keyboard** to the side or top of the screen. You can also place the keyboard on a solid block directly in front of the screen while facing it.
-2. Use the case with an empty main hand. Hover over a part to highlight compatible sockets. Roman numerals on empty sockets show their maximum tier. Each RAM tier covers two sizes.
+2. Use the case with an empty main hand. Hover over a part to highlight compatible sockets. Hover over a CPU to see its architecture (Lua 5.3). Roman numerals on empty sockets show their maximum tier. Each RAM tier covers two sizes.
 3. Install a **Tier 2 CPU**, two **512 KiB** memory modules, a **Tier 2 graphics card**, an **EEPROM (Lua BIOS)**, a **1 MiB hard drive** and the **OpenOS Installer**. An optional wired network card fits a second card slot.
 4. Click the green power switch next to the EEPROM. Press Esc and use the screen or keyboard with an empty main hand. At the `/home #` prompt, type `install` and press Enter. Wait for **Installation complete!** before turning off the computer.
 5. Press Esc and reopen the case. Click the power switch to turn the computer off, remove the installer and power on again. Open the terminal and run `echo hello > note`. Power cycle the computer and run `cat note` to check persistence.
+
+If you boot the installer while the installed HDD is out, the BIOS remembers the HDD. Put it back and power on to boot your installation again. Both disks can make sounds during discovery. Run `df /` in OpenOS to check the root filesystem. A temporary home warning indicates an installer boot.
 
 Sneak and use the case with an empty hand to toggle power directly. Turn off the computer to change parts. The case displays any boot error near the power switch. Older empty cases need hardware to start. Tier 1 and 2 cases can boot an installed drive of a compatible tier. Mining a case drops its installed parts separately. A placed case gets a new address.
 
@@ -462,7 +464,9 @@ For keyboard input, create a node, construct `new Keyboard(node)` and attach a `
 
 The optional `core/lua` library uses the base core and [OC-JNLua](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-jnlua). Both Minecraft jars include the native bindings and Lua 5.3 libraries. For a standalone host, include the Lua module with its runtime dependencies and register `.architecture("lua", LuaArchitecture::new)`. Run `./gradlew -p core test` for both suites or `./gradlew -p core :test` for the base alone.
 
-A machine boots the first visible EEPROM and starts fresh on reboot. It passes the chip address to the firmware as its first argument. Flash `LuaArchitecture.diskFirmware()` through the EEPROM's `set` callback for the bundled [disk BIOS](core/lua/src/main/resources/li/cil/oc/core/lua/bios.lua). The BIOS uses EEPROM data for the preferred drive address. It tries that filesystem first, then mounted hard drive volumes, then other filesystems. Each group is sorted by address. Temporary storage is excluded. It loads `/init.lua` and remembers the drive after the script compiles. A missing boot file leaves the previous preference intact.
+A machine boots the first visible EEPROM and starts fresh on reboot. It passes the chip address to the firmware as its first argument. Flash `LuaArchitecture.diskFirmware()` through the EEPROM's `set` callback for the bundled [disk BIOS](core/lua/src/main/resources/li/cil/oc/core/lua/bios.lua). The BIOS tries the preferred filesystem, then mounted hard drive volumes, then other filesystems. Each group is sorted by address. Temporary storage is excluded. Filesystems can report removable media with `isRemovable()`. An automatically remembered floppy ranks below bootable HDDs. Use `computer.setBootAddress(address)` for an explicit selection. The BIOS prefixes an explicitly selected removable address with `!` in the EEPROM data. `computer.getBootAddress()` returns the address without that marker and reports the actual boot device during a temporary fallback.
+
+Minecraft and the standalone OpenOS host upgrade the previous unmodified, unlocked disk BIOS on cold boot. Resuming a checkpoint leaves the running guest alone. Locked chips and custom firmware retain their own boot behavior.
 
 With one screen, GPU and keyboard installed, try this as `/init.lua` to display a keystroke.
 

@@ -20,6 +20,8 @@ public final class FloppyDisk {
                 new Object[]{null, "filesystem is read-only"});
         for (var name : List.of("setLabel", "write", "makeDirectory", "remove", "rename"))
             methods.put(name, denied);
+        methods.put("isRemovable", new Callback<>("Removable media", 64, Callback.Access.METHOD,
+                (d,c,a) -> new Object[]{true}));
         methods.put("isReadOnly", new Callback<>("Write protection", 64, Callback.Access.METHOD,
                 (d,c,a) -> new Object[]{true}));
         // Bundled media has no physical sectors, but its reads still consume floppy bandwidth.

@@ -4,11 +4,14 @@ import dev.architectury.registry.client.gui.MenuScreenRegistry;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.MenuType;
+
+import java.util.Optional;
 
 import static net.minecraft.client.gui.GuiPipeline.TEXTURED;
 
@@ -55,6 +58,12 @@ final class CaseScreen extends AbstractContainerScreen<CaseMenu> {
         power = addRenderableWidget(new IconButton(leftPos + 70, topPos + 33, label("start"),
                 texture("gui/button_power"), button -> send(0)));
         updatePower();
+    }
+
+    @Override public Optional<GuiEventListener> getChildAt(double x, double y) {
+        // The container slot group spans the gap between the EEPROM and the cards.
+        if (power != null && power.isMouseOver(x, y)) return Optional.of(power);
+        return super.getChildAt(x, y);
     }
 
     private void updatePower() {

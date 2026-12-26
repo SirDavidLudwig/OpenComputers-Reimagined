@@ -345,20 +345,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var rom = new Component<>(Eeprom.TYPE, hardware.chip() == 1 ? chip : spare);
         var code = (byte[]) rom.invoke("get", HOST)[0];
         var data = (byte[]) rom.invoke("getData", HOST)[0];
-        var bios = LuaArchitecture.diskFirmware();
-        String hash = scriptHash(code);
-        boolean legacy = hash.equals("09e681ab21d829324a443b02a2f1108846cc1c188b74d6f0fb00b89812bdfd60");
-        boolean previous = hash.equals("2dd6e5be3e6b3c23cf684aa8c3c514bca6e979faaede0348b6b53b807543af2a");
-        boolean upgraded = (legacy || previous) && rom.invoke("set", HOST, bios).length == 0;
-        // The second stock BIOS can already boot an installed HDD even if locked.
-        if (legacy && !upgraded)
-            throw new IOException("Locked legacy EEPROM cannot boot a hard drive");
         try {
-            if (upgraded || previous || hash.equals(scriptHash(bios)))
-                rom.invoke("setData", HOST, floppyAddress().toString().getBytes(UTF_8));
+            OpenOS.prepareBoot(rom.device(), floppyAddress());
             saveDevices();
         } catch (Exception failure) {
-            if (upgraded) rom.invoke("set", HOST, code);
+            rom.invoke("set", HOST, code);
             rom.invoke("setData", HOST, data);
             throw failure;
         }
@@ -371,6 +362,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         machine.onShutdown(caller -> drives.values().forEach(d -> d.volumes().close()));
         // Keep the shell on the panel with the keyboard, independent of Lua table order.
         if (temporary == null) {
+            OpenOS.prepareBoot(hardware.chip() == 1 ? chip : spare, null);
             machine.node().invoke(gpuNode.address(), "bind", screenAddress(1).toString());
             temporary = new MemoryFileSystem(256 * 1024);
         }

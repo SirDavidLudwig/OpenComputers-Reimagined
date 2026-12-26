@@ -69,6 +69,32 @@ class FloppyTest {
     }
 
     @Test
+    void removingDriveForOneInstallerBootDoesNotForgetIt() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            awaitBoot(pc);
+            expect(pc, "install", "Installation complete!");
+            pc.power("restart");
+            assertFalse(awaitBoot(pc).contains("/home is temporary"));
+            expect(pc, "echo intact > /home/proof", "/home #");
+            pc.power("stop");
+            pc.configure("3 TWO K512 K512 2 1 1 0 0");
+            pc.power("start");
+            assertTrue(awaitBoot(pc).contains("/home is temporary"));
+            pc.power("stop");
+            pc.configure("3 TWO K512 K512 2 1 1 1 0");
+        }
+        try (var pc = Computer.open(folder, true)) {
+            assertFalse(awaitBoot(pc).contains("/home is temporary"));
+            expect(pc, "cat /home/proof", "intact");
+            pc.power("stop");
+            pc.floppy("empty");
+            pc.floppy("installer");
+            pc.power("start");
+            assertTrue(awaitBoot(pc).contains("/home is temporary"));
+        }
+    }
+
+    @Test
     void blankHddNeedsBootMediaAndBadMediaCannotReplaceTheInstaller() throws Exception {
         var image = new byte[512 * 1024];
         image[image.length - 1] = 27;
@@ -169,12 +195,12 @@ class FloppyTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"stock", "windows", "locked", "custom", "previous", "previous-locked"})
+    @ValueSource(strings = {"stock", "windows", "locked", "custom", "previous", "previous-locked", "v3", "v3-locked"})
     void legacyMediaUpgradesOnlyAnUnlockedStockEeprom(String variant) throws Exception {
         CallContext host = (name, args) -> false;
         var rom = new Component<>(Eeprom.TYPE, new Eeprom());
-        boolean previous = variant.startsWith("previous");
-        try (var stream = getClass().getResourceAsStream(previous ? "/bios-v2.lua" : "/bios-v1.lua")) {
+        int version = variant.startsWith("v3") ? 3 : variant.startsWith("previous") ? 2 : 1;
+        try (var stream = getClass().getResourceAsStream("/bios-v" + version + ".lua")) {
             var code = new String(stream.readAllBytes(), UTF_8).replace("\r\n", "\n");
             if (variant.equals("windows")) code = code.replace("\n", "\r\n");
             if (variant.equals("custom")) code = "error('custom firmware')";
@@ -197,7 +223,11 @@ class FloppyTest {
         try (var pc = Computer.open(folder, true)) {
             assertEquals("empty", pc.floppy());
             var system = pc.diskAddress;
-            if (previous) assertFalse(awaitBoot(pc).contains("/home is temporary"));
+            if (version >= 2) assertFalse(awaitBoot(pc).contains("/home is temporary"));
+            if (version == 3) {
+                if (!variant.endsWith("locked")) rom.invoke("set", host, LuaArchitecture.diskFirmware());
+                expect(pc, "cat /dev/components/by-type/eeprom/0/checksum", (String) rom.invoke("getChecksum", host)[0]);
+            }
             pc.power("stop");
             if (variant.equals("locked")) {
                 assertThrows(IOException.class, () -> pc.floppy("installer"));
@@ -212,7 +242,7 @@ class FloppyTest {
                     assertTrue(pc.error().contains("custom firmware"), pc.error());
                 } else {
                     awaitPrompt(pc, 400, "/home is temporary");
-                    if (previous) {
+                    if (version >= 2) {
                         if (!variant.endsWith("locked")) rom.invoke("set", host, LuaArchitecture.diskFirmware());
                         expect(pc, "cat /dev/components/by-type/eeprom/0/checksum", (String) rom.invoke("getChecksum", host)[0]);
                     }

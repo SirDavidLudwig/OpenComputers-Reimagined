@@ -99,6 +99,18 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void cpuTooltipsShowArchitecture(GameTestHelper test) {
+        var player = near(test);
+        for (String id : new String[]{"cpu_1", "cpu_2", "cpu_3", "cpu_creative", "ram_4"}) {
+            var lines = item(id).getTooltipLines(net.minecraft.world.item.Item.TooltipContext.of(test.getLevel()),
+                    player, net.minecraft.world.item.TooltipFlag.NORMAL);
+            boolean architecture = lines.stream().anyMatch(line -> line.getString().equals("Architecture: Lua 5.3"));
+            test.assertTrue(architecture == id.startsWith("cpu_"), "Wrong architecture tooltip for " + id + ": " + lines);
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void originalCaseLayout(GameTestHelper test) {
         var player = near(test);
         String[] cases = {"computer_case", "computer_case_2", "computer_case_3", "computer_case_creative"};
@@ -552,6 +564,15 @@ public class ComputerCaseGameTest {
         test.assertTrue(source.screen().width() == 80 && source.screen().depth() == 4, "GPU limits");
         command(terminal, player, "install");
         await(test, source, "Installation complete!", 3000);
+        from.clickMenuButton(player, 0);
+        var installed = from.getSlot(6).remove(1);
+        from.clickMenuButton(player, 0);
+        await(test, source, "/home is temporary", 500);
+        from.clickMenuButton(player, 0);
+        from.getSlot(6).set(installed);
+        from.clickMenuButton(player, 0);
+        await(test, source, "OpenOS", 500);
+        test.assertFalse(text(source).contains("/home is temporary"), "Reinserted HDD lost priority to installer");
         from.clickMenuButton(player, 0);
         from.getSlot(9).set(item("floppy_disk"));
         from.getSlot(7).set(item("hard_drive_2"));

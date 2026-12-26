@@ -1,12 +1,24 @@
-local computer = computer
+local computer, component = computer, component
 local eeprom = component.proxy(...)
-computer.getBootAddress = function() return eeprom.getData() end
-computer.setBootAddress = function(address)
-  local _, reason = eeprom.setData(address or "")
+local fallback
+computer.getBootAddress = function() return fallback or (eeprom.getData():gsub("^!", "")) end
+local function removable(id)
+  local ok, value = pcall(component.invoke, id, "isRemovable")
+  return ok and value
+end
+local function selectBoot(address, automatic)
+  local data = address or ""
+  -- Distinguish an explicit installer choice from an old automatic fallback.
+  if not automatic and data ~= "" and removable(data) then
+    data = "!" .. data
+  end
+  local _, reason = eeprom.setData(data)
   if reason then return nil, reason end
-  if computer.getBootAddress() ~= (address or "") then return nil, "could not set boot address" end
+  if eeprom.getData() ~= data then return nil, "could not set boot address" end
+  fallback = nil
   return true
 end
+computer.setBootAddress = function(address) return selectBoot(address) end
 
 -- Validate the entire OCPT v1 table before mounting anything.
 local function ranges(data, sectors)
@@ -81,10 +93,12 @@ end
 
 local preferred = computer.getBootAddress()
 local tmp = computer.tmpAddress and computer.tmpAddress()
-local candidates, other = {}, {}
+local candidates, other, missing = {}, {}, preferred ~= ""
 for _, id in ipairs(sorted("filesystem")) do
   if id ~= tmp then
-    if id == preferred then table.insert(candidates, 1, id)
+    if id == preferred then missing = false end
+    if id == preferred and (mounted[id] or eeprom.getData():sub(1,1) == "!" or
+        not removable(id)) then table.insert(candidates, 1, id)
     elseif mounted[id] then candidates[#candidates + 1] = id
     else other[#other + 1] = id end
   end
@@ -94,7 +108,8 @@ for _, id in ipairs(other) do candidates[#candidates + 1] = id end
 for _, address in ipairs(candidates) do
   local ok, init = pcall(loadInit, address)
   if ok and init then
-    if address ~= preferred then assert(computer.setBootAddress(address)) end
+    if missing and removable(address) then fallback = address
+    elseif address ~= preferred then assert(selectBoot(address, true)) end
     return init()
   end
 end

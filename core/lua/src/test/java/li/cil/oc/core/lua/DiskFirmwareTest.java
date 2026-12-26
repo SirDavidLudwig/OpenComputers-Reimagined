@@ -345,6 +345,38 @@ class DiskFirmwareTest {
     }
 
     @Test
+    void installerRememberedByOlderBiosDoesNotOverrideBootableHdd() throws Exception {
+        setup();
+        var installer = UUID.randomUUID();
+        attach(installer, OpenOS.installer());
+        chip.invoke("setData", machine, installer.toString());
+        var id = volume(addDisk(), 1, 64, "assert(computer.getBootAddress())");
+        expectBoot(id);
+        assertEquals(0, machine.floppyAccesses());
+    }
+
+    @Test
+    void missingPreferredPartitionKeepsItsPlaceDuringFloppyFallback() throws Exception {
+        setup();
+        var preferred = UUID.randomUUID().toString();
+        var fallback = addFloppy().address();
+        writeInit(fallback, "assert(computer.getBootAddress() == '" + fallback + "')");
+        chip.invoke("setData", machine, preferred);
+        expectBoot(preferred);
+    }
+
+    @Test
+    void writableFloppyFallbackWithAnotherBlankHddIsAlsoTemporary() throws Exception {
+        setup();
+        addDisk();
+        var preferred = UUID.randomUUID().toString();
+        var floppy = addFloppy().address();
+        writeInit(floppy, "assert(computer.getBootAddress() == '" + floppy + "')");
+        chip.invoke("setData", machine, preferred);
+        expectBoot(preferred);
+    }
+
+    @Test
     void honorsPreferredPartitionAcrossDrivesAndEmptySlots() throws Exception {
         setup();
         volume(addDisk(), 1, 64, "error('wrong drive')");

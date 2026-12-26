@@ -48,8 +48,15 @@ public class CaseClientTest implements FabricClientGameTest {
                 ComputerCaseGameTest.equip(menu);
             });
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && menu.getSlot(9).hasItem());
+            context.runOnClient(mc -> {
+                var cpu = mc.player.containerMenu.getSlot(0).getItem();
+                var lines = cpu.getTooltipLines(net.minecraft.world.item.Item.TooltipContext.of(mc.level), mc.player,
+                        net.minecraft.world.item.TooltipFlag.NORMAL);
+                if (lines.stream().noneMatch(line -> line.getString().equals("Architecture: Lua 5.3")))
+                    throw new AssertionError("CPU architecture missing from client tooltip");
+            });
             context.takeScreenshot("case");
-            context.clickScreenButton("gui.opencomputers.start");
+            clickPower(context, "gui.opencomputers.start");
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && menu.powered());
             context.waitTicks(3);
             context.runOnClient(mc -> {
@@ -152,7 +159,7 @@ public class CaseClientTest implements FabricClientGameTest {
             context.waitFor(mc -> mc.gui.screen() instanceof CaseScreen && mc.player.containerMenu instanceof CaseMenu menu
                     && menu.powered());
             context.waitTicks(2);
-            context.clickScreenButton("gui.opencomputers.stop");
+            clickPower(context, "gui.opencomputers.stop");
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && !menu.powered());
             context.waitFor(mc -> !mc.getSoundManager().isActive(sounds.get("computer_running")));
             world.getServer().runOnServer(server -> {
@@ -168,6 +175,21 @@ public class CaseClientTest implements FabricClientGameTest {
             if (sounds.get("tone_640").getPitch() != 1000f / 640) throw new AssertionError("Missing boot fault tone");
             context.runOnClient(mc -> mc.getSoundManager().removeListener(listener));
         }
+    }
+
+    private static void clickPower(ClientGameTestContext context, String action) {
+        var cursor = context.computeOnClient(mc -> {
+            var window = mc.getWindow();
+            var gui = mc.gui.screen();
+            double x = (gui.width - 176) / 2 + 79, y = (gui.height - 166) / 2 + 42;
+            if (!(gui.getChildAt(x, y).orElseThrow() instanceof Button button)
+                    || !button.getMessage().getString().equals(net.minecraft.network.chat.Component.translatable(action).getString()))
+                throw new AssertionError("Expected clickable " + action);
+            return new double[]{x * window.getScreenWidth() / gui.width, y * window.getScreenHeight() / gui.height};
+        });
+        context.getInput().setCursorPos(cursor[0], cursor[1]);
+        context.waitTicks(2);
+        context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
     }
 
     private static void checkTextInput(ClientGameTestContext context, boolean expected) {
