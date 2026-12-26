@@ -9,11 +9,17 @@ public final class ExecutionBudget {
     private final int slice;
     private final long deadline;
     private long instructions, sinceYield, debt;
-    private long spent;
-    private boolean exhausted;
+    // Keep fractional instructions across refills. At most 50 ms of work can accumulate.
+    private static final long PERIOD = 50_000_000L;
+    private long credit, lastSample;
+    private boolean started, frozen;
+    private int limit;
+    private volatile boolean aborted;
 
     public ExecutionBudget(MachineHardware hardware, ComputerConfig config) {
         slice = hardware.cpu().instructionsPerTick();
+        limit = slice;
+        credit = slice * PERIOD;
         deadline = (long) config.yieldTimeoutTicks() * slice;
     }
 
@@ -31,33 +37,43 @@ public final class ExecutionBudget {
 
     /** Consume at most one tick. A forced suspension never resets the watchdog. */
     public boolean takeSlice() {
-        if (slice == 0 || debt < slice) return false;
-        exhausted = true;
-        debt -= slice;
+        if (aborted) return true;
+        if (limit == 0 || debt < limit) return false;
+        if (started) credit -= limit * PERIOD;
+        debt -= limit;
         return true;
     }
 
-    public boolean expired() { return sinceYield >= deadline + 10L * slice; }
+    void abort() { aborted = true; }
+
+    public boolean expired() { return aborted || sinceYield >= deadline + 10L * slice; }
 
     /** Report a guest wait or deferred host call, including a zero-duration guest wait. */
     public void yielded() {
-        spent = debt;
+        if (started) credit -= debt * PERIOD;
         sinceYield = debt = 0;
     }
 
-    boolean exhausted() { return exhausted; }
-
-    void beginTick() {
-        spent = 0;
-        exhausted = false;
+    boolean beginSlice(RuntimeHost host) {
+        long now = host.nanoTime();
+        boolean paused = host.paused();
+        if (started && !frozen && !paused) {
+            long elapsed = Math.clamp(now - lastSample, 0L, PERIOD);
+            credit = Math.min(slice * PERIOD, credit + elapsed * slice);
+        }
+        started = true;
+        lastSample = now;
+        frozen = paused;
+        limit = (int) (credit / PERIOD);
+        // Batch at least 1 ms so frequent wakes cannot outrun a bulk instruction hook.
+        return !paused && limit >= slice / 50 && limit > 0;
     }
 
-    // A real wait resets the watchdog, but a wake in this tick must still pay for prior work.
-    boolean continueSlice() {
-        if (exhausted) return false;
-        debt += spent;
-        spent = 0;
-        return true;
+    long credit() { return credit; }
+
+    void restoreCredit(long saved) throws java.io.IOException {
+        if (saved < 0 || saved > slice * PERIOD) throw new java.io.IOException("Invalid CPU credit");
+        credit = saved;
     }
 
     public double cpuTime() { return slice == 0 ? 0 : instructions / (20.0 * slice); }

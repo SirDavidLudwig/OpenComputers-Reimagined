@@ -100,6 +100,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private ComponentNetwork.Node gpuNode;
     private double supply = 1;
     private long ticks;
+    private boolean checkpointDue;
     private long started;
     private byte[] saved;
     private String saveError = "";
@@ -629,20 +630,20 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     void runAsync(Executor workers, Executor owner) {
         machine.runAsync(workers, owner, () -> {
-            if (!running()) checkpoint();
+            if (checkpointDue || !running()) checkpoint();
         });
     }
 
     void awaitExecution() { machine.awaitExecution(); }
 
     void tick() {
-        if (machine.executing()) return;
-        awaitExecution();
+        if (!machine.executing()) awaitExecution();
         ticks++;
         machine.power().charge(supply);
         boolean wasRunning = running();
+        checkpointDue |= ticks % 100 == 0;
         machine.tick();
-        if (ticks % 100 == 0 || (wasRunning && !running())) checkpoint();
+        if (!machine.executing() && (checkpointDue || (wasRunning && !running()))) checkpoint();
     }
 
     void key(boolean down, int character, int code) {
@@ -673,6 +674,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     }
 
     private void checkpoint() {
+        checkpointDue = false;
         try {
             saveDevices();
             saveError = "";

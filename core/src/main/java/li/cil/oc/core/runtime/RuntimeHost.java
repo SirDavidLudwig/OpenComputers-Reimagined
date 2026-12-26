@@ -6,6 +6,11 @@ import java.util.UUID;
 
 /** A world or standalone host owns the clock and storage namespace for its runtime. */
 public interface RuntimeHost {
+    /** Monotonic CPU clock, sampled on the host thread. */
+    default long nanoTime() { return System.nanoTime(); }
+
+    default boolean paused() { return false; }
+
     /** Current world time in ticks. This clock may jump when the host changes the time. */
     long worldTime();
 

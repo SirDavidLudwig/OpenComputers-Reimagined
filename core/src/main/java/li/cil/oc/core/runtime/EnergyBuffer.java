@@ -12,12 +12,12 @@ public final class EnergyBuffer {
     private long stored = capacity;
     private boolean unlimited = true;
 
-    public double capacity() { return (double) capacity / SCALE; }
-    public double stored() { return (double) stored / SCALE; }
-    public boolean unlimited() { return unlimited; }
+    public synchronized double capacity() { return (double) capacity / SCALE; }
+    public synchronized double stored() { return (double) stored / SCALE; }
+    public synchronized boolean unlimited() { return unlimited; }
 
     /** Set hardware and initial charge together. Unlimited operation leaves the reserve untouched. */
-    public void configure(double capacity, double stored, boolean unlimited) {
+    public synchronized void configure(double capacity, double stored, boolean unlimited) {
         if (capacity <= 0 || capacity > 1_000_000 || stored > capacity)
             throw new IllegalArgumentException("Invalid energy buffer");
         long size = units(capacity);
@@ -28,7 +28,7 @@ public final class EnergyBuffer {
     }
 
     /** Return the amount actually accepted, so an external supply can retain the rest. */
-    public double charge(double offered) {
+    public synchronized double charge(double offered) {
         long amount = Math.min(units(offered), capacity - stored);
         if (unlimited) return 0;
         stored += amount;
@@ -36,7 +36,7 @@ public final class EnergyBuffer {
     }
 
     /** Debit in full or leave the balance unchanged. */
-    public boolean consume(double cost) {
+    public synchronized boolean consume(double cost) {
         long amount = units(cost);
         if (unlimited) return true;
         if (amount > stored) return false;

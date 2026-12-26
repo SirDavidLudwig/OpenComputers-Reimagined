@@ -13,11 +13,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(10)
 class AsyncMachineTest {
+    private long nanos;
+    private boolean frozen;
     private final Thread owner = Thread.currentThread();
     private final BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
 
     private Machine machine(Architecture.Factory factory) {
         var host = new ComputerRuntimeTest.Host() {
+            @Override public long nanoTime() { return nanos; }
+            @Override public boolean paused() { return frozen; }
             @Override public long worldTime() {
                 assertSame(owner, Thread.currentThread());
                 return tick;
@@ -74,7 +78,7 @@ class AsyncMachineTest {
             var budget = ctx.budget();
             int half = ctx.hardware().cpu().instructionsPerTick() / 2;
             budget.charge(half);
-            used.add(budget.debt());
+            used.add(budget.instructions());
             if (budget.takeSlice()) return new ExecutionResult.Sleep(0);
             budget.yielded();
             return new ExecutionResult.Sleep(100);
@@ -92,6 +96,7 @@ class AsyncMachineTest {
             pc.wake();
             pc.awaitExecution();
             assertEquals(2, times.size());
+            nanos += 50_000_000;
             pc.tick();
             pump();
             assertEquals(java.util.List.of(1L, 1L, 2L), times);
@@ -99,7 +104,7 @@ class AsyncMachineTest {
     }
 
     @Test
-    void cooperativeYieldCanResumeBetweenTicksButExhaustionAndDevicePausesCannot() throws Exception {
+    void cooperativeYieldCanResumeBetweenTicksButDevicePausesCannot() throws Exception {
         var calls = new AtomicInteger();
         try (var workers = Executors.newSingleThreadExecutor(); var pc = machine(ctx -> () -> {
             switch (calls.incrementAndGet()) {
@@ -122,7 +127,7 @@ class AsyncMachineTest {
             pump(); // delayed cooperative continuation
             pump(); // second resume completed
             assertEquals(2, calls.get());
-            assertNull(tasks.poll(60, TimeUnit.MILLISECONDS));
+            nanos += 50_000_000;
             pc.tick();
             pump();
             pc.signal("key");
@@ -133,6 +138,109 @@ class AsyncMachineTest {
             pc.tick();
             pc.awaitExecution();
             assertEquals(4, calls.get());
+        }
+    }
+
+    @Test
+    void cpuRefillsContinuouslyWithoutTickBonusesAndFreezesWithTheHost() {
+        var work = new AtomicInteger();
+        try (var pc = machine(ctx -> () -> {
+            do {
+                ctx.budget().charge(250);
+                work.addAndGet(250);
+            } while (!ctx.budget().takeSlice());
+            return new ExecutionResult.Sleep(0);
+        })) {
+            pc.runAsync(Runnable::run, tasks::add, () -> {});
+            pc.start();
+            pc.tick();
+            pc.awaitExecution();
+            assertEquals(50_000, work.get());
+            pc.tick();
+            pc.awaitExecution();
+            assertEquals(50_000, work.get(), "an extra tick cannot grant CPU credit");
+            nanos += 15_000_000;
+            pc.signal("key");
+            pc.wake();
+            pc.awaitExecution();
+            assertEquals(65_000, work.get());
+            frozen = true;
+            nanos += 1_000_000_000;
+            pc.wake();
+            pc.awaitExecution();
+            frozen = false;
+            nanos += 1_000_000_000;
+            pc.tick();
+            pc.awaitExecution();
+            assertEquals(65_000, work.get());
+            nanos += 5_000_000_000L;
+            pc.tick();
+            pc.awaitExecution();
+            assertEquals(115_000, work.get(), "idle credit is bounded");
+        }
+    }
+
+    @Test
+    void restoringADepletedComputerDoesNotMintAnotherSlice() throws Exception {
+        var calls = new AtomicInteger();
+        try (var pc = machine(ctx -> new Architecture() {
+            public ExecutionResult resume() {
+                calls.incrementAndGet();
+                ctx.budget().charge(50_000);
+                ctx.budget().takeSlice();
+                return new ExecutionResult.Sleep(0);
+            }
+            public byte[] snapshot() { return new byte[0]; }
+            public ExecutionResult.HostCall restore(byte[] data, boolean deferred) { return null; }
+        })) {
+            pc.runAsync(Runnable::run, tasks::add, () -> {});
+            pc.start();
+            pc.tick();
+            var image = pc.snapshot();
+            pc.stop();
+            nanos += 500_000_000;
+            pc.restore(image);
+            pc.tick();
+            pc.awaitExecution();
+            assertEquals(1, calls.get());
+            nanos += 50_000_000;
+            pc.tick();
+            pc.awaitExecution();
+            assertEquals(2, calls.get());
+        }
+    }
+
+    @Test
+    void busyMachinesRejoinTheTailAndKeepRunningBetweenTicks() throws Exception {
+        var jobs = new LinkedBlockingQueue<Runnable>();
+        var order = new StringBuilder();
+        try (var a = machine(ctx -> () -> {
+            order.append('a');
+            ctx.budget().charge(50_000);
+            ctx.budget().takeSlice();
+            return new ExecutionResult.Sleep(0);
+        }); var b = machine(ctx -> () -> {
+            order.append('b');
+            return new ExecutionResult.Sleep(20);
+        })) {
+            for (var pc : java.util.List.of(a, b)) {
+                pc.runAsync(jobs::add, tasks::add, () -> {});
+                pc.start();
+                pc.tick();
+            }
+            jobs.remove().run();
+            nanos += 50_000_000;
+            pump();
+            jobs.remove().run();
+            pump();
+            for (int i = 0; i < 5; i++) {
+                if (jobs.isEmpty()) pump();
+                assertEquals(1, jobs.size());
+                jobs.remove().run();
+                nanos += 50_000_000;
+                pump();
+            }
+            assertEquals("abaaaaa", order.toString());
         }
     }
 
@@ -153,6 +261,58 @@ class AsyncMachineTest {
             pc.awaitExecution();
             assertNull(pc.lastError());
             assertEquals(1, calls.get());
+        }
+    }
+
+    @Test
+    void busyTicksAdvanceTimeReleasePausesAndBillWithoutTouchingTheWorker() throws Exception {
+        var ctx = new AtomicReference<ExecutionContext>();
+        var jobs = new LinkedBlockingQueue<Runnable>();
+        try (var pc = machine(context -> {
+            ctx.set(context);
+            return () -> new ExecutionResult.Sleep(0);
+        })) {
+            pc.power().configure(10, 10, false);
+            pc.runAsync(jobs::add, tasks::add, () -> {});
+            pc.start();
+            pc.tick();
+            pc.pause(2);
+            for (int i = 2; i <= 20; i++) pc.tick();
+            jobs.remove().run();
+            assertEquals(20, ctx.get().uptimeTicks());
+            assertEquals(0, ctx.get().pauseTicks());
+            assertEquals(0, pc.energy());
+            assertTrue(jobs.isEmpty());
+            pump();
+            pc.tick();
+            pc.tick(30);
+            jobs.remove().run();
+            pump();
+            assertEquals(Machine.State.CRASHED, pc.state());
+            assertEquals("not enough energy", pc.lastError().getMessage());
+            assertTrue(jobs.isEmpty());
+        }
+    }
+
+    @Test
+    void wallWatchdogInterruptsAStuckWorkerEvenWithNoGuestInstructions() throws Exception {
+        var unwound = new CountDownLatch(1);
+        try (var workers = Executors.newSingleThreadExecutor(); var pc = machine(ctx -> () -> {
+            try {
+                new CountDownLatch(1).await(7, TimeUnit.SECONDS);
+            } catch (InterruptedException expected) {
+                if (ctx.budget().expired() && ctx.budget().takeSlice()) unwound.countDown();
+            }
+            return new ExecutionResult.Sleep(0);
+        })) {
+            pc.runAsync(workers, tasks::add, () -> {});
+            pc.start();
+            pc.tick();
+            pc.awaitExecution();
+            assertEquals(0, unwound.getCount());
+            assertEquals(Machine.State.CRASHED, pc.state());
+            assertInstanceOf(TimeoutException.class, pc.lastError());
+            assertFalse(workers.submit(() -> Thread.currentThread().isInterrupted()).get());
         }
     }
 

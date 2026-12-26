@@ -17,6 +17,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /** Host-thread lifecycle. Only signal delivery may run concurrently. */
 public final class Machine implements CallContext, AutoCloseable {
@@ -47,7 +48,8 @@ public final class Machine implements CallContext, AutoCloseable {
     private CompletableFuture<ExecutionResult> execution;
     private boolean wakeRequested;
     private Object retry;
-    private int retries;
+    private int deviceBills;
+    private volatile boolean powerLost;
 
     Machine(RuntimeHost host, String name, Architecture.Factory factory, ComponentNetwork network,
             UUID computer, ComputerConfig config, MachineHardware hardware) {
@@ -186,13 +188,17 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     private void dispatch() {
+        if (!context.budget().beginSlice(host)) {
+            if (!host.paused()) schedule();
+            return;
+        }
         context.sampleTime();
         var task = new CompletableFuture<ExecutionResult>();
         wakeRequested = false;
         execution = task;
         try {
             workers.execute(() -> {
-                try { task.complete(engine.resume()); }
+                try { task.complete(resumeWorker()); }
                 catch (Throwable error) { task.completeExceptionally(error); }
                 owner.execute(() -> {
                     if (execution != task) return;
@@ -203,6 +209,28 @@ public final class Machine implements CallContext, AutoCloseable {
         } catch (RuntimeException rejected) {
             execution = null;
             throw rejected;
+        }
+    }
+
+    private ExecutionResult resumeWorker() throws Exception {
+        var thread = Thread.currentThread();
+        var budget = context.budget();
+        if (powerLost) throw new IllegalStateException("not enough energy");
+        var alarm = new CompletableFuture<Void>();
+        var interrupt = alarm.orTimeout(5, TimeUnit.SECONDS).exceptionally(timeout -> {
+            budget.abort();
+            thread.interrupt();
+            return null;
+        });
+        try {
+            return engine.resume();
+        } finally {
+            if (!alarm.complete(null)) {
+                // Never deliver a late interrupt to the next machine on this worker.
+                interrupt.join();
+                Thread.interrupted();
+                throw new TimeoutException("Computer worker exceeded 5 seconds");
+            }
         }
     }
 
@@ -217,6 +245,13 @@ public final class Machine implements CallContext, AutoCloseable {
         try {
             var result = execution.join();
             execution = null;
+            if (powerLost) throw new IllegalStateException("not enough energy");
+            // The worker owns the live display buffer until it returns.
+            while (deviceBills > 0) {
+                deviceBills--;
+                node.powerComponents(gameTick - gameTick % PowerConsumer.INTERVAL_TICKS
+                        - (long) deviceBills * PowerConsumer.INTERVAL_TICKS, Machine::canPowerDevices);
+            }
             reboot = accept(result);
         } catch (Exception failure) {
             execution = null;
@@ -229,7 +264,7 @@ public final class Machine implements CallContext, AutoCloseable {
         onUpdate.run();
     }
 
-    /** Wake a signal wait on the owner thread without advancing the clock or replenishing budgets. */
+    /** Wake a signal wait on the owner thread without advancing simulation time. */
     public void wake() {
         if (execution != null) {
             wakeRequested = true;
@@ -240,9 +275,16 @@ public final class Machine implements CallContext, AutoCloseable {
         resumeEarly();
     }
 
+    private void schedule() {
+        var token = retry = new Object();
+        CompletableFuture.delayedExecutor(12, TimeUnit.MILLISECONDS, owner).execute(() -> {
+            if (retry == token) resumeEarly();
+        });
+    }
+
     private void resumeEarly() {
         retry = null;
-        if (context.pauseTicks() > 0 || !context.budget().continueSlice()) return;
+        if (context.pauseTicks() > 0) return;
         state = State.RUNNING;
         try { dispatch(); }
         catch (RuntimeException failure) { finish(failure); }
@@ -253,11 +295,23 @@ public final class Machine implements CallContext, AutoCloseable {
 
     /** Hosts sharing devices supply the same simulation tick to all machines, independent of day time. */
     public void tick(long gameTick) {
-        if (executing()) return;
+        if (executing()) {
+            this.gameTick = gameTick;
+            if (gameTick % PowerConsumer.INTERVAL_TICKS == 0) {
+                if (!consumeEnergy(tickCost(false))) {
+                    powerLost = true;
+                    context.budget().abort();
+                }
+                deviceBills++;
+            }
+            context.sampleTime();
+            context.advanceClock();
+            context.beginTick(false);
+            return;
+        }
         awaitExecution();
         if (busy || state == State.CLOSED) return;
         retry = null;
-        retries = 0;
         this.gameTick = gameTick;
         if (engine == null) return;
 
@@ -272,7 +326,6 @@ public final class Machine implements CallContext, AutoCloseable {
                 node.powerComponents(gameTick, Machine::canPowerDevices);
             }
             context.advanceClock();
-            context.budget().beginTick();
             context.beginTick(pending != null);
             if (sleeping) {
                 delay--;
@@ -312,14 +365,7 @@ public final class Machine implements CallContext, AutoCloseable {
             case ExecutionResult.Sleep(int ticks) -> {
                 delay = ticks;
                 if (delay > 0) state = State.SLEEPING;
-                else if (workers != null && !context.budget().exhausted() && retries < 3) {
-                    // Original OC spaces cooperative yields by 12 ms. Bound retries if the host pauses.
-                    retries++;
-                    var token = retry = new Object();
-                    CompletableFuture.delayedExecutor(12, TimeUnit.MILLISECONDS, owner).execute(() -> {
-                        if (retry == token) resumeEarly();
-                    });
-                }
+                else if (workers != null) schedule();
             }
             case ExecutionResult.HostCall call -> pending = call;
             case ExecutionResult.Shutdown(boolean restart) -> {
@@ -334,13 +380,14 @@ public final class Machine implements CallContext, AutoCloseable {
     private static final int PAUSED = 0x4f434d02;
     private static final int POWERED = 0x4f434d03;
     private static final int TIMED = 0x4f434d04;
+    private static final int METERED = 0x4f434d05;
 
     /** Capture live execution between ticks. The host saves device state alongside this image. */
     public byte[] snapshot() throws IOException {
         awaitExecution();
         if (busy || engine == null) throw new IOException("Expected a running machine between ticks");
         int pause = context.pauseTicks();
-        return DeviceImage.encode(TIMED, out -> {
+        return DeviceImage.encode(METERED, out -> {
             out.writeUTF(name);
             out.writeUTF(node.address().toString());
             out.writeUTF(hardware.cpu().name());
@@ -349,6 +396,7 @@ public final class Machine implements CallContext, AutoCloseable {
             out.writeInt(config.yieldTimeoutTicks());
             out.writeLong(context.uptimeTicks());
             out.writeLong(gameTick);
+            out.writeLong(context.budget().credit());
             out.writeInt(state == State.SLEEPING ? delay : 0);
             out.writeInt(pause);
             power.write(out);
@@ -366,7 +414,7 @@ public final class Machine implements CallContext, AutoCloseable {
     public void restore(byte[] image) throws IOException {
         if (busy || engine != null || state == State.CLOSED) throw new IOException("Expected a stopped machine");
         int version = image.length < 4 ? 0 : java.nio.ByteBuffer.wrap(image).getInt();
-        if (version < FORMAT || version > TIMED)
+        if (version < FORMAT || version > METERED)
             throw new IOException("Unknown machine image");
         var in = DeviceImage.open(version, image);
         if (!name.equals(in.readUTF()) || !node.address().toString().equals(in.readUTF())
@@ -374,7 +422,8 @@ public final class Machine implements CallContext, AutoCloseable {
                 || hardware.callBudget() != in.readDouble() || config.yieldTimeoutTicks() != in.readInt())
             throw new IOException("Machine identity or hardware changed");
         long uptime = in.readLong();
-        long clock = version == TIMED ? in.readLong() : uptime;
+        long clock = version >= TIMED ? in.readLong() : uptime;
+        long credit = version >= METERED ? in.readLong() : 0;
         int sleep = in.readInt();
         int pause = version == FORMAT ? 0 : in.readInt();
         if (pause < 0 || (version == PAUSED && pause == 0)) throw new IOException("Invalid device pause");
@@ -391,6 +440,7 @@ public final class Machine implements CallContext, AutoCloseable {
         try {
             if (!start(true)) throw new IOException("Cannot start machine", lastError);
             context.restore(uptime, signals);
+            if (version >= METERED) context.budget().restoreCredit(credit);
             if (pause > 0) context.pause(pause);
             delay = sleep;
             state = sleep > 0 ? State.SLEEPING : State.RUNNING;
@@ -427,6 +477,8 @@ public final class Machine implements CallContext, AutoCloseable {
             context = null;
             engine = null;
             pending = null;
+            deviceBills = 0;
+            powerLost = false;
             retry = null;
         }
         for (var action : java.util.List.copyOf(cleanups)) {

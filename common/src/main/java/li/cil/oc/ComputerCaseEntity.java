@@ -40,6 +40,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     private UUID address = UUID.randomUUID();
     private CaseComputer session;
     private long uptime;
+    private boolean refreshDue, saveDue;
     private String error = "";
     final SimpleContainer parts = new SimpleContainer(CaseSocket.values().length) {
         @Override public void setChanged() {
@@ -84,13 +85,18 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
                 session = new CaseComputer(this);
                 uptime = session.boot(folder());
             } else {
-                if (session.machine.executing()) return;
+                refreshDue |= uptime % 4 == 0;
+            }
+            saveDue |= uptime % 100 == 0;
+            if (!session.machine.executing()) {
                 awaitExecution();
                 if (session == null) return;
-                if (uptime % 4 == 0) session.refreshDisplays();
+                if (refreshDue) session.refreshDisplays();
+                if (saveDue) session.save();
+                refreshDue = saveDue = false;
             }
-            if (uptime % 100 == 0) session.save();
             session.machine.tick();
+            if (session == null) return;
             level.getChunkAt(worldPosition).markUnsaved();
             uptime++;
             if (session.machine.lastError() != null) throw session.machine.lastError();
@@ -137,6 +143,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
             catch (Exception failure) { report(failure); }
         }
         uptime = 0;
+        refreshDue = saveDue = false;
     }
 
     @Override public void setBlockState(BlockState state) {
@@ -174,6 +181,13 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         if (checkpoint != null) output.store("checkpoint", UUIDUtil.CODEC, checkpoint);
         output.store("address", UUIDUtil.CODEC, address);
         ContainerHelper.saveAllItems(output, parts.getItems());
+    }
+
+    java.util.function.LongSupplier clock = System::nanoTime;
+    @Override public long nanoTime() { return clock.getAsLong(); }
+    @Override public boolean paused() {
+        var server = level.getServer();
+        return server.isPaused() || server.tickRateManager().isFrozen();
     }
 
     @Override public long worldTime() { return level.getGameTime(); }

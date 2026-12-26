@@ -31,11 +31,11 @@ public final class ExecutionContext implements CallContext {
     private record Completed(UUID address, String method, Object[] result) {}
     private Completed completed;
     private boolean closed;
-    private boolean hostCall;
+    private volatile boolean hostCall;
     private double budget;
-    private long uptimeTicks;
-    private Long sampledTime;
-    private int pauseTicks;
+    private volatile long uptimeTicks;
+    private volatile Long sampledTime;
+    private volatile int pauseTicks;
     private final int signalLimit;
     private long queuedBytes;
 
@@ -67,13 +67,13 @@ public final class ExecutionContext implements CallContext {
     public UUID address() { return computer; }
     public long uptimeTicks() { return uptimeTicks; }
 
-    void advanceClock() {
+    synchronized void advanceClock() {
         uptimeTicks++;
         if (pauseTicks > 0) pauseTicks--;
     }
 
     @Override
-    public void pause(int ticks) {
+    public synchronized void pause(int ticks) {
         checkOpen();
         if (ticks < 1) throw new IllegalArgumentException("Pause must be positive");
         pauseTicks = Math.max(pauseTicks, ticks);
@@ -108,7 +108,7 @@ public final class ExecutionContext implements CallContext {
         queuedBytes = 0;
     }
 
-    void beginTick(boolean hostCall) {
+    synchronized void beginTick(boolean hostCall) {
         this.hostCall = hostCall;
         budget = callBudget;
     }
@@ -152,8 +152,10 @@ public final class ExecutionContext implements CallContext {
                 cost = device.directCost(caller, method, new Arguments(args), cost);
                 if (!Double.isFinite(cost) || cost < 0) throw new IllegalStateException("Invalid direct call cost");
             }
-            if (cost > budget + 1e-12) return null;
-            budget -= cost;
+            synchronized (this) {
+                if (cost > budget + 1e-12) return null;
+                budget -= cost;
+            }
         }
         var result = node.invoke(address, method, args);
         if (!hostCall && pauseTicks > 0) {

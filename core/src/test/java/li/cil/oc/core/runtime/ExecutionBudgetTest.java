@@ -79,6 +79,29 @@ class ExecutionBudgetTest {
     }
 
     @Test
+    void smallRefillsCannotMultiplyBulkHookOvershoot() {
+        var host = new ComputerRuntimeTest.Host() {
+            long now;
+            @Override public long nanoTime() { return now; }
+        };
+        for (var cpu : new MachineHardware.Cpu[]{ONE, TWO, THREE, CREATIVE}) {
+            var meter = budget(cpu);
+            assertTrue(meter.beginSlice(host));
+            meter.charge(cpu.instructionsPerTick());
+            assertTrue(meter.takeSlice());
+            for (int i = 0; i < 1000; i++) {
+                host.now += 10_000;
+                if (meter.beginSlice(host)) {
+                    do { meter.charge(250); } while (!meter.takeSlice());
+                }
+            }
+            int expected = cpu.instructionsPerTick() + cpu.instructionsPerSecond() / 100;
+            assertEquals(expected, meter.instructions() - meter.debt());
+            assertTrue(meter.debt() < 250);
+        }
+    }
+
+    @Test
     void missingProcessorCannotSpendAnySlices() {
         var clock = budget(NONE);
         assertEquals(0, clock.cpuTime());

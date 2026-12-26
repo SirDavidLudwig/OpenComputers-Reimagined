@@ -197,6 +197,7 @@ public class ComputerCaseGameTest {
     // These tests fast-forward game time. Wait for the worker instead of simulating server lag.
     private static void step(ComputerCaseEntity pc) {
         pc.awaitExecution();
+        pc.clock = () -> pc.uptime() * 50_000_000L;
         pc.tick();
         pc.awaitExecution();
     }
