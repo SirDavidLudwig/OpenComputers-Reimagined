@@ -33,9 +33,8 @@ local function readRom()
     io.write("Reading EEPROM " .. eeprom.address .. ".\n" )
   end
   local bios = eeprom.get()
-  local file = assert(io.open(fileName, "wb"))
-  file:write(bios)
-  file:close()
+  local ok, reason = fs.internal.writeFile(fileName, function(file) return file:write(bios) end)
+  if not ok then return nil, reason end
   if not options.q then
     io.write("All done!\nThe label is '" .. eeprom.getLabel() .. "'.\n")
   end
@@ -45,8 +44,9 @@ end
 
 local function writeRom()
   local file = assert(io.open(args[1], "rb"))
-  local bios = file:read("*a")
+  local bios, reason = file:read("*a")
   file:close()
+  if not bios then return nil, reason or "could not read firmware" end
 
   if not options.q then
     io.write("Insert the EEPROM you would like to flash.\n")

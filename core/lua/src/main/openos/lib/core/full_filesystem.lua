@@ -126,7 +126,7 @@ local function copyTemp(path)
   return base .. n
 end
 
-function filesystem.copy(fromPath, toPath)
+local function writeFile(toPath, write)
   local target, reason = filesystem.realPath(toPath)
   if not target then return nil, reason end
   if filesystem.isDirectory(target) then return nil, "is a directory" end
@@ -135,30 +135,11 @@ function filesystem.copy(fromPath, toPath)
   local exists = filesystem.exists(target)
   local replace = exists and filesystem.get(target).rename
   local path = replace and copyTemp(target) or target
-  local input, reason = filesystem.open(fromPath, "rb")
-  if not input then return nil, reason end
-  -- Some device streams commit even an empty write when closed.
-  local data, reason = input:read(1024)
-  if reason then
-    input:close()
-    return nil, reason
-  end
   local output, reason = filesystem.open(path, "wb")
-  if not output then
-    input:close()
-    return nil, reason
-  end
-  while data do
-    local ok, err = output:write(data)
-    if not ok then
-      reason = err or "failed to write"
-      break
-    end
-    data, reason = input:read(1024)
-  end
+  if not output then return nil, reason end
+  local ok, err = write(output)
   local _, closeError = output:close()
-  input:close()
-  reason = reason or closeError
+  reason = not ok and (err or "failed to write") or closeError
   if not reason and replace then
     local backup = copyTemp(target)
     local ok, err = filesystem.rename(target, backup)
@@ -173,6 +154,27 @@ function filesystem.copy(fromPath, toPath)
     return nil, reason
   end
   return true
+end
+
+function filesystem.copy(fromPath, toPath)
+  local input, reason = filesystem.open(fromPath, "rb")
+  if not input then return nil, reason end
+  -- Some device streams commit even an empty write when closed.
+  local data, reason = input:read(1024)
+  local ok
+  if not reason then
+    ok, reason = writeFile(toPath, function(output)
+      while data do
+        local wrote, err = output:write(data)
+        if not wrote then return nil, err end
+        data, err = input:read(1024)
+        if err then return nil, err end
+      end
+      return true
+    end)
+  end
+  input:close()
+  return ok, reason
 end
 
 local function readonly_wrap(proxy)
@@ -248,7 +250,7 @@ local function bind_proxy(path)
   return bind
 end
 
-filesystem.internal = {}
+filesystem.internal = {writeFile = writeFile}
 function filesystem.internal.proxy(filter, options)
   checkArg(1, filter, "string")
   checkArg(2, options, "table", "nil")

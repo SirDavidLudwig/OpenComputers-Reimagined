@@ -531,32 +531,21 @@ local keyBindHandlers = {
   save = function()
     if readonly then return end
     local new = not fs.exists(filename)
-    local backup
-    if not new then
-      backup = filename .. "~"
-      for i = 1, math.huge do
-        if not fs.exists(backup) then
-          break
-        end
-        backup = filename .. "~" .. i
-      end
-      fs.copy(filename, backup)
-    end
     if not fs.exists(file_parentpath) then
       fs.makeDirectory(file_parentpath)
     end
-    local f, reason = io.open(filename, "w")
-    if f then
-      local chars, firstLine = 0, true
-      for _, bline in ipairs(buffer) do
-        if not firstLine then
-          bline = "\n" .. bline
-        end
-        firstLine = false
-        f:write(bline)
+    local chars = 0
+    local ok, reason = fs.internal.writeFile(filename, function(stream)
+      local f = require("buffer").new("w", stream)
+      for i, bline in ipairs(buffer) do
+        if i > 1 then bline = "\n" .. bline end
+        local wrote, err = f:write(bline)
+        if not wrote then return nil, err end
         chars = chars + unicode.len(bline)
       end
-      f:close()
+      return true
+    end)
+    if ok then
       local format
       if new then
         format = [["%s" [New] %dL,%dC written]]
@@ -566,9 +555,6 @@ local keyBindHandlers = {
       setStatus(string.format(format, fs.name(filename), #buffer, chars))
     else
       setStatus(reason)
-    end
-    if not new then
-      fs.remove(backup)
     end
   end,
   close = function()

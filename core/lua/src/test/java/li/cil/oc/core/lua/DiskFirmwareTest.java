@@ -533,4 +533,104 @@ class DiskFirmwareTest {
                 assert(message and message:find("not enough energy"), tostring(message))
                 """.formatted(floppy.address()));
     }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void flashPreservesBothFirmwareAndBackupOnDiskFailure(boolean backup) throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                local fs = require("filesystem")
+                assert(fs.mount("%s", "/disk"))
+                local backup = %s
+                local path = "/disk/bios"
+                local old = component.eeprom.get()
+                local file = assert(io.open(path, "wb"))
+                assert(file:write("original"))
+                assert(file:close())
+                local flash = assert(loadfile("/bin/flash.lua"))
+                local message
+                io.stderr = {write = function(_, text) message = text end}
+                -- Simulate power returning during the user's confirmation prompt.
+                io.write = function() end
+                io.read = function() power(true) return "y" end
+                power(false)
+                local code
+                if backup then code = flash("-qr", path) else code = flash(path, "test") end
+                power(true)
+                assert(component.eeprom.get() == old, "flashed unreadable image")
+                local saved = assert(io.open(path, "rb"))
+                assert(saved:read("*a") == "original", "lost prior backup")
+                saved:close()
+                assert(code == 1 and message and message:find("not enough energy"), message or "no error")
+                if backup then
+                  assert(not flash("-qr", path))
+                  saved = assert(io.open(path, "rb"))
+                  assert(saved:read("*a") == old)
+                  saved:close()
+                else
+                  assert(not flash("-q", path))
+                  assert(component.eeprom.get() == "original")
+                end
+                """.formatted(floppy.address(), backup));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"backup", "write"})
+    void editorSaveRetainsTheOriginalAndRetriesAfterPowerLoss(String stage) throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                local fs, term, keys = require("filesystem"), require("term"), require("keyboard")
+                assert(fs.mount("%s", "/disk"))
+                local path, stage = "/disk/note", "%s"
+                local f = assert(io.open(path, "w"))
+                assert(f:write("original"))
+                assert(f:close())
+                local function contents()
+                  local input = assert(io.open(path))
+                  local value = assert(input:read("*a"))
+                  input:close()
+                  return value
+                end
+                local x, y, status, step = 1, 1, "", 0
+                term.isAvailable = function() return true end
+                term.getGlobalArea = function() return 1, 1, 80, 25 end
+                term.getCursor = function() return x, y end
+                term.setCursor = function(cx, cy) x, y = cx, cy end
+                term.clear = function() end
+                term.setCursorBlink = function() end
+                term.keyboard = function() return "keys" end
+                term.gpu = function() return {set = function(col, row, text)
+                  if col == 1 and row == 25 then status = text end
+                end} end
+                keys.isControlDown = function() return true end
+                keys.isShiftDown = function() return false end
+                keys.isAltDown = function() return false end
+                local disk = fs.get(path)
+                local write = disk.write
+                disk.write = function(handle, data)
+                  if step == 2 and stage == "write" and data == "new original" then power(false) end
+                  return write(handle, data)
+                end
+                term.pull = function()
+                  step = step + 1
+                  if step == 1 then return "clipboard", "keys", "new " end
+                  if step == 2 then
+                    if stage == "backup" then power(false) end
+                    return "key_down", "keys", 19, keys.keys.s
+                  end
+                  if step == 3 then
+                    power(true)
+                    assert(status:find("not enough energy"), status)
+                    assert(contents() == "original", "failed save damaged the original")
+                    return "key_down", "keys", 19, keys.keys.s
+                  end
+                  assert(step == 4 and status:find("written"), status)
+                  return "key_down", "keys", 23, keys.keys.w
+                end
+                assert(loadfile("/bin/edit.lua"))(path)
+                assert(step == 4 and contents() == "new original")
+                """.formatted(floppy.address(), stage));
+    }
 }
