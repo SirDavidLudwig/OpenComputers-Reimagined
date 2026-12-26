@@ -13,6 +13,8 @@ import li.cil.oc.core.runtime.ComputerRuntime;
 import li.cil.oc.core.runtime.Machine;
 import li.cil.oc.core.runtime.MachineHardware;
 import li.cil.oc.core.runtime.RuntimeHost;
+import li.cil.repack.com.naef.jnlua.LuaState;
+import li.cil.repack.com.naef.jnlua.LuaStateFiveThree;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.provider.Arguments;
@@ -27,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import static li.cil.oc.core.runtime.Machine.State.*;
 import static li.cil.oc.core.runtime.MachineHardware.Cpu.*;
 import static li.cil.oc.core.runtime.MachineHardware.Ram.*;
+import static li.cil.repack.com.naef.jnlua.LuaState.Library.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 // Guest ticks enforce execution limits. Wall time only guards against a hung interpreter.
@@ -353,6 +356,101 @@ class LuaLimitsTest {
                 assert((pad .. string.char(0) .. "]"):match("%z([]])") == "]")
                 """)) {
             stopped(pc, 100);
+        }
+    }
+
+    @Test
+    void guestFinalizersCannotRunOutsideHooksDuringCollectionOrCheckpoint() throws Exception {
+        nativeEngine = true;
+        try (var pc = boot(MachineHardware.DEFAULT, """
+                local ran = false
+                local function finalize() ran = true end
+                local mt = {__gc = finalize, __index = {answer = 42}}
+                local t = setmetatable({}, mt)
+                assert(getmetatable(t) == mt and t.answer == 42 and mt.__gc == finalize)
+                local protected = setmetatable({}, {__metatable = false})
+                assert(not pcall(setmetatable, protected, mt) and mt.__gc == finalize)
+                t = nil
+                computer.freeMemory()
+                computer.pullSignal(0)
+                assert(not ran, "unmetered guest finalizer")
+                """)) {
+            run(pc, 2);
+            var image = pc.snapshot();
+            pc.stop();
+            pc.restore(image);
+            stopped(pc, 5);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "table.move({}, 1, 20000, 1)",
+            "local t = setmetatable({}, {__len = function() return 20000 end}); table.insert(t, 1, 42)",
+            "local t = setmetatable({}, {__len = function() return 20000 end}); table.remove(t, 1)",
+            "local t = {}; for i=1,1500 do t[i]=1501-i end; table.sort(t)"
+    })
+    void nativeTableWorkSharesTheInstructionDeadline(String code) throws Exception {
+        nativeEngine = true;
+        runtime = runtime(new ComputerConfig(1, 256, 1));
+        try (var pc = boot(new MachineHardware(ONE, K1024), code)) {
+            run(pc, 14);
+            assertEquals(CRASHED, pc.state());
+            assertTrue(pc.lastError().getMessage().contains("too long without yielding"), pc.lastError().toString());
+        }
+    }
+
+    @Test
+    void boundedTableOperationsKeepOverlapAndReturnValues() throws Exception {
+        nativeEngine = true;
+        try (var pc = boot(MachineHardware.DEFAULT, """
+                local t = {}
+                for i=1,600 do t[i] = i end
+                assert(table.move(t, 1, 600, 2) == t and t[1] == 1 and t[601] == 600)
+                assert(table.move(t, "2", "601", "1") == t and t[600] == 600)
+                local copy = table.move(t, 1, 600, 1, {})
+                table.insert(copy, 2, "two")
+                assert(copy[3] == 2 and #copy == 601 and table.remove(copy, 2) == "two")
+                assert(copy[2] == 2 and #copy == 600)
+                assert(not pcall(table.move, t, 1, 600, math.maxinteger))
+                assert(not pcall(table.move, t, math.mininteger, math.maxinteger, 0))
+                assert(not pcall(table.insert, copy, 0, "oops"))
+                assert(not pcall(table.remove, copy, 0))
+                table.sort(copy, function(a,b) return a>b end)
+                assert(copy[1] == 600 and copy[600] == 1)
+                assert(string.rep("", 10000, "") == "" and string.rep("", 3, "-") == "--")
+                assert(not pcall(string.rep, "", 1.5))
+                """)) {
+            stopped(pc, 40);
+        }
+    }
+
+    @Test
+    void emptyRepetitionDoesNotSendALargeCountToNativeCode() throws Exception {
+        assertTrue(NativeLua.available());
+        var lua = new LuaStateFiveThree(Integer.MAX_VALUE);
+        try {
+            for (var lib : java.util.List.of(BASE, COROUTINE, DEBUG, ERIS, MATH, STRING, TABLE, UTF8)) lua.openLib(lib);
+            lua.setTop(0);
+            // Observe the forwarded count without executing a potentially unbounded C loop.
+            lua.load("""
+                    local bootstrap, patterns = ...
+                    local rep = string.rep
+                    string.rep = function(s, n, sep)
+                      assert(n < 10000, "large empty repetition reached native code")
+                      return rep(s, n, sep)
+                    end
+                    assert(load(bootstrap))(function() end, "", nil, "key", 1, patterns)
+                    assert(string.rep("", math.maxinteger, "") == "")
+                    assert(string.rep("", "10000") == "")
+                    assert(not pcall(string.rep, "", 1.5))
+                    assert(string.rep("", 3, "x") == "xx")
+                    """, "=test");
+            lua.pushByteArray(LuaArchitecture.resource("native.lua"));
+            lua.pushByteArray(LuaArchitecture.resource("patterns.lua"));
+            lua.call(2, 0);
+        } finally {
+            lua.close();
         }
     }
 
@@ -732,7 +830,7 @@ class LuaLimitsTest {
                     .findFirst().orElseThrow();
             var field = NativeLua.class.getDeclaredField("lua");
             field.setAccessible(true);
-            var lua = (li.cil.repack.com.naef.jnlua.LuaState) field.get(nativeCpu);
+            var lua = (LuaState) field.get(nativeCpu);
             // Model a blocked JNI call by holding the same monitor as JNLua.
             synchronized (lua) {
                 pool.submit(() -> {

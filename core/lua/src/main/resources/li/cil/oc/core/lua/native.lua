@@ -91,6 +91,80 @@ assert(load(patterns, "=patterns"))()
 for _, name in ipairs({"find", "match", "gsub", "gmatch"}) do
   permanent("string."..name, string[name])
 end
+do
+  local type, rawget, rawset, pcall, select = type, rawget, rawset, pcall, select
+  local integer, maxint = math.tointeger, math.maxinteger
+  local function guard(lib, key, name, wrapper)
+    permanent("native."..name, lib[key])
+    lib[key] = wrapper
+    permanent(name, wrapper)
+  end
+
+  -- Lua disables instruction hooks in finalizers. As in OC, keep the guest
+  -- metatable intact without registering the table for finalization.
+  local assign = setmetatable
+  guard(_G, "setmetatable", "setmetatable", function(t, mt)
+    if type(mt) ~= "table" or rawget(mt, "__gc") == nil then return assign(t, mt) end
+    local gc = rawget(mt, "__gc")
+    rawset(mt, "__gc", nil)
+    local ok, result = pcall(assign, t, mt)
+    rawset(mt, "__gc", gc)
+    if not ok then raise(result, 2) end
+    return result
+  end)
+
+  -- Repeating zero bytes never hits the allocator limit.
+  local rep = string.rep
+  guard(string, "rep", "string.rep", function(s, n, separator)
+    if s == "" and (separator == nil or separator == "") and integer(n) then return "" end
+    return rep(s, n, separator)
+  end)
+
+  -- Sparse ranges and virtual lengths can be much larger than the Lua heap.
+  local move, insert, remove, sort = table.move, table.insert, table.remove, table.sort
+  local function shift(t, first, last, dest, target)
+    first, last, dest = integer(first), integer(last), integer(dest)
+    if not first or not last or not dest then raise("integer expected", 2) end
+    if last < first or (last - first >= 0 and last - first < 256) then
+      return move(t, first, last, dest, target)
+    end
+    local span = last - first
+    if span < 0 or span == maxint or dest > maxint - span then raise("invalid move range", 2) end
+    if target == nil then target = t end
+    if dest > first and dest <= last and t == target then
+      for offset = span, 0, -1 do target[dest + offset] = t[first + offset] end
+    else
+      for offset = 0, span do target[dest + offset] = t[first + offset] end
+    end
+    return target
+  end
+  guard(table, "move", "table.move", shift)
+  guard(table, "insert", "table.insert", function(t, ...)
+    if select("#", ...) ~= 2 or (not getmeta(t) and #t < 256) then return insert(t, ...) end
+    local pos, value = ...
+    local n = integer(#t)
+    pos = integer(pos)
+    if not n or not pos or pos < 1 or pos > n+1 then raise("position out of bounds", 2) end
+    if pos <= n then shift(t, pos, n, pos+1) end
+    t[pos] = value
+  end)
+  guard(table, "remove", "table.remove", function(t, pos)
+    if pos == nil or (not getmeta(t) and #t < 256) then return remove(t, pos) end
+    local n = integer(#t)
+    pos = integer(pos)
+    if not n or not pos or (pos ~= n and (pos < 1 or pos-1 > n)) then raise("position out of bounds", 2) end
+    local value = t[pos]
+    if pos < n then shift(t, pos+1, n, pos) end
+    t[n] = nil
+    return value
+  end)
+  local function less(a, b) return a < b end
+  guard(table, "sort", "table.sort", function(t, compare)
+    if compare == nil then return sort(t, less) end
+    if type(compare) ~= "function" then return sort(t, compare) end
+    return sort(t, function(a, b) return compare(a, b) end)
+  end)
+end
 -- Lua 5.3 uses the process RNG. Keep a private xorshift64* state in the saved closure.
 local integer, check = math.tointeger, assert
 function math.randomseed(n)
