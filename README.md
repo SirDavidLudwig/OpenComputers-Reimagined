@@ -86,11 +86,17 @@ The console returns the GPU to Screen 1 after each command. Use `gpu.bind(screen
 
 Under **Hardware**, set the selected screen's tier and the shared graphics card's tier independently. The lower tier sets the resolution and color limit. Both default to Tier 2. **Apply and restart** keeps the disk and EEPROM but closes running programs. Changing hardware while powered off leaves the computer off. The selections persist across launches.
 
-| Tier | Maximum resolution | Color depth |
-| --- | --- | --- |
-| 1 | 50 × 16 | 1 bit, black and white |
-| 2 | 80 × 25 | 4 bits, 16 editable colors |
-| 3 | 160 × 50 | 8 bits, 240 fixed and 16 editable colors |
+| Tier | Default full resolution | Color depth | GPU video RAM (cells) |
+| --- | --- | --- | ---: |
+| 1 | 50 × 16 | 1 bit, black and white | 800 |
+| 2 | 80 × 25 | 4 bits, 16 editable colors | 4,000 |
+| 3 | 160 × 50 | 8 bits, 240 fixed and 16 editable colors | 24,000 |
+
+In the basic console, try this single line to draw a frame off-screen and copy it to the top left. In OpenOS, use `local gpu = require("component").gpu` before the example in the same Lua chunk.
+
+```lua
+local id = assert(gpu.allocateBuffer(12, 1)); local old = gpu.setActiveBuffer(id); gpu.set(1, 1, "Hello, VRAM!"); gpu.bitblt(); gpu.setActiveBuffer(old); gpu.freeBuffer(id)
+```
 
 In the basic Lua console, try `gpu.maxResolution()`, `gpu.maxDepth()` and `gpu.getDepth()` at the prompt. The next save upgrades older images to the new format. Back up the image first if you need to use it with an older host. Only the unedited stock console gets updated, and only if the disk has room. For custom programs, use zero for black on Tier 1. Every nonzero RGB value displays as white.
 
@@ -268,9 +274,17 @@ Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a fac
 
 ## Virtual display and input
 
-Install a `GraphicsCard(DisplayTier.TWO)` and a `TextScreen(DisplayTier.THREE)` on separate nodes using their `TYPE` contracts for an 80 × 25, 4-bit display. Hosts can also use `GraphicsCard()` with `TextScreen(width, height)` for custom true-color surfaces. Firmware binds the GPU to a visible screen address. Each operation checks the caller's current view. The host reads `isOn()`, `width()`, `height()`, `line(y)` and `cell(x, y)` on the host thread. Coordinates start at one. Each Unicode code point occupies one cell. Resizing preserves the overlapping area. The maximum width and height are independent bounds. Off-screen buffers are unavailable.
+Install a `GraphicsCard(DisplayTier.TWO)` and a `TextScreen(DisplayTier.THREE)` on separate nodes using their `TYPE` contracts for an 80 × 25, 4-bit display. Hosts can also use `GraphicsCard()` with `TextScreen(width, height)` for custom true-color surfaces. Firmware binds the GPU to a visible screen address. Each operation checks the caller's current view. The host reads `isOn()`, `width()`, `height()`, `line(y)` and `cell(x, y)` on the host thread. Coordinates start at one. Each Unicode code point occupies one cell. Resizing preserves the overlapping area. Tiered screens allow portrait resolutions within the same cell count and longest side. Custom screens retain their width and height limits. `setViewport(w,h)` crops the top left without erasing cells. Read `viewportWidth()` and `viewportHeight()` for rendering. Changing resolution resets the viewport. Visible computers receive `screen_resized` with the screen address, width and height.
 
 Binding resets resolution and color depth to the highest common mode. Pass `false` as the second argument to keep compatible settings. If another card selects an incompatible mode, bind again to resume drawing. Use `setDepth(bits)` to change the active depth. In 4-bit and 8-bit modes, `getPaletteColor(index)` and `setPaletteColor(index, rgb)` use indices 0–15. To draw with a palette entry, pass `true` as the second argument to `setForeground` or `setBackground`. Editing an entry recolors existing cells using it. Changing depth converts existing pixels and resets the palette.
+
+### Video memory
+
+- Buffer zero is the bound screen. `allocateBuffer([width, height])` defaults to the GPU tier's full dimensions and works without a screen. Pages have fixed dimensions and independent drawing state. The custom true-color GPU uses Tier 3 memory limits.
+- `getActiveBuffer()` returns the current target. `setActiveBuffer(id)` returns the previous one. `buffers()` lists allocated IDs. `getBufferSize([id])`, `totalMemory()` and `freeMemory()` report dimensions and cell counts. `freeBuffer([id])` releases one page and `freeAllBuffers()` returns the number released. Releasing the selected page selects zero.
+- `bitblt(dst, x, y, width, height, src, fromX, fromY)` defaults to the screen, its full resolution, the active source and one-based origins. It clips at both ends and handles overlaps. Equal depths preserve palette indices. Other transfers convert colors through RGB.
+- Off-screen writes use no screen-call budget. Uploading a changed page costs 0.5, 1 or 2 budget units per full GPU frame by tier, scaled by page area. Repeat uploads cost 0.001. Calls above budget use the runtime's deferred host call.
+- Live saves pair `GraphicsCard.writePages` and `readPages` with each screen's state and GPU binding. Restarting releases video RAM. The current basic console keeps its prompt on the screen while remembering the selected page between commands. Existing installed scripts may require selecting page zero before returning to the prompt.
 
 For keyboard input, create a node, construct `new Keyboard(node)` and attach a `Component<>(Keyboard.TYPE, keyboard)` to that node. Call `keyDown(character, keyCode)`, `keyUp(character, keyCode)` or `paste(text)` on the host thread. Each event starts with the emitting device address. The host translates native keys and authorizes input. The [Lua integration tests](core/lua/src/test/java/li/cil/oc/core/lua/LuaArchitectureTest.java) show the wiring and firmware.
 

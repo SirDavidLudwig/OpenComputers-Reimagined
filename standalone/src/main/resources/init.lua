@@ -43,6 +43,8 @@ local function help()
   write("ls        List disk files      clear      Clear screen", muted)
   write("reboot    Restart              shutdown   Power off", muted)
 end
+-- The prompt always draws on the screen, even when commands leave a page selected.
+local selected = 0
 local function execute(line)
   if line == "" then return end
   if line == "help" then return help() end
@@ -58,10 +60,12 @@ local function execute(line)
   if line == "shutdown" or line == "reboot" then return computer.shutdown(line == "reboot") end
   local chunk = loadstring("return " .. line, "=console") or assert(loadstring(line, "=console"))
   local function display(ok, ...)
+    selected = gpu.setActiveBuffer(0)
     gpu.bind(screen.address, false)
     if not ok then error((...), 0) end
     if select("#", ...) > 0 then print(...) end
   end
+  if selected ~= 0 then gpu.setActiveBuffer(selected) end
   display(pcall(chunk))
 end
 

@@ -189,4 +189,14 @@ class ComputerTest {
             assertTrue(text(pc).contains("empty 0 4000"),text(pc));
         }
     }
+
+    @Test
+    void promptNeverDrawsIntoTheSelectedVideoPage() throws Exception {
+        try (var pc = Computer.open(folder)) {
+            settle(pc);
+            enter(pc, "gpu.allocateBuffer();gpu.setActiveBuffer(1);gpu.fill(1,1,80,25,'X')");
+            enter(pc, "gpu.get(1,9)");
+            assertTrue(text(pc).contains("\nX "),text(pc));
+        }
+    }
 }
