@@ -13,7 +13,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 
+import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
 
@@ -21,12 +23,17 @@ import static li.cil.oc.core.network.Visibility.NEIGHBORS;
 import static li.cil.oc.core.network.Visibility.NETWORK;
 import static net.minecraft.core.component.DataComponents.CUSTOM_DATA;
 
-/** Server-owned session. Only the item identities, firmware and world media outlive it. */
+/** Server-owned session. */
 final class CaseComputer implements AutoCloseable {
     final ComputerCaseEntity owner;
     private final ComputerRuntime runtime;
     final Machine machine;
     final List<ScreenEntity> screens = new ArrayList<>();
+    private static final int FORMAT = 0x4f434301;
+    private static final int TMP_SIZE = 256 * 1024;
+    private final List<UUID> devices = new ArrayList<>();
+    private MemoryFileSystem temporary;
+    private FloppyDisk floppy;
     private Node gpu;
     private Eeprom chip;
     private byte[] lastChip;
@@ -58,7 +65,9 @@ final class CaseComputer implements AutoCloseable {
         for (var screen : screens) screen.refresh();
     }
 
-    Node neighbor() { return neighbor(UUID.randomUUID()); }
+    Node neighbor(UUID parent, String name) {
+        return neighbor(UUID.nameUUIDFromBytes((parent + "/" + name).getBytes(StandardCharsets.UTF_8)));
+    }
 
     Node neighbor(UUID id) {
         var node = runtime.network().addNode(id, NETWORK);
@@ -67,20 +76,22 @@ final class CaseComputer implements AutoCloseable {
     }
 
     private LuaArchitecture architecture(ExecutionContext context) throws Exception {
-        if (gpu != null && !screens.isEmpty()) {
+        if (temporary == null && gpu != null && !screens.isEmpty()) {
             var primary = screens.stream().filter(ScreenEntity::hasKeyboard).findFirst().orElse(screens.getFirst());
             machine.node().invoke(gpu.address(), "bind", primary.address().toString());
         }
-        var tmp = neighbor();
-        tmp.attach(new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(256 * 1024)), NEIGHBORS);
+        if (temporary == null) temporary = new MemoryFileSystem(TMP_SIZE);
+        var tmp = neighbor(owner.address(), "tmp");
+        tmp.attach(new Component<>(MemoryFileSystem.TYPE, temporary), NEIGHBORS);
         machine.onShutdown(caller -> {
             tmp.remove();
+            temporary = null;
             volumes.forEach(VolumeManager::close);
         });
         return new LuaArchitecture(context, tmp.address());
     }
 
-    void boot(Path folder) throws Exception {
+    long boot(Path folder) throws Exception {
         var parts = new EnumMap<ComputerCase.Slot, ComputerCase.Part>(ComputerCase.Slot.class);
         Cpu cpu = Cpu.NONE;
         Ram ram1 = null, ram2 = null;
@@ -98,7 +109,10 @@ final class CaseComputer implements AutoCloseable {
         }
         machine.install(new ComputerCase(owner.tier(), cpu, ram1, ram2, parts));
         refreshDisplays();
+        var checkpoint = owner.load(owner.address(), "lua");
+        if (checkpoint.isPresent()) return restore(checkpoint.get());
         if (!machine.start()) throw machine.lastError();
+        return 0;
     }
 
     private Node device(Path folder, ItemStack stack, HardwareItem item) throws Exception {
@@ -106,6 +120,7 @@ final class CaseComputer implements AutoCloseable {
         boolean fresh = !data.contains("oc_id");
         UUID id = fresh ? UUID.randomUUID() : UUID.fromString(data.getStringOr("oc_id", ""));
         var node = runtime.network().addNode(id, NETWORK);
+        devices.add(id);
         switch (item.type) {
             case GPU -> {
                 var card = new GraphicsCard(DisplayTier.values()[item.model - 1]);
@@ -135,12 +150,12 @@ final class CaseComputer implements AutoCloseable {
                 node.attach(new Component<>(Drive.TYPE, drive), NEIGHBORS);
                 var manager = new VolumeManager(runtime.network(), machine.node(), id);
                 volumes.add(manager);
-                neighbor().attach(new Component<>(VolumeManager.TYPE, manager), NEIGHBORS);
+                neighbor(id, "storage").attach(new Component<>(VolumeManager.TYPE, manager), NEIGHBORS);
             }
             case FLOPPY -> {
                 var media = new CaseMedia(folder, id, FloppyDisk.CAPACITY, fresh);
                 try {
-                    var floppy = new FloppyDisk(BlockDevice.wrap(media.bytes));
+                    floppy = new FloppyDisk(BlockDevice.wrap(media.bytes));
                     disks.put(media, floppy::flush);
                     node.attach(new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()), NEIGHBORS);
                 } catch (Exception failure) {
@@ -156,6 +171,101 @@ final class CaseComputer implements AutoCloseable {
             owner.setChanged();
         }
         return node;
+    }
+
+    void checkpoint(long uptime) throws IOException {
+        save();
+        if (!LuaArchitecture.supportsSnapshots()) return;
+        owner.save(owner.address(), "lua", DeviceImage.encode(FORMAT, out -> {
+            out.writeLong(uptime);
+            out.writeInt(devices.size());
+            for (var id : devices) out.writeUTF(id.toString());
+            for (var disk : disks.keySet()) out.writeInt(DiskStore.checksum(disk.bytes));
+            for (var volume : volumes) volume.writeMounts(out);
+            writeBytes(out, temporary.snapshot());
+            writeBytes(out, machine.snapshot());
+            temporary.writeHandles(machine, out);
+            for (var volume : volumes) volume.writeHandles(machine, out);
+            if (floppy != null) out.writeInt(floppy.headPosition());
+            out.writeInt(screens.size());
+            for (var screen : screens) {
+                out.writeUTF(screen.address().toString());
+                screen.display.write(out);
+            }
+            for (var id : devices) {
+                switch (machine.device(id)) {
+                    case MemoryFileSystem fs -> fs.writeHandles(machine, out);
+                    case Drive drive -> out.writeInt(drive.headPosition());
+                    case GraphicsCard card -> {
+                        try {
+                            var bound = machine.node().invoke(id, "getScreen")[0];
+                            out.writeUTF(bound == null ? "" : bound.toString());
+                        } catch (Exception e) {
+                            throw new IOException("Cannot read GPU binding", e);
+                        }
+                        card.writePages(out);
+                    }
+                    case WiredModem modem -> {
+                        var ports = modem.openPorts(machine);
+                        out.writeInt(ports.length);
+                        for (int port : ports) out.writeInt(port);
+                    }
+                    default -> { }
+                }
+            }
+        }));
+    }
+
+    private static void writeBytes(DataOutputStream out, byte[] bytes) throws IOException {
+        out.writeInt(bytes.length);
+        out.write(bytes);
+    }
+
+    private long restore(byte[] image) throws Exception {
+        var in = DeviceImage.open(FORMAT, image);
+        long uptime = in.readLong();
+        if (uptime < 0 || in.readInt() != devices.size()) throw new IOException("Invalid case state");
+        for (var id : devices)
+            if (!id.toString().equals(in.readUTF())) throw new IOException("Case hardware changed");
+        for (var disk : disks.keySet())
+            if (in.readInt() != DiskStore.checksum(disk.bytes)) throw new IOException("Disk changed since save");
+        for (var volume : volumes) volume.readMounts(in);
+        temporary = MemoryFileSystem.restore(TMP_SIZE, DeviceImage.read(in, in.readInt(), 2 * 1024 * 1024));
+        machine.restore(DeviceImage.read(in, in.readInt(), image.length));
+        temporary.readHandles(machine, in);
+        for (var volume : volumes) volume.readHandles(machine, in);
+        if (floppy != null) floppy.restoreHeadPosition(in.readInt());
+        int count = in.readInt();
+        if (count < 0 || count > 6) throw new IOException("Invalid screen count");
+        for (int i = 0; i < count; i++) {
+            var id = UUID.fromString(in.readUTF());
+            var screen = screens.stream().filter(s -> s.address().equals(id)).findFirst();
+            // An adjacent panel can be in a chunk that hasn't loaded yet.
+            var display = screen.isPresent() ? screen.get().display : new TextScreen(DisplayTier.THREE);
+            display.read(in);
+        }
+        for (var id : devices) {
+            switch (machine.device(id)) {
+                case MemoryFileSystem fs -> fs.readHandles(machine, in);
+                case Drive drive -> drive.restoreHeadPosition(in.readInt());
+                case GraphicsCard card -> {
+                    String bound = in.readUTF();
+                    if (!bound.isEmpty() && machine.node().canReach(UUID.fromString(bound)))
+                        machine.node().invoke(id, "bind", bound, false);
+                    card.readPages(machine, in);
+                }
+                case WiredModem ignored -> {
+                    int ports = in.readInt();
+                    if (ports < 0 || ports > 16) throw new IOException("Invalid port count");
+                    for (int i = 0; i < ports; i++)
+                        if (!Boolean.TRUE.equals(machine.node().invoke(id, "open", in.readInt())[0]))
+                            throw new IOException("Invalid modem port");
+                }
+                default -> { }
+            }
+        }
+        if (in.available() != 0) throw new IOException("Trailing case data");
+        return uptime;
     }
 
     void save() throws IOException {

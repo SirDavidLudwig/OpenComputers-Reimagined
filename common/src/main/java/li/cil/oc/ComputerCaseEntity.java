@@ -24,12 +24,19 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Optional;
 import java.util.UUID;
 
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
 final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, ExtendedMenuDataProvider<Integer> {
+    private static final int MAX_IMAGE = 24 * 1024 * 1024;
+    private UUID checkpoint;
     private UUID address = UUID.randomUUID();
     private CaseComputer session;
     private long uptime;
@@ -68,9 +75,10 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
             if (session == null) {
                 error = "";
                 session = new CaseComputer(this);
-                session.boot(level.getServer().getWorldPath(LevelResource.ROOT).resolve("opencomputers"));
+                uptime = session.boot(folder());
             } else if (uptime % 4 == 0) session.refreshDisplays();
             session.machine.tick();
+            level.getChunkAt(worldPosition).markUnsaved();
             for (var screen : session.screens) screen.sync();
             if (++uptime % 100 == 1) session.save();
             if (session.machine.lastError() != null) throw session.machine.lastError();
@@ -78,7 +86,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         } catch (Exception failure) {
             report(failure);
         }
-        shutdown();
+        powerOff();
         level.setBlockAndUpdate(worldPosition, getBlockState().setValue(LIT, false));
     }
 
@@ -86,6 +94,15 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         error = failure instanceof IOException ? "Disk or EEPROM unavailable"
                 : failure.getMessage() == null ? "Computer failed" : failure.getMessage();
         OpenComputers.LOGGER.warn("Computer {} at {} failed", address, worldPosition, failure);
+    }
+
+    private void powerOff() {
+        if (checkpoint != null && uptime > 0) {
+            try { Files.deleteIfExists(folder().resolve(checkpoint + ".ocstate")); }
+            catch (IOException failure) { report(failure); }
+        }
+        checkpoint = null;
+        shutdown();
     }
 
     private void shutdown() {
@@ -99,11 +116,11 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
 
     @Override public void setBlockState(BlockState state) {
         super.setBlockState(state);
-        if (!state.getValue(LIT)) shutdown();
+        if (!state.getValue(LIT)) powerOff();
     }
 
     @Override public void preRemoveSideEffects(BlockPos pos, BlockState state) {
-        shutdown();
+        powerOff();
         if (!level.isClientSide()) Containers.dropContents(level, pos, parts);
         super.preRemoveSideEffects(pos, state);
     }
@@ -117,6 +134,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         super.loadAdditional(input);
         shutdown();
         address = input.read("address", UUIDUtil.CODEC).orElseGet(UUID::randomUUID);
+        checkpoint = input.read("checkpoint", UUIDUtil.CODEC).orElse(null);
         parts.getItems().clear();
         ContainerHelper.loadAllItems(input, parts.getItems());
     }
@@ -124,16 +142,47 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     @Override protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
         if (session != null) {
-            try { session.save(); }
-            catch (IOException failure) { report(failure); }
+            try { session.checkpoint(uptime); }
+            catch (Exception failure) { report(failure); }
         }
+        if (checkpoint != null) output.store("checkpoint", UUIDUtil.CODEC, checkpoint);
         output.store("address", UUIDUtil.CODEC, address);
         ContainerHelper.saveAllItems(output, parts.getItems());
     }
 
     @Override public long worldTime() { return level.getGameTime(); }
-    @Override public Optional<byte[]> load(UUID computer, String architecture) { return Optional.empty(); }
+
+    private Path folder() throws IOException {
+        var folder = level.getServer().getWorldPath(LevelResource.ROOT).resolve("opencomputers");
+        Files.createDirectories(folder);
+        if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) throw new IOException("Invalid computer folder");
+        return folder;
+    }
+
+    // Only a reference goes in block data. Native continuations must come from server storage.
+    @Override public Optional<byte[]> load(UUID computer, String architecture) throws IOException {
+        if (!address.equals(computer) || !"lua".equals(architecture) || checkpoint == null) return Optional.empty();
+        var path = folder().resolve(checkpoint + ".ocstate");
+        if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) throw new IOException("Missing computer checkpoint");
+        try (var input = Files.newInputStream(path, NOFOLLOW_LINKS)) {
+            var bytes = input.readNBytes(MAX_IMAGE);
+            if (input.read() != -1) throw new IOException("Oversized computer checkpoint");
+            return Optional.of(bytes);
+        }
+    }
+
     @Override public void save(UUID computer, String architecture, byte[] data) throws IOException {
-        throw new IOException("Live Lua snapshots are unavailable");
+        if (!address.equals(computer) || !"lua".equals(architecture) || data.length > MAX_IMAGE)
+            throw new IOException("Invalid computer checkpoint");
+        var id = checkpoint == null ? UUID.randomUUID() : checkpoint;
+        var folder = folder();
+        var temp = Files.createTempFile(folder, "case-", ".tmp");
+        try {
+            Files.write(temp, data, NOFOLLOW_LINKS);
+            Files.move(temp, folder.resolve(id + ".ocstate"), ATOMIC_MOVE, REPLACE_EXISTING);
+            checkpoint = id;
+        } finally {
+            Files.deleteIfExists(temp);
+        }
     }
 }

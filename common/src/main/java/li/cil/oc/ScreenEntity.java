@@ -92,7 +92,7 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
             var pos = worldPosition.relative(direction);
             if (worldPosition.equals(KeyboardBlock.screen(level, pos))) {
                 keyboards.computeIfAbsent(pos, key -> {
-                    var keyboard = new Keyboard(session.neighbor());
+                    var keyboard = new Keyboard(session.neighbor(address, direction.getName()));
                     keyboard.node().attach(new Component<>(Keyboard.TYPE, keyboard), NEIGHBORS);
                     return keyboard;
                 });

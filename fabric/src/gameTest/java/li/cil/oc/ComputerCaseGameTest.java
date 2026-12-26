@@ -169,7 +169,7 @@ public class ComputerCaseGameTest {
             var restored = (ComputerCaseEntity) BlockEntity.loadStatic(computer.getBlockPos(),
                     computer.getBlockState(), image, registries);
             test.assertTrue(restored != null && restored.address().equals(computer.address()), "Lost case address");
-            test.assertTrue(restored.uptime() == 0, "Serialized a live VM");
+            test.assertTrue(restored.uptime() == 0, "Started VM before the first server tick");
             for (int i = 0; i < 10; i++) test.assertTrue(ItemStack.matches(menu.getSlot(i).getItem(),
                     menu(restored, player).getSlot(i).getItem()), "Lost slot " + i);
             menu.clickMenuButton(player, 0);
@@ -329,6 +329,79 @@ public class ComputerCaseGameTest {
         test.succeed();
     }
 
+    private static ComputerCaseEntity reload(GameTestHelper test, ComputerCaseEntity pc) {
+        var level = test.getLevel();
+        var registries = level.registryAccess();
+        var saved = pc.saveWithFullMetadata(registries);
+        var pos = pc.getBlockPos();
+        level.removeBlockEntity(pos);
+        var restored = (ComputerCaseEntity) BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, registries);
+        level.setBlockEntity(restored);
+        restored.tick();
+        return restored;
+    }
+
+    @GameTest
+    public void damagedCheckpoint(GameTestHelper test) throws IOException {
+        var pc = place(test, POS, "computer_case_3");
+        equip(menu(pc, near(test)));
+        pc.toggle();
+        pc.tick();
+        var registries = test.getLevel().registryAccess();
+        var tag = pc.saveWithFullMetadata(registries);
+        test.assertTrue(tag.contains("checkpoint"), "Missing server checkpoint");
+        var file = test.getLevel().getServer().getWorldPath(LevelResource.ROOT).resolve("opencomputers")
+                .resolve(tag.read("checkpoint", net.minecraft.core.UUIDUtil.CODEC).orElseThrow() + ".ocstate");
+        Files.write(file, new byte[]{1, 2});
+        var level = test.getLevel();
+        var pos = pc.getBlockPos();
+        level.removeBlockEntity(pos);
+        var restored = (ComputerCaseEntity) BlockEntity.loadStatic(pos, level.getBlockState(pos), tag, registries);
+        level.setBlockEntity(restored);
+        restored.tick();
+        test.assertTrue(!restored.powered() && !restored.error().isBlank(), "Silent cold boot after damage");
+        test.assertTrue(Files.size(file) == 2, "Damaged checkpoint overwritten");
+        restored.toggle();
+        restored.tick();
+        test.assertTrue(restored.uptime() == 1, "Could not start manually after damage");
+        restored.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void resumeOpenOS(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var player = near(test);
+        var parts = menu(pc, player);
+        equip(parts);
+        var terminal = terminal(test, POS.above(), player, 2);
+        keyboard(test, POS.above(2));
+        parts.clickMenuButton(player, 0);
+        await(test, pc, "OpenOS", 500);
+        command(terminal, player, "echo retained > /tmp/session");
+        await(test, pc, "echo retained", 200);
+        command(terminal, player, "lua");
+        for (int i = 0; i < 100; i++) pc.tick();
+        command(terminal, player, "a=42; f=assert(io.open('/tmp/session')); component.modem.open(333)");
+        for (int i = 0; i < 100; i++) pc.tick();
+        String before = text(pc);
+        test.assertTrue(before.endsWith("lua>"), before);
+        long elapsed = pc.uptime();
+        pc = reload(test, pc);
+        test.assertTrue(pc.uptime() == elapsed + 1, "Case rebooted instead of resuming: " + pc.error());
+        test.assertTrue(text(pc).contains("/tmp/session"), "Lost display");
+        command(terminal, player, "=a+1,f:read(),component.modem.isOpen(333)");
+        for (int i = 0; i < 100; i++) pc.tick();
+        test.assertTrue(text(pc).contains("43") && text(pc).contains("retained") &&
+                text(pc).contains("true") && text(pc).endsWith("lua>"), text(pc));
+        pc.toggle();
+        pc.toggle();
+        pc.tick();
+        test.assertTrue(pc.uptime() == 1 && !text(pc).contains("lua>"), "Manual power cycle resumed stale VM");
+        pc.toggle();
+        test.succeed();
+    }
+
     @GameTest
     public void diskTransfer(GameTestHelper test) {
         var player = near(test);
@@ -369,6 +442,10 @@ public class ComputerCaseGameTest {
         await(test, source, "OpenOS", 500);
         command(terminal, player, "mount Floppy /data");
         await(test, source, "mount Floppy", 300);
+        long elapsed = source.uptime();
+        source = reload(test, source);
+        test.assertTrue(source.uptime() == elapsed + 1, "HDD session lost: " + source.error());
+        from = menu(source, player);
         command(terminal, player, "cat /data/note");
         await(test, source, "retained", 300);
         from.clickMenuButton(player, 0);
