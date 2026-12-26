@@ -44,7 +44,7 @@ public final class Drive {
                 d.data[start] = (byte) value;
                 return new Object[]{true};
             }))
-    ));
+    ), 1);
 
     private final byte[] data;
 

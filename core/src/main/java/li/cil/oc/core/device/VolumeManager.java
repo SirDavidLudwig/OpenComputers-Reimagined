@@ -23,7 +23,10 @@ public final class VolumeManager {
             "format", new Callback<>("Format and mount start, count[, label, force]", (m,c,a) -> m.open(a, true)),
             "mount", new Callback<>("Mount a native filesystem at start, count", (m,c,a) -> m.open(a, false)),
             "unmount", new Callback<>("Release a mounted range by starting sector", (m,c,a) -> m.unmount(a.checkInteger(0)))
-    ));
+    ), 0);
+    // The backing drive already consumes its hardware slot.
+    private static final ComponentType<MemoryFileSystem> VOLUME =
+            new ComponentType<>("filesystem", MemoryFileSystem.TYPE.methods(), 0);
 
     private record Mount(int count, ComponentNetwork.Node node, MemoryFileSystem fs) {}
     private final Map<Integer, Mount> mounts = new TreeMap<>();
@@ -52,7 +55,7 @@ public final class VolumeManager {
             var fs = format ? MemoryFileSystem.format(range, args.isDefined(2) ? args.checkString(2) : null,
                     args.isDefined(3) && args.checkBoolean(3)) : MemoryFileSystem.mount(range);
             var node = network.addNode(fs.volumeId(), NEIGHBORS);
-            node.attach(new Component<>(MemoryFileSystem.TYPE, fs), NEIGHBORS);
+            node.attach(new Component<>(VOLUME, fs), NEIGHBORS);
             drive.claim(range, fs::flush);
             mounts.put(start, new Mount(count, node, fs));
             fs.flush();

@@ -16,7 +16,7 @@ public final class Component<T> {
         if (type.methods().values().stream().anyMatch(callback -> callback.deviceLimit() != null)) {
             var methods = new java.util.HashMap<>(type.methods());
             methods.replaceAll((name, callback) -> callback.bind(device));
-            type = new ComponentType<>(type.name(), methods);
+            type = new ComponentType<>(type.name(), methods, type.slotQuarters());
         }
         this.type = type;
     }

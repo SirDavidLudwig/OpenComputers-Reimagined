@@ -86,4 +86,38 @@ class VolumeTest {
         assertArrayEquals(broken,disk.image());
         assertNotEquals(id.toString(),call("format",3,5,"new",true));
     }
+
+    @Test
+    void virtualVolumesUseThePhysicalDriveSlotOnly() throws Exception {
+        var service = runtime.network().addNode(Visibility.NETWORK);
+        service.attach(manager, Visibility.NEIGHBORS);
+        pc.node().connect(service);
+        for (int i = 0; i < 12; i++) {
+            var card = runtime.network().addNode(Visibility.NETWORK);
+            card.attach(new Component<>(li.cil.oc.core.device.Eeprom.TYPE, new li.cil.oc.core.device.Eeprom()), Visibility.NEIGHBORS);
+            pc.node().connect(card);
+        }
+        for (int i = 1; i < 12; i+=2) assertNotNull(call("format",i,2));
+        pc.tick();
+        assertEquals(Machine.State.RUNNING, pc.state(), () -> String.valueOf(pc.lastError()));
+    }
+
+    @Test
+    void longNamesAndSectorGrowthCannotOverfillAFormattedVolume() throws Exception {
+        id = UUID.fromString((String)call("format", 1, 5));
+        var file = fs("open","short","w");
+        assertEquals(true, fs("write",file,new byte[510]));
+        assertEquals(true, fs("write",file,new byte[2]));
+        assertEquals(1024, fs("spaceUsed"));
+        fs("close",file);
+        String longName = "東".repeat(200);
+        assertEquals(true,fs("rename","short",longName));
+        assertEquals(1536,fs("spaceUsed"));
+        assertEquals(true,fs("makeDirectory","a"));
+        assertEquals(false,fs("rename","a","界".repeat(200)));
+        assertEquals(true,call("unmount",1));
+        assertEquals(id.toString(),call("mount",1,5));
+        assertEquals(512,fs("size",longName));
+        assertEquals(true,fs("isDirectory","a"));
+    }
 }

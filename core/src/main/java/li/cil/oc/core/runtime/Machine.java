@@ -69,10 +69,9 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     private void checkComponents() {
-        // Our computer node is not a component. Four filesystems consume one slot.
-        int quarters = 0;
-        for (var entry : node.components().entrySet()) {
-            if (!entry.getKey().equals(node.address())) quarters += entry.getValue().equals("filesystem") ? 1 : 4;
+        long quarters = 0;
+        for (var id : node.components().keySet()) {
+            if (!id.equals(node.address())) quarters += node.type(id).slotQuarters();
             if (quarters / 4 > hardware.cpu().maxComponents) throw new IllegalStateException("too many components");
         }
     }
