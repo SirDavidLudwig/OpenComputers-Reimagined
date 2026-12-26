@@ -16,6 +16,7 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
 /** A host-thread graph containing all wired networks in one runtime. */
@@ -244,10 +245,11 @@ public final class ComponentNetwork {
         }
 
         /** A shared device draws from the lowest-address active computer that can see it. */
-        public void powerComponents(long tick, Predicate<CallContext> active) {
+        public void powerComponents(LongSupplier clock, Predicate<CallContext> active) {
             for (var id : components().keySet()) {
                 var device = nodes.get(id);
                 if (!(device.component.device() instanceof Component.PowerConsumer consumer)) continue;
+                long tick = clock.getAsLong();
                 // A previous owner may have shut down between host calls in this frame.
                 if (device.poweredAt == tick && device.powerSource != null && !address.equals(device.powerSource)) continue;
                 boolean owner = true;

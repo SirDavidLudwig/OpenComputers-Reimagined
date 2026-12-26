@@ -147,7 +147,7 @@ public final class Machine implements CallContext, AutoCloseable {
             boolean sleeping = sleeping();
             if (!consumeEnergy(tickCost(sleeping))) throw new IllegalStateException("not enough energy");
             context.advanceClock();
-            node.powerComponents(host.worldTime(), Machine::canPowerDevices);
+            node.powerComponents(host::worldTime, Machine::canPowerDevices);
             if (sleeping) {
                 delay--;
                 return;

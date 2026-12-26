@@ -142,4 +142,18 @@ class StorageTimingTest {
         assertEquals(true, context.tryInvoke(fs, "write", writer, new byte[5 * 2048])[0]);
         assertEquals(4, context.pauseTicks());
     }
+
+    @Test
+    void pausedTransferSpendsEnergyOnceWhenItsResultIsCollected() throws Exception {
+        format(DrivePerformance.HDD_ONE, 513);
+        pc.power().configure(1, 1, false);
+        var data = new byte[512];
+        assertNull(context.tryInvoke(fs, "write", writer, data));
+        assertEquals(2, context.pauseTicks());
+        assertEquals(0.875, pc.energy());
+        context.beginTick(true);
+        assertArrayEquals(new Object[]{true}, context.tryInvoke(fs, "write", writer, data));
+        assertEquals(0.875, pc.energy());
+        assertEquals(data.length, pc.node().invoke(fs, "size", "file")[0]);
+    }
 }

@@ -88,4 +88,27 @@ class PowerTest {
             assertEquals(1, pc.supply());
         }
     }
+
+    @Test
+    void corruptColdPowerSettingsCannotReplaceTheSavedComputer() throws Exception {
+        try (var pc = Computer.open(folder)) {
+            pc.power("stop");
+            pc.configureEnergy(20, 1, false);
+        }
+        var file = folder.resolve("computer.bin");
+        byte[] image = Files.readAllBytes(file);
+        int supply = 4 + 16 + 3; // Version, address, display tiers and extra screen count.
+        for (int offset : new int[]{0, 8, 16, 24}) {
+            byte[] corrupt = image.clone();
+            var data = java.nio.ByteBuffer.wrap(corrupt);
+            if (offset == 24) data.put(supply + offset, (byte) 2);
+            else data.putLong(supply + offset, -1);
+            var crc = new java.util.zip.CRC32();
+            crc.update(corrupt, 0, corrupt.length - 4);
+            data.putInt(corrupt.length - 4, (int) crc.getValue());
+            Files.write(file, corrupt);
+            assertThrows(IOException.class, () -> Computer.open(folder));
+            assertArrayEquals(corrupt, Files.readAllBytes(file));
+        }
+    }
 }
