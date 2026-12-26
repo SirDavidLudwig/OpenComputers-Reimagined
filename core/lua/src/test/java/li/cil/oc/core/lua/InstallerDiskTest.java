@@ -1,6 +1,7 @@
 package li.cil.oc.core.lua;
 
 import li.cil.oc.core.component.CallContext;
+import li.cil.oc.core.device.DrivePerformance;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -10,6 +11,8 @@ class InstallerDiskTest {
     void installerFitsOnOneFloppyAndRejectsEveryMutation() throws Exception {
         var fs = OpenOS.installer();
         CallContext host = (n, a) -> false;
+        for (var name : new String[]{"read", "seek"})
+            assertEquals(DrivePerformance.FLOPPY.fileReads(), fs.type().methods().get(name).directLimit());
         assertEquals(512 * 1024, fs.invoke("spaceTotal", host)[0]);
         assertTrue((boolean) fs.invoke("exists", host, "/bin/install.lua")[0]);
         var file = fs.invoke("open", host, "/init.lua", "rb")[0];

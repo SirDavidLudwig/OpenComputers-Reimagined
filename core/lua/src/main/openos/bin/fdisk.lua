@@ -55,7 +55,11 @@ local function run()
       local address, why = storage.mount(entry.start, entry.count)
       return address and "Mounted " .. address, why
     end
-    if not mounted(storage.volumes(), entry) then return nil, "partition not mounted" end
+    local address = mounted(storage.volumes(), entry)
+    if not address then return nil, "partition not mounted" end
+    if address == require("filesystem").get("/").address then
+      return nil, "cannot unmount the root filesystem"
+    end
     local ok, why = storage.unmount(entry.start)
     return ok and "Unmounted", why
   end

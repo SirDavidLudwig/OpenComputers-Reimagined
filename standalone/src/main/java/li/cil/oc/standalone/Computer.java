@@ -10,6 +10,7 @@ import li.cil.oc.core.device.DisplayTier;
 import li.cil.oc.core.device.Drive;
 import li.cil.oc.core.device.DrivePerformance;
 import li.cil.oc.core.device.Eeprom;
+import li.cil.oc.core.device.FloppyDisk;
 import li.cil.oc.core.device.GraphicsCard;
 import li.cil.oc.core.device.Keyboard;
 import li.cil.oc.core.device.MemoryFileSystem;
@@ -62,6 +63,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int LIVE_GPU_OS = 0x4f435308;
     private static final int OPEN_OS_DRIVE = 0x4f435309;
     private static final int LIVE_DRIVE_HEAD_OS = 0x4f43530b;
+    private static final int OPEN_OS_MEDIA = 0x4f43530c;
+    private static final int LIVE_MEDIA_OS = 0x4f43530d;
     private static final int MAX_IMAGE = 24 * CAPACITY;
     private MemoryFileSystem temporary;
     private final ComponentNetwork.Node modemNode;
@@ -75,6 +78,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private final UUID id;
     private final Eeprom chip;
     private final MemoryFileSystem disk;
+    private Floppy floppy;
     private final Drive drive;
     private final ByteBuffer medium;
     private final DiskStore store;
@@ -122,12 +126,16 @@ final class Computer implements RuntimeHost, AutoCloseable {
         boolean hasPages = false;
         Integer driveCrc = null;
         int head = 0;
+        String selection = "empty";
+        Integer floppyCrc = null;
+        int floppyHead = 0;
         var tiers = new TreeMap<Integer, DisplayTier>();
         tiers.put(1, DisplayTier.TWO);
         if (Files.notExists(file)) {
             id = UUID.randomUUID();
             chip = new Eeprom();
-            disk = openOS ? OpenOS.disk(CAPACITY) : new MemoryFileSystem(CAPACITY);
+            disk = openOS ? null : new MemoryFileSystem(CAPACITY);
+            if (openOS) selection = "installer";
             new Component<>(Eeprom.TYPE, chip).invoke("set", HOST, LuaArchitecture.diskFirmware());
             if (!openOS) installConsole(false);
         } else {
@@ -144,14 +152,23 @@ final class Computer implements RuntimeHost, AutoCloseable {
             }
             try (var in = new DataInputStream(new ByteArrayInputStream(saved, 0, saved.length - Integer.BYTES))) {
                 int version = in.readInt();
-                if (version < LEGACY || version > LIVE_DRIVE_HEAD_OS) throw new IOException("Unknown computer image");
+                if (version < LEGACY || version > LIVE_MEDIA_OS) throw new IOException("Unknown computer image");
                 hasPages = version >= LIVE_GPU;
                 if ((version == OPEN_OS || version == LIVE_OS || version == LIVE_GPU_OS || version >= OPEN_OS_DRIVE) != openOS) {
                     throw new IOException("Save belongs to " + (openOS ? "the Lua console" : "OpenOS"));
                 }
                 id = new UUID(in.readLong(), in.readLong());
                 if (version >= OPEN_OS_DRIVE) driveCrc = in.readInt();
-                if (version >= LIVE_DRIVE_HEAD_OS) head = in.readInt();
+                boolean running = version >= LIVE && version != OPEN_OS_DRIVE && version != OPEN_OS_MEDIA;
+                if (running && version >= LIVE_DRIVE_HEAD_OS) head = in.readInt();
+                boolean systemDisk = version < OPEN_OS_MEDIA || in.readBoolean();
+                if (version >= OPEN_OS_MEDIA) {
+                    selection = in.readUTF();
+                    if (selection.equals("data")) {
+                        floppyCrc = in.readInt();
+                        if (running) floppyHead = in.readInt();
+                    }
+                }
                 if (version >= SINGLE_SCREEN) {
                     try {
                         tiers.put(1, tier(in.readUnsignedByte()));
@@ -174,18 +191,20 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 int length = in.readInt();
                 if (length < 0 || length > 8192) throw new IOException("Invalid EEPROM size");
                 chip = Eeprom.restore(in.readNBytes(length));
-                boolean running = version >= LIVE && version != OPEN_OS_DRIVE;
-                var system = MemoryFileSystem.restore(CAPACITY,
-                        running ? DeviceImage.read(in, in.readInt(), 8 * CAPACITY) : in.readAllBytes());
-                disk = openOS && driveCrc == null ? OpenOS.upgrade(system) : system;
+                if (systemDisk) {
+                    var system = MemoryFileSystem.restore(CAPACITY,
+                            running ? DeviceImage.read(in, in.readInt(), 8 * CAPACITY) : in.readAllBytes());
+                    disk = openOS && driveCrc == null ? OpenOS.upgrade(system) : system;
+                } else disk = null;
                 if (running) live = in.readAllBytes();
+                else if (in.available() != 0) throw new IOException("Trailing computer data");
                 if (version < FORMAT) installConsole(true);
             }
         }
         runtime = ComputerRuntime.builder(this).architecture("lua", this::architecture).build();
         machine = runtime.createMachine("lua", id);
         attach(Eeprom.TYPE, chip);
-        diskAddress = attach(MemoryFileSystem.TYPE, disk).address();
+        diskAddress = disk == null ? null : attach(MemoryFileSystem.TYPE, disk).address();
         if (openOS) {
             medium = store.load(driveCrc);
             drive = new Drive(BlockDevice.wrap(medium), DrivePerformance.HDD_ONE);
@@ -199,20 +218,101 @@ final class Computer implements RuntimeHost, AutoCloseable {
         }
         tiers.forEach(this::installScreen);
         gpuNode = attach(GraphicsCard.TYPE, new GraphicsCard(gpuTier));
-        if (saved == null) saveDevices();
         var keys = node("keyboard");
         keyboard = new Keyboard(keys);
         keys.attach(new Component<>(Keyboard.TYPE, keyboard), NEIGHBORS);
         modemNode = node("modem");
         modemNode.attach(new Component<>(WiredModem.TYPE, new WiredModem(modemNode)), NEIGHBORS);
-        if (live == null) power("start");
-        else try {
-            if (openOS) drive.restoreHeadPosition(head);
-            restoreLive(new DataInputStream(new ByteArrayInputStream(live)), hasPages, driveCrc != null);
-        } catch (Exception e) {
+        try {
+            floppy = insert(selection, floppyCrc, floppyHead);
+            if (saved == null) saveDevices();
+            if (live == null) power("start");
+            else {
+                if (openOS) drive.restoreHeadPosition(head);
+                restoreLive(new DataInputStream(new ByteArrayInputStream(live)), hasPages, driveCrc != null);
+            }
+        } catch (Exception | Error e) {
             machine.close();
+            if (floppy != null) floppy.close();
             if (openOS) volumes.close();
-            throw new IOException("Cannot restore live computer", e);
+            if (live != null) throw new IOException("Cannot restore live computer", e);
+            throw e;
+        }
+    }
+
+    private record Floppy(ComponentNetwork.Node node, MemoryFileSystem files, DiskStore store,
+                          ByteBuffer medium, FloppyDisk disk) implements AutoCloseable {
+        @Override public void close() {
+            node.remove();
+            if (store != null) store.close();
+        }
+    }
+
+    UUID temporaryAddress() { return temporary == null ? null : address("tmp"); }
+    UUID floppyAddress() { return floppy == null ? null : floppy.node.address(); }
+    String floppy() { return floppy == null ? "empty" : floppy.disk == null ? "installer" : "data"; }
+
+    private Floppy insert(String selection, Integer crc, int head) throws Exception {
+        if (selection.equals("empty")) return null;
+        if (selection.equals("installer")) {
+            var installer = OpenOS.installer();
+            var node = node("installer");
+            node.attach(installer, NEIGHBORS);
+            return new Floppy(node, installer.device(), null, null, null);
+        }
+        if (!selection.equals("data")) throw new IOException("Unknown floppy disk");
+        var store = new DiskStore(file.getParent(), FloppyDisk.CAPACITY, "floppy.ocdisk");
+        try {
+            var buffer = store.load(crc);
+            var data = new FloppyDisk(BlockDevice.wrap(buffer));
+            data.restoreHeadPosition(head);
+            var node = node(data.address());
+            node.attach(new Component<>(MemoryFileSystem.TYPE, data.filesystem()), NEIGHBORS);
+            return new Floppy(node, data.filesystem(), store, buffer, data);
+        } catch (Exception | Error failure) {
+            store.close();
+            throw failure;
+        }
+    }
+
+    void floppy(String selection) throws IOException {
+        if (!openOS || !List.of("installer", "data", "empty").contains(selection))
+            throw new IllegalArgumentException("Invalid floppy disk");
+        if (running()) throw new IllegalStateException("Power off before changing media");
+        if (selection.equals(floppy())) return;
+        saveDevices();
+        var old = floppy;
+        try {
+            floppy = insert(selection, null, 0);
+            if (selection.equals("installer")) selectInstaller();
+            else saveDevices();
+        } catch (Exception failure) {
+            if (floppy != old && floppy != null) floppy.close();
+            floppy = old;
+            if (failure instanceof IOException io) throw io;
+            throw new IOException("Cannot change floppy disk", failure);
+        }
+        if (old != null) old.close();
+    }
+
+    // Upgrade only the previous stock BIOS, and only on explicit installer insertion.
+    private void selectInstaller() throws Exception {
+        var rom = new Component<>(Eeprom.TYPE, chip);
+        var code = (byte[]) rom.invoke("get", HOST)[0];
+        var data = (byte[]) rom.invoke("getData", HOST)[0];
+        var bios = LuaArchitecture.diskFirmware();
+        String hash = scriptHash(code);
+        boolean upgrade = hash.equals("09e681ab21d829324a443b02a2f1108846cc1c188b74d6f0fb00b89812bdfd60");
+        if (upgrade && rom.invoke("set", HOST, bios).length != 0)
+            throw new IOException("Locked legacy EEPROM cannot boot a hard drive");
+        try {
+            if (upgrade || hash.equals(scriptHash(bios)))
+                rom.invoke("setData", HOST, floppyAddress().toString().getBytes(UTF_8));
+            saveDevices();
+        } catch (Exception failure) {
+            if (upgrade) rom.invoke("set", HOST, code);
+            rom.invoke("setData", HOST, data);
+            throw failure;
         }
     }
 
@@ -231,6 +331,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
         return new LuaArchitecture(context, tmp.address());
     }
 
+    private static String scriptHash(byte[] bytes) throws java.security.NoSuchAlgorithmException {
+        String source = new String(bytes, UTF_8).replace("\r\n", "\n");
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(source.getBytes(UTF_8)));
+    }
+
     private void installConsole(boolean upgrade) throws Exception {
         var fs = new Component<>(MemoryFileSystem.TYPE, disk);
         byte[] script;
@@ -247,9 +352,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
             try {
                 var contents = new ByteArrayOutputStream();
                 while (fs.invoke("read", HOST, handle, 2048)[0] instanceof byte[] chunk) contents.write(chunk);
-                var prior = contents.toString(UTF_8).replace("\r\n", "\n");
-                var digest = MessageDigest.getInstance("SHA-256").digest(prior.getBytes(UTF_8));
-                String hash = HexFormat.of().formatHex(digest);
+                String hash = scriptHash(contents.toByteArray());
                 if (!hash.equals("0bd0e01bd80926972cd64794fc160089a14f84b9dc195fc68905e08568640831") &&
                         !hash.equals("31f2c05282e5d3b7ff7e878005bfbf62135a990d36de791cfcf05c981dd6f0f0")) return;
             } finally {
@@ -336,8 +439,15 @@ final class Computer implements RuntimeHost, AutoCloseable {
         if (restart) machine.start();
     }
 
+    private UUID address(String name) {
+        return UUID.nameUUIDFromBytes((id + "/" + name).getBytes(UTF_8));
+    }
+
     private ComponentNetwork.Node node(String name) {
-        var address = UUID.nameUUIDFromBytes((id + "/" + name).getBytes(UTF_8));
+        return node(address(name));
+    }
+
+    private ComponentNetwork.Node node(UUID address) {
         var node = runtime.network().addNode(address, NETWORK);
         machine.node().connect(node);
         return node;
@@ -413,7 +523,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var image = machine.snapshot();
         out.writeInt(image.length);
         out.write(image);
-        disk.writeHandles(machine, out);
+        if (disk != null) disk.writeHandles(machine, out);
+        if (floppy != null) floppy.files.writeHandles(machine, out);
         if (openOS) {
             temporary.writeHandles(machine, out);
             volumes.writeHandles(machine, out);
@@ -438,7 +549,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
         if (openOS) temporary = MemoryFileSystem.restore(256 * 1024, DeviceImage.read(in, in.readInt(), 2 * CAPACITY));
         machine.restore(DeviceImage.read(in, in.readInt(), MAX_IMAGE));
         started = ticks - elapsed;
-        disk.readHandles(machine, in);
+        if (disk != null) disk.readHandles(machine, in);
+        if (floppy != null) floppy.files.readHandles(machine, in);
         if (openOS) temporary.readHandles(machine, in);
         if (hasDrive) volumes.readHandles(machine, in);
         for (var monitor : screens.values()) monitor.screen().read(in);
@@ -461,11 +573,21 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
         boolean live = running() && LuaArchitecture.supportsSnapshots();
         if (openOS) drive.flush();
-        out.writeInt(openOS ? (live ? LIVE_DRIVE_HEAD_OS : OPEN_OS_DRIVE) : (live ? LIVE_GPU : FORMAT));
+        out.writeInt(openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
-        if (openOS) out.writeInt(DiskStore.checksum(medium));
-        if (openOS && live) out.writeInt(drive.headPosition());
+        DiskStore data = floppy == null ? null : floppy.store;
+        if (openOS) {
+            out.writeInt(DiskStore.checksum(medium));
+            if (live) out.writeInt(drive.headPosition());
+            out.writeBoolean(disk != null);
+            out.writeUTF(floppy());
+            if (data != null) {
+                floppy.disk.flush();
+                out.writeInt(DiskStore.checksum(floppy.medium));
+                if (live) out.writeInt(floppy.disk.headPosition());
+            }
+        }
         out.writeByte(screenTier());
         out.writeByte(gpuTier());
         out.writeByte(screens.size() - 1);
@@ -476,21 +598,30 @@ final class Computer implements RuntimeHost, AutoCloseable {
         byte[] firmware = chip.snapshot();
         out.writeInt(firmware.length);
         out.write(firmware);
-        var system = disk.snapshot();
-        if (live) out.writeInt(system.length);
-        out.write(system);
+        if (disk != null) {
+            var system = disk.snapshot();
+            if (live) out.writeInt(system.length);
+            out.write(system);
+        }
         if (live) writeLive(out);
         out.writeInt((int) crc.getValue());
         byte[] image = bytes.toByteArray();
         if (image.length > MAX_IMAGE) throw new IOException("Oversized computer image");
-        if (Arrays.equals(saved, image) && (!openOS || !store.needsCompaction())) return;
+        if (Arrays.equals(saved, image) && (!openOS || !store.needsCompaction())
+                && (data == null || !data.needsCompaction())) return;
         if (openOS) store.stage(medium);
+        if (data != null) data.stage(floppy.medium);
         Path temp = Files.createTempFile(file.getParent(), "computer-", ".tmp");
         try {
             Files.write(temp, image);
             Files.move(temp, file, ATOMIC_MOVE, REPLACE_EXISTING);
             saved = null;
-            if (openOS) store.commit();
+            // Both stores must know that their pending versions belong to a published save.
+            try {
+                if (openOS) store.commit();
+            } finally {
+                if (data != null) data.commit();
+            }
             saved = image;
         } finally {
             Files.deleteIfExists(temp);
@@ -505,7 +636,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     @Override
     public void close() throws IOException {
-        try (lock; store) {
+        try (lock; store; var media = floppy) {
             try { saveDevices(); }
             finally { machine.close(); }
         }

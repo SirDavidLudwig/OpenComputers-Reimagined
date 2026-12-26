@@ -12,56 +12,21 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.zip.Adler32;
 
+import static li.cil.oc.standalone.OpenOSTest.awaitBoot;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(60)
 class PartitionToolsTest {
     @TempDir Path folder;
 
-    private static void advance(Computer pc) {
-        awaitPrompt(pc, null);
-    }
-
-    private static String awaitPrompt(Computer pc, String command) {
-        // Stop at the prompt instead of forcing an idle VM through multiple checkpoints.
-        for (int ticks = 0; ticks < 200 && pc.running(); ticks++) {
-            pc.tick();
-            if (ticks % 10 != 9) continue;
-            String current = screen(pc);
-            if (current.endsWith("/home #") &&
-                    (command == null ? ticks >= 49 : current.contains("# " + command + "\n"))) break;
-        }
-        String output = screen(pc);
-        assertEquals("", pc.error(), output);
-        assertTrue(output.endsWith("/home #"), output);
-        return output;
-    }
-
-    private static String screen(Computer pc) {
-        var screen = pc.screen();
-        var text = new StringBuilder();
-        for (int row = 1; row <= screen.height(); row++) {
-            text.append(screen.line(row).stripTrailing()).append('\n');
-        }
-        return text.toString().stripTrailing();
-    }
-
     private static void enter(Computer pc, String command, String expected) {
-        pc.paste(command);
-        pc.key(true, 13, 28);
-        pc.key(false, 13, 28);
-        String screen = awaitPrompt(pc, command);
-        int offset = screen.lastIndexOf("# " + command + "\n");
-        assertTrue(offset >= 0, screen);
-        String output = screen.substring(offset + command.length() + 3);
-        if (expected.equals("/home #")) assertEquals(expected, output, screen);
-        else assertTrue(output.contains(expected), screen);
+        OpenOSTest.expect(pc, command, expected, 200);
     }
 
     @Test
     void validatesRangesAndKeepsSlotNumbersStable() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc);
+            awaitBoot(pc);
             enter(pc, "fdisk", "No partition table");
             enter(pc, "fdisk add 20", "fdisk init");
             enter(pc, "fdisk init", "Initialized");
@@ -86,7 +51,7 @@ class PartitionToolsTest {
     @Test
     void formatsMountsAndRediscoversPartitionOnBoot() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc);
+            awaitBoot(pc);
             int filesystems = Collections.frequency(pc.devices().values(), "filesystem");
             enter(pc, "fdisk init", "Initialized");
             enter(pc, "fdisk add 128", "Added partition 1");
@@ -101,7 +66,7 @@ class PartitionToolsTest {
             enter(pc, "fdisk mount 1", "Mounted");
             enter(pc, "fdisk unmount 1", "Unmounted");
             pc.power("restart");
-            advance(pc);
+            awaitBoot(pc);
             assertEquals(filesystems + 1, Collections.frequency(pc.devices().values(), "filesystem"));
             enter(pc, "mount data /data", "/home #");
             enter(pc, "cat /data/test", "retained\n");
@@ -111,7 +76,7 @@ class PartitionToolsTest {
     @Test
     void preservesUnknownMediaAndSupportsUnpartitionedVolumes() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc);
+            awaitBoot(pc);
             enter(pc, "echo 'require(\"component\").drive.writeSector(1,\"abc\")' > a.lua", "/home #");
             enter(pc, "lua a.lua", "/home #");
             enter(pc, "fdisk init", "unrecognized");
@@ -122,7 +87,7 @@ class PartitionToolsTest {
             enter(pc, "mkfs 0 whole -f", "Formatted");
             enter(pc, "fdisk unmount 0", "Unmounted");
             pc.power("restart");
-            advance(pc);
+            awaitBoot(pc);
             enter(pc, "mount", "\"whole\"");
             enter(pc, "fdisk init", "filesystem");
         }
@@ -131,7 +96,7 @@ class PartitionToolsTest {
     @Test
     void doesNotClaimAnIndependentlyMountedSlice() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc);
+            awaitBoot(pc);
             enter(pc, "fdisk init", "Initialized");
             enter(pc, "fdisk add 128", "Added partition 1");
             enter(pc, "echo 'assert(require(\"component\").storage.format(2,8))' > a.lua", "/home #");
@@ -149,7 +114,7 @@ class PartitionToolsTest {
     @Test
     void rejectsDamagedTableWithoutReinitializingOrMounting() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc);
+            awaitBoot(pc);
             int filesystems = Collections.frequency(pc.devices().values(), "filesystem");
             enter(pc, "fdisk init", "Initialized");
             enter(pc, "fdisk add 128", "Added partition 1");
@@ -158,7 +123,7 @@ class PartitionToolsTest {
             enter(pc, "echo 'require(\"component\").drive.writeByte(101,42)' > x.lua", "/home #");
             enter(pc, "lua x.lua", "/home #");
             pc.power("restart");
-            advance(pc);
+            awaitBoot(pc);
             assertEquals(filesystems, Collections.frequency(pc.devices().values(), "filesystem"));
             enter(pc, "fdisk init", "corrupt");
             enter(pc, "mkfs 1 -f", "corrupt");
@@ -176,7 +141,7 @@ class PartitionToolsTest {
         image.putInt(508, (int) checksum.getValue());
         var path = Files.write(folder.resolve("drive.ocdisk"), image.array());
         try (var pc = Computer.open(folder, true)) {
-            advance(pc);
+            awaitBoot(pc);
             enter(pc, "fdisk", "corrupt");
             enter(pc, "mkfs 1 -f", "corrupt");
         }

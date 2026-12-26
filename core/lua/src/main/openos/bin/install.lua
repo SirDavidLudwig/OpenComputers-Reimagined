@@ -97,6 +97,17 @@ end
 local args, flags = require("shell").parse(...)
 local usage = [[Usage: install         Partition and format a blank hard drive
        install INDEX   Use an empty partition (0 for an unpartitioned drive)]]
+-- shell.parse treats negative indices as flags. Never let an invalid disk
+-- request fall through to the interactive mounted-filesystem installer.
+local switches = {h = true, help = true, u = true, update = true, nosetlabel = true,
+  nolabelset = true, nosetboot = true, noboot = true, noreboot = true}
+local parameters = {from = true, to = true, fromDir = true, root = true, toDir = true}
+for key, value in pairs(flags) do
+  if not (switches[key] and value == true or parameters[key] and type(value) == "string" or key == "label") then
+    io.stderr:write(usage .. "\n")
+    return 1
+  end
+end
 if flags.help or flags.h then
   print(usage)
   if flags.h then return end

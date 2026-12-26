@@ -11,48 +11,18 @@ import java.util.HashMap;
 import java.util.zip.ZipInputStream;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static li.cil.oc.standalone.OpenOSTest.awaitBoot;
+import static li.cil.oc.standalone.OpenOSTest.expect;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(90)
 class HDDInstallTest {
     @TempDir Path folder;
 
-    private static String screen(Computer pc) {
-        var display = pc.screen();
-        var text = new StringBuilder();
-        for (int i = 1; i <= display.height(); i++) text.append(display.line(i).stripTrailing()).append('\n');
-        return text.toString().stripTrailing();
-    }
-
-    private static String command(Computer pc, String command) {
-        if (command != null) {
-            pc.paste(command);
-            pc.key(true, 13, 28);
-            pc.key(false, 13, 28);
-        }
-        for (int i = 1; i <= 4000 && pc.running(); i++) {
-            pc.tick();
-            if (i % 10 != 0) continue;
-            String text = screen(pc);
-            if (!text.endsWith("/home #")) continue;
-            if (command == null) return text;
-            String prefix = "# " + command + "\n";
-            int index = text.lastIndexOf(prefix);
-            if (index >= 0) return text.substring(index + prefix.length());
-        }
-        return fail(pc.error() + "\n" + screen(pc));
-    }
-
-    private static void expect(Computer pc, String cmd, String expected) {
-        String result = command(pc, cmd);
-        assertTrue(result.contains(expected), result);
-        assertFalse(result.contains("stack traceback"), result);
-    }
-
     @Test
     void installsAllBundledFilesOnANewPartitionAndRefusesReinstallation() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            command(pc, null);
+            awaitBoot(pc);
             expect(pc, "install", "Installation complete!");
             expect(pc, "fdisk", "1  2  2047");
             expect(pc, "install 1", "not empty");
@@ -87,7 +57,7 @@ class HDDInstallTest {
     @Test
     void explicitPartitionCanBePreparedWithoutTouchingItsNeighbor() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            command(pc, null);
+            awaitBoot(pc);
             expect(pc, "fdisk init", "Initialized");
             expect(pc, "fdisk add 48", "Added partition 1");
             expect(pc, "fdisk add 1999", "Added partition 2");
@@ -104,8 +74,9 @@ class HDDInstallTest {
     @Test
     void usageExplainsSafeTargets() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            command(pc, null);
+            awaitBoot(pc);
             expect(pc, "install --help", "partition");
+            expect(pc, "install -u --from=missing --noreboot", "Nothing to install from");
             expect(pc, "install 0 -f", "Usage");
             expect(pc, "fdisk", "No partition table");
         }
@@ -114,10 +85,14 @@ class HDDInstallTest {
     @Test
     void populatedVolumeCanNeverBeOverwrittenByInstall() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            command(pc, null);
+            awaitBoot(pc);
             expect(pc, "mkfs 0 keep", "Formatted");
             expect(pc, "mount keep /data", "/home #");
             expect(pc, "echo private > /data/test", "/home #");
+            expect(pc, "install -1", "Usage");
+            expect(pc, "install -f", "Usage");
+            expect(pc, "install --force", "Usage");
+            expect(pc, "install --from", "Usage");
             expect(pc, "install 0", "not empty");
             expect(pc, "cat /data/test", "private\n");
         }
@@ -129,7 +104,7 @@ class HDDInstallTest {
         contents[contents.length - 1] = 37;
         Files.write(folder.resolve("drive.ocdisk"), contents);
         try (var pc = Computer.open(folder, true)) {
-            command(pc, null);
+            awaitBoot(pc);
             expect(pc, "install", "not blank");
             expect(pc, "fdisk", "No partition table");
         }
@@ -141,7 +116,7 @@ class HDDInstallTest {
     @Test
     void installAcceptsAnEmptyUnpartitionedFilesystem() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            command(pc, null);
+            awaitBoot(pc);
             expect(pc, "mkfs 0", "Formatted");
             expect(pc, "install 0", "Installation complete!");
             expect(pc, "fdisk", "No partition table");

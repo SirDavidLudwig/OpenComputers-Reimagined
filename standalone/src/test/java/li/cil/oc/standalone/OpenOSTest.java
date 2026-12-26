@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class OpenOSTest {
     @TempDir Path folder;
 
-    private static String screen(Computer pc) {
+    static String screen(Computer pc) {
         var display = pc.screen();
         var lines = new StringBuilder();
         for (int row = 1; row <= display.height(); row++) {
@@ -29,7 +29,44 @@ class OpenOSTest {
         return screen(pc);
     }
 
-    private static void submit(Computer pc, String line) {
+    static String awaitBoot(Computer pc) {
+        // Skip the previous frame after a reboot. Startup reads are limited by floppy speed.
+        advance(pc, 50);
+        return awaitPrompt(pc, 350, "OpenOS");
+    }
+
+    static String awaitPrompt(Computer pc, int ticks, String marker) {
+        for (int i = 0; i < ticks; i += 10) {
+            String output = advance(pc, 10);
+            if (output.endsWith("/home #") && output.contains(marker)) return output;
+        }
+        return fail(screen(pc));
+    }
+
+    static void expect(Computer pc, String command, String expected) {
+        expect(pc, command, expected, 4000);
+    }
+
+    static void expect(Computer pc, String command, String expected, int ticks) {
+        submit(pc, command);
+        String prefix = "# " + command + "\n";
+        String screen = awaitPrompt(pc, ticks, prefix);
+        String result = screen.substring(screen.lastIndexOf(prefix) + prefix.length());
+        if (expected.equals("/home #")) assertEquals(expected, result, screen);
+        else assertTrue(result.contains(expected), screen);
+        assertFalse(result.contains("stack traceback"), screen);
+    }
+
+    private static String installAndBoot(Computer pc) throws Exception {
+        awaitBoot(pc);
+        expect(pc, "install", "Installation complete!");
+        pc.power("stop");
+        pc.floppy("empty");
+        pc.power("start");
+        return awaitBoot(pc);
+    }
+
+    static void submit(Computer pc, String line) {
         pc.paste(line);
         pc.key(true, 13, 28);
         pc.key(false, 13, 28);
@@ -45,7 +82,7 @@ class OpenOSTest {
         String terminal;
         long uptime;
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            awaitBoot(pc);
             enter(pc, "echo retained > /tmp/session");
             enter(pc, "lua");
             terminal = enter(pc, "answer = 6 * 7");
@@ -58,7 +95,7 @@ class OpenOSTest {
             var result = enter(pc, "=answer,io.open('/tmp/session'):read()");
             assertTrue(result.contains("42") && result.contains("retained"), result);
             pc.power("restart");
-            assertTrue(advance(pc,200).endsWith("/home #"));
+            assertTrue(awaitBoot(pc).endsWith("/home #"));
             assertTrue(enter(pc,"cat /tmp/session").contains("file not found"));
         }
     }
@@ -67,7 +104,7 @@ class OpenOSTest {
     @Timeout(value = 5, unit = java.util.concurrent.TimeUnit.MINUTES)
     void repeatedShellCommandsReleaseGuestMemory() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            assertTrue(advance(pc, 200).endsWith("/home #"));
+            assertTrue(installAndBoot(pc).endsWith("/home #"));
             for (int i = 0; i < 50; i++) {
                 submit(pc, "ls /bin");
                 // Require a fresh prompt within the same 120-tick budget, without checkpointing idle ticks.
@@ -87,7 +124,7 @@ class OpenOSTest {
     @Test
     void reportsRealGuestUsageAndRecoversFromAnOversizedRequest() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            awaitBoot(pc);
             enter(pc, "lua");
             var initial = enter(pc, "=computer.freeMemory() < computer.totalMemory()");
             assertTrue(initial.contains("\ntrue\n"), initial);
@@ -100,7 +137,7 @@ class OpenOSTest {
     @Test
     void runawayProcessReturnsControlToOpenOS() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            awaitBoot(pc);
             enter(pc, "echo 'while true do end' > loop.lua");
             enter(pc, "lua loop.lua");
             var output = advance(pc, 80);
@@ -112,7 +149,7 @@ class OpenOSTest {
     @Test
     void treatsMultilineClipboardAsInputUntilEnter() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            awaitBoot(pc);
             pc.paste("echo first\r\nsecond");
             String input = advance(pc, 100);
             assertTrue(input.contains("/home # echo first second"), input);
@@ -125,7 +162,7 @@ class OpenOSTest {
     @Test
     void runsShellUtilitiesAndThreadedPrograms() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            awaitBoot(pc);
             for (var check : java.util.Map.of("components -l gpu", "Current dimensions", "df", "Mounted on",
                     "mount", "(rw)", "ps", "PID", "free", "Total", "lshw", "Description").entrySet()) {
                 var output = enter(pc, check.getKey());
@@ -149,7 +186,7 @@ class OpenOSTest {
     @Test
     void binaryTerminalOutputCannotBreakTheNextPrompt() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            awaitBoot(pc);
             enter(pc, "lua");
             enter(pc, "print(string.char(255))");
             var result = enter(pc, "=123+4");
@@ -158,9 +195,9 @@ class OpenOSTest {
     }
 
     @Test
-    void bootsOriginalShellRunsCommandsAndKeepsHomeOnDisk() throws Exception {
+    void bootsOriginalShellRunsCommandsAndResumesTheHomeDirectory() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            var boot = advance(pc, 200);
+            var boot = installAndBoot(pc);
             assertTrue(boot.contains("OpenOS 1.8.10") && boot.contains("/home #"), boot);
             var files = enter(pc, "ls /bin");
             assertTrue(files.contains("edit.lua") && files.contains("sh.lua"), files);
@@ -169,7 +206,7 @@ class OpenOSTest {
             assertTrue(note.contains("\ntesting\n"), note);
         }
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            awaitBoot(pc);
             var note = enter(pc, "cat /home/note");
             assertTrue(note.contains("\ntesting\n"), note);
         }
@@ -186,7 +223,7 @@ class OpenOSTest {
     @Test
     void shellRunsPipesProgramsAndTheEditor() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            awaitBoot(pc);
             var pipe = enter(pc, "echo pipe-test | cat");
             assertTrue(pipe.contains("\npipe-test\n"), pipe);
             var editor = enter(pc, "edit test.lua");
@@ -212,13 +249,13 @@ class OpenOSTest {
             pc.addScreen(2);
             pc.addScreen(3);
             pc.display(1, 1);
-            var boot = advance(pc, 200);
+            var boot = awaitBoot(pc);
             assertTrue(boot.contains("/home #"), boot);
             enter(pc, "echo ephemeral > /tmp/note");
             var tmp = enter(pc, "cat /tmp/note");
             assertTrue(tmp.contains("\nephemeral\n"), tmp);
             enter(pc, "reboot");
-            var restarted = advance(pc, 180);
+            var restarted = awaitBoot(pc);
             assertTrue(restarted.contains("OpenOS 1.8.10") && restarted.contains("/home #"), restarted);
             var gone = enter(pc, "cat /tmp/note");
             assertTrue(gone.contains("cat: /tmp/note: file not found"), gone);
@@ -230,7 +267,7 @@ class OpenOSTest {
     @Test
     void checksDeviceFiles() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            installAndBoot(pc);
             var gpu = enter(pc, "cat /dev/components/by-type/gpu/0/maxResolution");
             assertTrue(gpu.matches("(?s).*\\n80\\s+25.*"), gpu);
             var screen = enter(pc, "cat /dev/components/by-type/screen/0/keyboards");
@@ -242,7 +279,7 @@ class OpenOSTest {
     @Test
     void reportsTime() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            awaitBoot(pc);
             var date = enter(pc, "date");
             assertTrue(date.matches("(?s).*\\n[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}\\n.*"), date);
         }
@@ -251,7 +288,7 @@ class OpenOSTest {
     @Test
     void unsupportedHostOperationsReturnReasonsAndErrorsAreRecoverable() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            awaitBoot(pc);
             var result = enter(pc, "useradd TestUser");
             assertTrue(result.contains("user management unavailable"), result);
             enter(pc, "lua");
@@ -280,7 +317,7 @@ class OpenOSTest {
     @Test
     void tierOneDiskRetainsHeadPositionAcrossLiveResume() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            awaitBoot(pc);
             enter(pc, "lua");
             var result = enter(pc, "d=require('component').drive; d.readSector(513); print(d.getPlatterCount())");
             assertTrue(result.contains("\n2\n"), result);
@@ -302,11 +339,11 @@ class OpenOSTest {
             try (var store = new DiskStore(folder, 1024 * 1024)) {
                 assertEquals(java.nio.ByteBuffer.allocate(1024 * 1024), store.load(null));
             }
-            advance(pc, 200);
+            awaitBoot(pc);
             enter(pc, "lua");
             enter(pc, "d=require('component').drive; d.writeSector(1,'custom format'); d.writeByte(d.getCapacity(),255)");
             pc.power("restart");
-            advance(pc, 200);
+            awaitBoot(pc);
             enter(pc, "lua");
             var result = enter(pc, "=require('component').drive.readSector(1):sub(1,13)");
             assertTrue(result.contains("\n\"custom format\"\n"), result);
@@ -336,7 +373,7 @@ class OpenOSTest {
         var file = folder.resolve("drive.ocdisk");
         try (var pc = Computer.open(folder, true)) {
             assertTrue(pc.devices().containsValue("storage"), "missing volume service");
-            advance(pc, 200);
+            awaitBoot(pc);
             enter(pc, "lua");
             enter(pc, "c=require('component'); a=assert(c.storage.format(2,64,'test')); v=c.proxy(a); h=assert(v.open('note','w')); v.write(h,'hello')");
         }

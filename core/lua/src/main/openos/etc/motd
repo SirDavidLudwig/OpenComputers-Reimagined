@@ -33,6 +33,9 @@ for _,line in ipairs(lines) do
 end
 io.write(borders[3][1] .. string.rep(borders[3][2], maxLine + 2) .. borders[3][3] .. "\n")
 
-if require("filesystem").get("home").isReadOnly() then
+local home = require("filesystem").get("/home")
+if home.address == "/tmp/home" then
+  io.write("\27[33m/home is temporary and clears on reboot.\nRun `install` to install OpenOS on a hard drive.\27[m\n")
+elseif home.isReadOnly() then
   io.write("\27[33mNote: Your home directory is readonly. Run `install` and reboot.\27[m\n")
 end
