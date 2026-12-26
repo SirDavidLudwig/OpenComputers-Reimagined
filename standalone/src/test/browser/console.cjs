@@ -144,6 +144,31 @@ async function test() {
     await button("Remove screen").click();
     await button("Screen 2").waitFor({state:"detached"});
     await line("saved");
+    await page.locator("#energy summary").click();
+    const unlimited = page.getByLabel("Unlimited power");
+    assert(await unlimited.isChecked());
+    const supply = page.getByLabel("Supply per tick");
+    assert.match(await supply.evaluate(el => document.getElementById(el.getAttribute("aria-describedby")).textContent),
+      /[Uu]nlimited power.*0.*battery/);
+    await unlimited.uncheck();
+    await page.getByLabel("Capacity").fill("600");
+    await supply.fill("1e-999");
+    assert(!await supply.evaluate(el => el.checkValidity()), "A tiny supply must not silently become zero");
+    await supply.fill("0");
+    await page.waitForResponse(r => r.url().includes("/state?"));
+    assert.equal(await page.getByRole("meter").getAttribute("max"), "500");
+    await button("Apply power").click();
+    await page.waitForFunction(() => document.querySelector("meter").max === 600 &&
+      document.querySelector("meter").value < 500);
+    assert(!await unlimited.isChecked());
+    assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+    await line("saved");
+    await button("Power off").click();
+    await button("Power on").waitFor();
+    await page.getByLabel("Capacity").fill("0.17");
+    await button("Apply power").click();
+    await page.waitForFunction(() => document.querySelector("meter").value === 0.17);
+    assert.equal(await page.locator("#powerMode").textContent(), "Battery · 100%");
     assert.deepEqual(errors, []);
     console.log("Browser console and saved disk passed");
     await page.goto("about:blank");

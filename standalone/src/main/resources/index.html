@@ -55,6 +55,20 @@
       <aside>
         <section class="panel">
           <h2>Hardware <span id="count"></span></h2>
+          <details id="energy">
+            <summary>Power supply <span id="powerMode"></span></summary>
+            <label for="stored">Stored energy <span id="charge"></span></label>
+            <meter id="stored" value="0"></meter>
+            <form id="energyForm">
+              <fieldset id="energyFields" disabled>
+                <label><input id="unlimited" type="checkbox"> Unlimited power</label>
+                <label>Capacity <input id="capacity" type="number" min="0.000001" max="1000000" step="0.000001" required></label>
+                <label>Supply per tick <input id="supply" type="number" min="0" max="1000000" step="0.000001" required aria-describedby="supplyHint"></label>
+                <p id="supplyHint">Uncheck Unlimited power and set supply to 0 to run on battery.</p>
+                <button id="applyPower" disabled>Apply power</button>
+              </fieldset>
+            </form>
+          </details>
           <div id="floppySlot" hidden>
             <label for="floppy">Floppy disk</label>
             <select id="floppy" aria-describedby="floppyHelp" disabled>

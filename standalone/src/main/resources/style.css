@@ -93,9 +93,26 @@ select {
 select:focus-visible { outline:2px solid #31966d; outline-offset:2px }
 select:disabled { cursor:default; opacity:1 }
 li select { grid-column:2 / -1; margin-top:-6px }
+#energy,#floppySlot {
+  margin-top:13px; border-top:1px solid #e7ebe6; padding-top:12px;
+}
+#energy { font-size:13px }
+#energy summary { font-size:14px; font-weight:600; cursor:pointer }
+#powerMode { float:right; font:12px var(--mono); color:#24503f }
+#energy label { display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin-top:10px }
+#charge { margin-left:auto; font:12px var(--mono) }
+#stored { width:100% }
+#energyFields { margin:0; border:none; padding:0; min-width:0 }
+#unlimited { margin:0; accent-color:#24503f }
+#energy input[type=number] {
+  margin-left:auto; width:50%; border:1px solid var(--border); border-radius:6px;
+  background:#f3f6f2; font:12px var(--mono); color:#35443d; padding:5px;
+}
+#energy :focus-visible { outline:2px solid #31966d; outline-offset:2px }
+#supplyHint { margin-top:6px; color:var(--muted) }
+#applyPower { padding:6px 10px; margin-top:10px; font-size:13px }
 #floppySlot:not([hidden]) {
   display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 10px; align-items:center;
-  margin-top:13px; border-top:1px solid #e7ebe6; padding-top:12px;
 }
 #floppySlot label { font-size:14px; font-weight:600 }
 #floppyHelp { grid-column:1 / -1; font-size:13px; line-height:1.4; color:var(--muted) }

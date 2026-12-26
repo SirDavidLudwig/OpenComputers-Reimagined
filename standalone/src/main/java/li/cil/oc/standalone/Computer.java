@@ -21,6 +21,7 @@ import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.lua.OpenOS;
 import li.cil.oc.core.network.ComponentNetwork;
 import li.cil.oc.core.runtime.ComputerRuntime;
+import li.cil.oc.core.runtime.EnergyBuffer;
 import li.cil.oc.core.runtime.ExecutionContext;
 import li.cil.oc.core.runtime.Machine;
 import li.cil.oc.core.runtime.RuntimeHost;
@@ -65,6 +66,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int LIVE_DRIVE_HEAD_OS = 0x4f43530b;
     private static final int OPEN_OS_MEDIA = 0x4f43530c;
     private static final int LIVE_MEDIA_OS = 0x4f43530d;
+    private static final int POWER = 0x80;
     private static final int MAX_IMAGE = 24 * CAPACITY;
     private MemoryFileSystem temporary;
     private final ComponentNetwork.Node modemNode;
@@ -90,6 +92,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private final TreeMap<Integer, Monitor> screens = new TreeMap<>();
     private ComponentNetwork.Node gpuNode;
     private DisplayTier gpuTier = DisplayTier.TWO;
+    private double supply = 1;
     private long ticks;
     private long started;
     private byte[] saved;
@@ -123,6 +126,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         this.openOS = store != null;
         this.lock = lock;
         byte[] live = null;
+        EnergyBuffer coldPower = null;
         boolean hasPages = false;
         Integer driveCrc = null;
         int head = 0;
@@ -152,6 +156,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
             }
             try (var in = new DataInputStream(new ByteArrayInputStream(saved, 0, saved.length - Integer.BYTES))) {
                 int version = in.readInt();
+                boolean hasPower = (version & POWER) != 0;
+                version &= ~POWER;
+                if (hasPower && version != FORMAT && version != LIVE_GPU && version != OPEN_OS_MEDIA && version != LIVE_MEDIA_OS)
+                    throw new IOException("Unknown powered computer image");
                 if (version < LEGACY || version > LIVE_MEDIA_OS) throw new IOException("Unknown computer image");
                 hasPages = version >= LIVE_GPU;
                 if ((version == OPEN_OS || version == LIVE_OS || version == LIVE_GPU_OS || version >= OPEN_OS_DRIVE) != openOS) {
@@ -188,6 +196,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
                         throw new IOException("Invalid display hardware", e);
                     }
                 }
+                if (hasPower) {
+                    supply = in.readDouble();
+                    if (!validSetting(supply)) throw new IOException("Invalid power supply");
+                    if (!running) coldPower = EnergyBuffer.read(in);
+                }
                 int length = in.readInt();
                 if (length < 0 || length > 8192) throw new IOException("Invalid EEPROM size");
                 chip = Eeprom.restore(in.readNBytes(length));
@@ -203,6 +216,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
         }
         runtime = ComputerRuntime.builder(this).architecture("lua", this::architecture).build();
         machine = runtime.createMachine("lua", id);
+        if (coldPower != null)
+            machine.power().configure(coldPower.capacity(), coldPower.stored(), coldPower.unlimited());
         attach(Eeprom.TYPE, chip);
         diskAddress = disk == null ? null : attach(MemoryFileSystem.TYPE, disk).address();
         if (openOS) {
@@ -295,22 +310,25 @@ final class Computer implements RuntimeHost, AutoCloseable {
         if (old != null) old.close();
     }
 
-    // Upgrade only the previous stock BIOS, and only on explicit installer insertion.
+    // Upgrade only known stock firmware on explicit installer insertion.
     private void selectInstaller() throws Exception {
         var rom = new Component<>(Eeprom.TYPE, chip);
         var code = (byte[]) rom.invoke("get", HOST)[0];
         var data = (byte[]) rom.invoke("getData", HOST)[0];
         var bios = LuaArchitecture.diskFirmware();
         String hash = scriptHash(code);
-        boolean upgrade = hash.equals("09e681ab21d829324a443b02a2f1108846cc1c188b74d6f0fb00b89812bdfd60");
-        if (upgrade && rom.invoke("set", HOST, bios).length != 0)
+        boolean legacy = hash.equals("09e681ab21d829324a443b02a2f1108846cc1c188b74d6f0fb00b89812bdfd60");
+        boolean previous = hash.equals("2dd6e5be3e6b3c23cf684aa8c3c514bca6e979faaede0348b6b53b807543af2a");
+        boolean upgraded = (legacy || previous) && rom.invoke("set", HOST, bios).length == 0;
+        // The second stock BIOS can already boot an installed HDD even if locked.
+        if (legacy && !upgraded)
             throw new IOException("Locked legacy EEPROM cannot boot a hard drive");
         try {
-            if (upgrade || hash.equals(scriptHash(bios)))
+            if (upgraded || previous || hash.equals(scriptHash(bios)))
                 rom.invoke("setData", HOST, floppyAddress().toString().getBytes(UTF_8));
             saveDevices();
         } catch (Exception failure) {
-            if (upgrade) rom.invoke("set", HOST, code);
+            if (upgraded) rom.invoke("set", HOST, code);
             rom.invoke("setData", HOST, data);
             throw failure;
         }
@@ -463,6 +481,37 @@ final class Computer implements RuntimeHost, AutoCloseable {
     String address() { return id.toString(); }
     Map<UUID, String> devices() { return machine.node().components(); }
     long uptime() { return running() ? (ticks - started) / 20 : 0; }
+    double energy() { return machine.power().stored(); }
+    double capacity() { return machine.power().capacity(); }
+    double supply() { return supply; }
+    boolean unlimited() { return machine.power().unlimited(); }
+
+    private static boolean validSetting(double value) {
+        return Double.isFinite(value) && value >= 0 && value <= 1_000_000
+                && java.math.BigDecimal.valueOf(value).stripTrailingZeros().scale() <= 6;
+    }
+
+    void configureEnergy(double capacity, double supply, boolean unlimited) throws IOException {
+        if (!validSetting(capacity) || capacity == 0 || !validSetting(supply))
+            throw new IllegalArgumentException("Invalid power settings");
+        double oldSupply = this.supply, oldCapacity = capacity(), balance = energy();
+        boolean oldMode = unlimited();
+        if (oldSupply == supply && oldCapacity == capacity && oldMode == unlimited) return;
+        var previous = saved;
+        machine.power().configure(capacity, Math.min(capacity, balance), unlimited);
+        this.supply = supply;
+        try {
+            saveDevices();
+            saveError = "";
+        } catch (IOException e) {
+            if (saved == previous) {
+                machine.power().configure(oldCapacity, balance, oldMode);
+                this.supply = oldSupply;
+            }
+            throw e;
+        }
+    }
+
     String error() {
         return machine.lastError() == null ? saveError : machine.lastError().toString();
     }
@@ -473,6 +522,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     void tick() {
         ticks++;
+        machine.power().charge(supply);
         boolean wasRunning = running();
         machine.tick();
         if (ticks % 100 == 0 || (wasRunning && !running())) checkpoint();
@@ -573,7 +623,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
         boolean live = running() && LuaArchitecture.supportsSnapshots();
         if (openOS) drive.flush();
-        out.writeInt(openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT));
+        out.writeInt(POWER | (openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT)));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
         DiskStore data = floppy == null ? null : floppy.store;
@@ -595,6 +645,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
             out.writeByte(slot);
             out.writeByte(screenTier(slot));
         }
+        out.writeDouble(supply);
+        if (!live) machine.power().write(out);
         byte[] firmware = chip.snapshot();
         out.writeInt(firmware.length);
         out.write(firmware);

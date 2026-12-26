@@ -3,6 +3,8 @@ package li.cil.oc.standalone;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -135,6 +137,48 @@ class ConsoleServerTest {
             var view = JsonParser.parseString(request(client, home.resolve("/state"), token, null).body()).getAsJsonObject();
             assertFalse(view.has("floppy"));
             assertFalse(view.has("floppyAddress"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void configuresPowerWithoutAllowingDirectCharging(boolean openOS) throws Exception {
+        try (var server = ConsoleServer.start(folder, openOS); var client = HttpClient.newHttpClient()) {
+            var home = server.url();
+            var token = "Bearer " + home.getFragment();
+            var endpoint = home.resolve("/energy");
+            var state = home.resolve("/state");
+            assertEquals(403, request(client, endpoint, null, "600 0 false").statusCode());
+            assertEquals(405, request(client, endpoint, token, null).statusCode());
+            var initial = JsonParser.parseString(request(client, state, token, null).body()).getAsJsonObject();
+            assertTrue(initial.get("unlimited").getAsBoolean());
+            assertEquals(500, initial.get("capacity").getAsDouble());
+            assertEquals(1, initial.get("supply").getAsDouble());
+            assertEquals(500, initial.get("energy").getAsDouble());
+
+            assertEquals(204, request(client, endpoint, token, "600 0 false").statusCode());
+            var live = JsonParser.parseString(request(client, state, token, null).body()).getAsJsonObject();
+            assertFalse(live.get("unlimited").getAsBoolean());
+            assertEquals(600, live.get("capacity").getAsDouble());
+            assertEquals(0, live.get("supply").getAsDouble());
+            double stored = live.get("energy").getAsDouble();
+            assertTrue(stored > 0 && stored <= 500);
+            assertTrue(live.get("on").getAsBoolean());
+
+            assertEquals(204, request(client, home.resolve("/power"), token, "stop").statusCode());
+            var stopped = JsonParser.parseString(request(client, state, token, null).body());
+            for (var bad : new String[]{"10 1", "10 1 true 5", "10 1 yes", "0 1 false", "10 -1 true",
+                    "NaN 1 true", "10 Infinity true", "10 1e-999 true", "1.0000001 0 true",
+                    "1000001 0 true", "1 1000001 false"}) {
+                assertEquals(400, request(client, endpoint, token, bad).statusCode(), bad);
+            }
+            assertEquals(stopped, JsonParser.parseString(request(client, state, token, null).body()));
+            assertEquals(204, request(client, endpoint, token, "512.5 0.000001 true").statusCode());
+            var saved = JsonParser.parseString(request(client, state, token, null).body()).getAsJsonObject();
+            assertEquals("STOPPED", saved.get("state").getAsString());
+            assertTrue(saved.get("unlimited").getAsBoolean());
+            assertEquals(512.5, saved.get("capacity").getAsDouble());
+            assertEquals(0.000001, saved.get("supply").getAsDouble());
         }
     }
 

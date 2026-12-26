@@ -3,6 +3,7 @@ package li.cil.oc.standalone;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.device.Eeprom;
+import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.lua.OpenOS;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -170,16 +171,17 @@ class FloppyTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"stock", "windows", "locked", "custom"})
+    @ValueSource(strings = {"stock", "windows", "locked", "custom", "previous", "previous-locked"})
     void legacyMediaUpgradesOnlyAnUnlockedStockEeprom(String variant) throws Exception {
         CallContext host = (name, args) -> false;
         var rom = new Component<>(Eeprom.TYPE, new Eeprom());
-        try (var stream = getClass().getResourceAsStream("/bios-v1.lua")) {
+        boolean previous = variant.startsWith("previous");
+        try (var stream = getClass().getResourceAsStream(previous ? "/bios-v2.lua" : "/bios-v1.lua")) {
             var code = new String(stream.readAllBytes(), UTF_8).replace("\r\n", "\n");
             if (variant.equals("windows")) code = code.replace("\n", "\r\n");
             if (variant.equals("custom")) code = "error('custom firmware')";
             rom.invoke("set", host, code);
-            if (variant.equals("locked")) rom.invoke("makeReadonly", host, rom.invoke("getChecksum", host)[0]);
+            if (variant.endsWith("locked")) rom.invoke("makeReadonly", host, rom.invoke("getChecksum", host)[0]);
         }
         var crc = new CRC32();
         var image = folder.resolve("computer.bin");
@@ -197,6 +199,7 @@ class FloppyTest {
         try (var pc = Computer.open(folder, true)) {
             assertEquals("empty", pc.floppy());
             var system = pc.diskAddress;
+            if (previous) assertFalse(awaitBoot(pc).contains("/home is temporary"));
             pc.power("stop");
             if (variant.equals("locked")) {
                 assertThrows(IOException.class, () -> pc.floppy("installer"));
@@ -211,6 +214,10 @@ class FloppyTest {
                     assertTrue(pc.error().contains("custom firmware"), pc.error());
                 } else {
                     awaitPrompt(pc, 400, "/home is temporary");
+                    if (previous) {
+                        if (!variant.endsWith("locked")) rom.invoke("set", host, LuaArchitecture.diskFirmware());
+                        expect(pc, "cat /dev/components/by-type/eeprom/0/checksum", (String) rom.invoke("getChecksum", host)[0]);
+                    }
                     expect(pc, "install", "Installation complete!");
                     submit(pc, "reboot");
                     var boot = awaitBoot(pc);

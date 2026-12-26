@@ -11,6 +11,7 @@ const names = {
 let openOS = false, active = false, clipboardTimer, inventory = "", previousFrame = "";
 let pending = Promise.resolve();
 let selected = 1, requested = 1, editing = false, swapping = false;
+let energyEdited = false, savingEnergy = false;
 
 function toast(message) {
   clearTimeout(clipboardTimer);
@@ -45,6 +46,7 @@ function enable(connected, running) {
   el("add").disabled = el("remove").disabled = !connected || editing;
   el("restart").disabled = !connected || !running;
   el("floppy").disabled = !connected || running || swapping;
+  el("energyFields").disabled = !connected || savingEnergy;
   el("power").lastElementChild.textContent = running ? "Power off" : "Power on";
   input.disabled = !connected || !running;
   for (const select of document.querySelectorAll("#hardware select")) select.disabled = !connected;
@@ -230,9 +232,44 @@ function hardware(view) {
 
 function color(rgb) { return "#" + rgb.toString(16).padStart(6,"0"); }
 
+const energyFormat = new Intl.NumberFormat(undefined, {maximumFractionDigits:6});
+
+function energy(view) {
+  const percent = Math.round(view.energy / view.capacity * 100);
+  el("powerMode").textContent = view.unlimited ? "Unlimited" : (view.supply ? "" : "Battery · ") + percent + "%";
+  el("charge").textContent = energyFormat.format(view.energy) + " / " + energyFormat.format(view.capacity);
+  el("stored").max = view.capacity;
+  el("stored").value = view.energy;
+  if (!energyEdited) {
+    el("unlimited").checked = view.unlimited;
+    el("capacity").value = view.capacity;
+    el("supply").value = view.supply;
+  }
+}
+
+el("energyForm").oninput = ({target}) => {
+  // Browser number inputs can silently round a very small exponent to zero.
+  if (target.type === "number") target.setCustomValidity(/^\d*(?:\.\d{0,6})?$/.test(target.value)
+    ? "" : "Use a decimal number with up to six places and no exponent.");
+  energyEdited = true;
+  el("applyPower").disabled = false;
+};
+el("energyForm").onsubmit = async event => {
+  event.preventDefault();
+  const values = [el("capacity").valueAsNumber, el("supply").valueAsNumber, el("unlimited").checked];
+  savingEnergy = el("energyFields").disabled = true;
+  if (await send("energy", values.join(" "))) {
+    energyEdited = false;
+    el("applyPower").disabled = true;
+    toast("Power settings applied");
+  }
+  savingEnergy = false;
+};
+
 function render(view) {
   const running = ["SLEEPING","RUNNING"].includes(view.state);
   enable(true, running);
+  energy(view);
   hardware(view);
   if (openOS && !swapping) {
     if (el("floppy").value !== view.floppy) el("floppy").value = view.floppy;
