@@ -212,6 +212,29 @@ class ConsoleServerTest {
         }
     }
 
+    @Test
+    void hardwareEditsAreAuthorizedValidatedAndRequireShutdown() throws Exception {
+        try (var server = ConsoleServer.start(folder, true); var client = HttpClient.newHttpClient()) {
+            var home = server.url();
+            var token = "Bearer " + home.getFragment();
+            var endpoint = home.resolve("/hardware");
+            String parts = "3 THREE K768 - 3 0 2 3 1";
+            assertEquals(403, request(client, endpoint, null, parts).statusCode());
+            assertEquals(405, request(client, endpoint, token, null).statusCode());
+            assertEquals(409, request(client, endpoint, token, parts).statusCode());
+            assertEquals(204, request(client, home.resolve("/power"), token, "stop").statusCode());
+            for (String bad : new String[]{"", parts + " 1", "4 ONE K9 - 1 1 1 1 0", "2 TWO K512 - 1 1 1 1 0",
+                    "3 ONE K192 - 1 -1 1 1 0", "3 ONE K192 - 1 0 0 4 1", "1 THREE K768 - 3 0 1 1 0"}) {
+                assertEquals(400, request(client, endpoint, token, bad).statusCode(), bad);
+            }
+            assertEquals(204, request(client, endpoint, token, parts).statusCode());
+            var view = JsonParser.parseString(request(client, home.resolve("/state"), token, null).body()).getAsJsonObject();
+            assertEquals(parts, view.get("hardware").getAsString());
+            assertEquals("STOPPED", view.get("state").getAsString());
+            assertFalse(view.get("devices").toString().contains("modem"));
+        }
+    }
+
     private static HttpResponse<String> request(HttpClient client, URI uri, String auth, String body) throws Exception {
         var request = HttpRequest.newBuilder(uri);
         if (auth != null) request.header("Authorization", auth);

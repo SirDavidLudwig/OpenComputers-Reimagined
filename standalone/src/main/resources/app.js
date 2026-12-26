@@ -26,8 +26,9 @@ async function request(path, body) {
     headers: {Authorization: "Bearer " + token}, body, signal: AbortSignal.timeout(4000)
   });
   if (!response.ok) throw new Error(({
+    400:path === "hardware" ? "Check the case tier and installed parts." : "Invalid selection.",
     403:"Use the full private link printed by the running host.",
-    409:path === "floppy" ? "Power off to change disks." : "The computer is off.",
+    409:path === "hardware" ? "Power off to change parts." : path === "floppy" ? "Power off to change disks." : "The computer is off.",
     413:"Paste up to 4096 bytes at once."
   })[response.status] || "Request failed (" + response.status + ").");
   return response.status === 200 ? response.json() : true;
@@ -46,6 +47,8 @@ function enable(connected, running) {
   el("add").disabled = el("remove").disabled = !connected || editing;
   el("restart").disabled = !connected || !running;
   el("floppy").disabled = !connected || running || swapping;
+  el("caseFields").disabled = !connected || running || savingParts;
+  if (!connected) el("applyParts").disabled = true;
   el("energyFields").disabled = !connected || savingEnergy;
   el("power").lastElementChild.textContent = running ? "Power off" : "Power on";
   input.disabled = !connected || !running;
@@ -143,11 +146,80 @@ function selector(type, name) {
   return select;
 }
 
+const memory = [["-","Empty"], ...[192,256,384,512,768,1024].map(k => ["K"+k, k+" KiB"])];
+const disks = ["Empty", "A · 1 MiB", "B · 2 MiB", "C · 4 MiB"];
+const sockets = [];
+function socket(id, name, options) {
+  const label = document.createElement("label");
+  const select = document.createElement("select");
+  select.id = id;
+  options.forEach((option,i) => {
+    const [value,text] = Array.isArray(option) ? option : [i,option];
+    select.add(new Option(text,value));
+  });
+  label.append(name,select);
+  el("caseFields").append(label);
+  sockets.push(select);
+}
+socket("caseTier","Case",[[1,"Tier 1"],[2,"Tier 2"],[3,"Tier 3"],[4,"Creative"]]);
+socket("cpu","Processor",["NONE","ONE","TWO","THREE","CREATIVE"].map((v,i) =>
+  [v,["Empty","Tier 1","Tier 2","Tier 3","Creative"][i]]));
+socket("memory1","Memory 1",memory);
+socket("memory2","Memory 2",memory);
+socket("caseGpu","Graphics",["Empty","Tier 1","Tier 2","Tier 3"]);
+socket("modems","Network",["Empty","1 wired card","2 wired cards"]);
+socket("chip","EEPROM",["Empty","Chip A","Chip B"]);
+socket("bay1","Drive 1",disks);
+socket("bay2","Drive 2",disks);
+
+let currentParts = "", savingParts = false;
+function partsText() { return sockets.map(s => s.value).join(" "); }
+
+function assembly(view) {
+  const values = view.hardware.split(" ");
+  if (view.hardware !== currentParts || active) {
+    currentParts = view.hardware;
+    sockets.forEach((socket,i) => { socket.value = values[i]; });
+  }
+  const level = Number(values[0]);
+  const kib = values.slice(2,4).reduce((sum,s) => sum + (Number(s.slice(1)) || 0),0);
+  el("caseSummary").textContent = (level === 4 ? "Creative" : "Tier "+level) + " · " + kib + " KiB";
+  el("floppySlot").hidden = !view.openOS || level < 3;
+  if (el("gpuTier")) for (const o of el("gpuTier").options) o.disabled = Number(o.value) > level;
+  const tier = Number(el("caseTier").value);
+  const max = [3,tier,2*tier,2*tier,tier,tier < 3 ? 1 : 2,2,tier,tier-1];
+  let error = "";
+  sockets.forEach((s,i) => {
+    s.parentElement.hidden = i >= 7 && !view.openOS;
+    for (const o of s.options) o.disabled = o.index > max[i];
+    const invalid = s.selectedIndex > max[i];
+    s.setAttribute("aria-invalid",String(invalid));
+    if (invalid) error = "Choose lower-tier parts or empty the highlighted slots.";
+  });
+  if (el("bay1").value !== "0" && el("bay1").value === el("bay2").value)
+    error = "Each hard drive can occupy only one bay.";
+  if (view.openOS && tier < 3 && view.floppy !== "empty") error = "Eject the floppy before switching to a smaller case.";
+  el("applyParts").disabled = active || savingParts || !!error || currentParts === partsText();
+  el("caseHint").textContent = active ? "Power off to change parts." : error ||
+    "Removed disks and chips keep their contents. Apply changes before powering on.";
+}
+
+el("caseForm").onsubmit = async event => {
+  event.preventDefault();
+  savingParts = el("caseFields").disabled = el("applyParts").disabled = true;
+  if (await send("hardware",partsText())) toast("Hardware saved");
+  savingParts = false;
+};
+
 function choices() {
   return el("screenTier").value + " " + el("gpuTier").value;
 }
 
 function preview() {
+  if (!el("gpuTier")) {
+    el("changes").hidden = true;
+    return;
+  }
   el("changes").hidden = installed === choices();
   const tier = tiers[Math.min(el("screenTier").value, el("gpuTier").value) - 1];
   el("limit").textContent = "Combined limit · " + mode(tier.width, tier.height, tier.bits);
@@ -271,6 +343,7 @@ function render(view) {
   enable(true, running);
   energy(view);
   hardware(view);
+  assembly(view);
   if (openOS && !swapping) {
     if (el("floppy").value !== view.floppy) el("floppy").value = view.floppy;
     el("floppyHint").hidden = !running;
@@ -280,7 +353,7 @@ function render(view) {
   if (pair !== installed) {
     installed = pair;
     el("screenTier").value = view.screenTier;
-    el("gpuTier").value = view.gpuTier;
+    if (el("gpuTier")) el("gpuTier").value = view.gpuTier;
   }
   preview();
   el("resolution").textContent = mode(view.width, view.height, view.depth);

@@ -55,6 +55,14 @@
       <aside>
         <section class="panel">
           <h2>Hardware <span id="count"></span></h2>
+          <details id="assembly">
+            <summary>Computer case <span id="caseSummary"></span></summary>
+            <form id="caseForm">
+              <fieldset id="caseFields" aria-label="Installed parts" disabled></fieldset>
+              <p id="caseHint" role="status">Power off to change parts.</p>
+              <button id="applyParts" disabled>Apply parts</button>
+            </form>
+          </details>
           <details id="energy">
             <summary>Power supply <span id="powerMode"></span></summary>
             <label for="stored">Stored energy <span id="charge"></span></label>
