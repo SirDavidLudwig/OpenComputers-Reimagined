@@ -59,7 +59,7 @@ public final class VolumeManager implements AutoCloseable {
                     args.isDefined(3) && args.checkBoolean(3)) : MemoryFileSystem.mount(range);
             var node = network.addNode(fs.volumeId(), NEIGHBORS);
             node.attach(new Component<>(VOLUME, fs), NEIGHBORS);
-            drive.claim(range, fs::flush);
+            drive.claim(start, count, fs::flush);
             mounts.put(start, new Mount(drive, count, node, fs));
             fs.flush();
             computer.connect(node);

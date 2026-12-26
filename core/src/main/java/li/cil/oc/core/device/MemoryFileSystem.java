@@ -8,7 +8,6 @@ import li.cil.oc.core.component.ComponentType;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.UUID;
-import java.util.zip.CRC32;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -20,7 +19,7 @@ import java.util.function.Consumer;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Map.entry;
 
-/** A host-thread disk. Paths are always relative to its root and never touch the host filesystem. */
+/** Guest filesystem callbacks for memory media and OCF1 volumes. Mounted files stay on the block device. */
 public final class MemoryFileSystem {
     private static final int ENTRY_COST = 512;
     private static final int MAX_PATH = 1024;
@@ -45,7 +44,7 @@ public final class MemoryFileSystem {
             entry("isDirectory", direct("Test directory", (d,c,a) -> result(d.directory(path(a, 0))))),
             entry("size", direct("File length", (d,c,a) -> {
                 var file = d.files.get(path(a, 0));
-                return result(file == null || file.directory() ? 0 : file.data.length);
+                return result(file == null || file.directory() ? 0 : file.length());
             })),
             entry("list", direct("Directory entries", (d,c,a) -> d.list(path(a, 0)))),
             entry("makeDirectory", new Callback<>("Create directories", (d,c,a) -> result(d.mkdir(path(a, 0))))),
@@ -70,11 +69,21 @@ public final class MemoryFileSystem {
 
     private static final class File {
         byte[] data;
+        VolumeStorage.Contents blocks;
         int open;
 
         File(byte[] data) { this.data = data; }
-        boolean directory() { return data == null; }
-        int cost() { return ENTRY_COST + (directory() ? 0 : data.length); }
+        File(VolumeStorage volume, int offset, int length) { blocks = volume.new Contents(offset, length); }
+        boolean directory() { return data == null && blocks == null; }
+        int length() { return blocks == null ? data.length : blocks.length(); }
+        int cost() { return ENTRY_COST + (directory() ? 0 : length()); }
+
+        byte[] read(int offset, int count) {
+            if (blocks == null) return Arrays.copyOfRange(data, offset, offset + count);
+            var bytes = new byte[count];
+            blocks.transfer(offset, bytes, false);
+            return bytes;
+        }
     }
 
     private static final class Handle {
@@ -85,7 +94,7 @@ public final class MemoryFileSystem {
         Handle(File file, char mode) {
             this.file = file;
             this.mode = mode;
-            if (mode == 'a') position = file.data.length;
+            if (mode == 'a') position = file.length();
             file.open++;
         }
     }
@@ -100,7 +109,7 @@ public final class MemoryFileSystem {
     private String label;
     private int nextId;
     private int used;
-    private ByteBuffer volume;
+    private VolumeStorage volume;
     private UUID volumeId;
     private boolean dirty;
 
@@ -192,7 +201,8 @@ public final class MemoryFileSystem {
         if (tree.values().stream().anyMatch(file -> file.open > 0)) return false;
         for (String key : tree.keySet()) {
             var file = files.remove(key);
-            used -= metadata(key) + (file.directory() ? 0 : allocated(file.data.length));
+            used -= metadata(key) + (file.directory() ? 0 : allocated(file.length()));
+            if (file.blocks != null) file.blocks.truncate();
         }
         dirty = true;
         return true;
@@ -227,14 +237,15 @@ public final class MemoryFileSystem {
         }
         if (owned.size() >= MAX_HANDLES) return error("too many open files");
         if (file == null) {
-            file = new File(new byte[0]);
+            file = volume == null ? new File(new byte[0]) : new File(volume, 0, 0);
             files.put(path, file);
             used += metadata(path);
             dirty = true;
         } else if (mode.startsWith("w")) {
-            used -= allocated(file.data.length);
+            used -= allocated(file.length());
             dirty = true;
-            file.data = new byte[0];
+            if (file.blocks != null) file.blocks.truncate();
+            else file.data = new byte[0];
         }
         do { nextId = nextId == Integer.MAX_VALUE ? 1 : nextId + 1; } while (owned.containsKey(nextId));
         owned.put(nextId, new Handle(file, mode.charAt(0)));
@@ -262,7 +273,7 @@ public final class MemoryFileSystem {
         long base = switch (whence) {
             case "set" -> 0;
             case "cur" -> h.position;
-            case "end" -> h.file.data.length;
+            case "end" -> h.file.length();
             default -> throw new IllegalArgumentException("invalid mode");
         };
         long next = base + offset;
@@ -273,9 +284,9 @@ public final class MemoryFileSystem {
     private Object[] read(Handle h, int count) {
         if (h == null || h.mode != 'r') return error("bad file descriptor");
         if (count < 0) throw new IllegalArgumentException("negative count");
-        int n = Math.min(Math.min(MAX_READ, count), h.file.data.length - h.position);
+        int n = Math.min(Math.min(MAX_READ, count), h.file.length() - h.position);
         if (n <= 0) return result(null);
-        byte[] bytes = Arrays.copyOfRange(h.file.data, h.position, h.position + n);
+        byte[] bytes = h.file.read(h.position, n);
         h.position += n;
         return result(bytes);
     }
@@ -284,16 +295,17 @@ public final class MemoryFileSystem {
         if (h == null || h.mode == 'r') return error("bad file descriptor");
         if (bytes.length == 0) return result(true);
         var file = h.file;
-        int start = h.mode == 'a' ? file.data.length : h.position;
+        int start = h.mode == 'a' ? file.length() : h.position;
         long end = (long) start + bytes.length;
-        if (end - allocated(file.data.length) > capacity - used) return error("not enough space");
-        if (end > file.data.length) {
-            int growth = allocated((int) end) - allocated(file.data.length);
-            file.data = Arrays.copyOf(file.data, (int) end);
+        if (end - allocated(file.length()) > capacity - used) return error("not enough space");
+        if (end > file.length()) {
+            int growth = allocated((int) end) - allocated(file.length());
+            if (file.blocks == null) file.data = Arrays.copyOf(file.data, (int) end);
             used += growth;
         }
         dirty = true;
-        System.arraycopy(bytes, 0, file.data, start, bytes.length);
+        if (file.blocks != null) file.blocks.transfer(start, bytes, true);
+        else System.arraycopy(bytes, 0, file.data, start, bytes.length);
         h.position = (int) end;
         return result(true);
     }
@@ -303,60 +315,59 @@ public final class MemoryFileSystem {
     UUID volumeId() { return volumeId; }
     boolean busy() { return !handles.isEmpty(); }
 
-    static MemoryFileSystem format(ByteBuffer range, String label, boolean force) {
+    static MemoryFileSystem format(BlockDevice range, String label, boolean force) {
         if (label != null && (label.length() > 32 || !UTF_8.newEncoder().canEncode(label)))
             throw new IllegalArgumentException("invalid label");
-        if (!force) {
-            for (int i = 0; i < range.capacity(); i++)
-                if (range.get(i) != 0) throw new IllegalArgumentException("non-empty range, use force to erase");
-        }
         var fs = new MemoryFileSystem(range.capacity() - Drive.SECTOR);
-        fs.volume = range;
+        fs.volume = new VolumeStorage(range);
+        if (!force) fs.volume.clearFrom(0, false);
         fs.volumeId = UUID.randomUUID();
         fs.label = label;
         fs.dirty = true;
         return fs;
     }
 
-    private static int checksum(ByteBuffer range) {
-        var crc = new CRC32();
-        crc.update(range.array(), range.arrayOffset() + 8, range.capacity() - 8);
-        return (int) crc.getValue();
-    }
-
-    // Pack entries in path order on flush. Every record and data extent begins at a sector boundary.
     void flush() {
         if (!dirty) return;
-        var out = volume.duplicate();
-        Arrays.fill(out.array(), out.arrayOffset(), out.arrayOffset() + out.capacity(), (byte) 0);
-        out.putInt(OCF1).putInt(0).putInt(capacity).putInt(used);
-        out.putLong(volumeId.getMostSignificantBits()).putLong(volumeId.getLeastSignificantBits());
-        if (label == null) out.putShort((short) -1);
+        // Relocate all payloads before writing metadata over old extents.
+        int offset = Drive.SECTOR;
+        for (var entry : files.tailMap("", false).entrySet()) {
+            offset += metadata(entry.getKey());
+            var file = entry.getValue();
+            if (!file.directory()) {
+                file.blocks.place(offset);
+                offset += allocated(file.length());
+            }
+        }
+        volume.clearFrom(offset, true);
+        offset = Drive.SECTOR;
+        for (var entry : files.tailMap("", false).entrySet()) {
+            var file = entry.getValue();
+            byte[] name = entry.getKey().getBytes(UTF_8);
+            var record = ByteBuffer.allocate(aligned(6 + name.length));
+            record.putShort((short) name.length).put(name).putInt(file.directory() ? -1 : file.length());
+            volume.write(offset, record.clear());
+            offset += record.capacity() + (file.directory() ? 0 : allocated(file.length()));
+        }
+        var header = ByteBuffer.allocate(Drive.SECTOR);
+        header.putInt(OCF1).putInt(0).putInt(capacity).putInt(used);
+        header.putLong(volumeId.getMostSignificantBits()).putLong(volumeId.getLeastSignificantBits());
+        if (label == null) header.putShort((short) -1);
         else {
             byte[] name = label.getBytes(UTF_8);
-            out.putShort((short) name.length).put(name);
+            header.putShort((short) name.length).put(name);
         }
-        out.position(Drive.SECTOR);
-        files.forEach((path, file) -> {
-            if (path.isEmpty()) return;
-            byte[] name = path.getBytes(UTF_8);
-            out.putShort((short) name.length).put(name).putInt(file.directory() ? -1 : file.data.length);
-            out.position(aligned(out.position()));
-            if (!file.directory()) {
-                out.put(file.data);
-                out.position(aligned(out.position()));
-            }
-        });
-        out.putInt(4, checksum(out));
+        volume.write(0, header.clear());
+        volume.write(4, ByteBuffer.allocate(4).putInt(volume.checksum()).flip());
         dirty = false;
     }
 
-    static MemoryFileSystem mount(ByteBuffer range) throws IOException {
-        var in = range.duplicate();
-        if (in.getInt() != OCF1) throw new IOException("not an OCF1 filesystem");
-        if (in.getInt() != checksum(range)) throw new IOException("damaged filesystem");
+    static MemoryFileSystem mount(BlockDevice range) throws IOException {
         var fs = new MemoryFileSystem(range.capacity() - Drive.SECTOR);
-        fs.volume = range;
+        var volume = fs.volume = new VolumeStorage(range);
+        var in = volume.read(0, Drive.SECTOR);
+        if (in.getInt() != OCF1) throw new IOException("not an OCF1 filesystem");
+        if (in.getInt() != volume.checksum()) throw new IOException("damaged filesystem");
         int capacity = in.getInt();
         int used = in.getInt();
         if (capacity != fs.capacity || used < 0 || used > capacity || used % Drive.SECTOR != 0)
@@ -364,21 +375,23 @@ public final class MemoryFileSystem {
         fs.volumeId = new UUID(in.getLong(), in.getLong());
         int labelSize = in.getShort();
         if (labelSize != -1) fs.label = readName(in, labelSize, 32);
-        in.position(Drive.SECTOR).limit(Drive.SECTOR + used);
+        int end = Drive.SECTOR + used;
         try {
-            while (in.hasRemaining()) {
-                String path = readName(in, in.getShort(), MAX_PATH);
-                if (path.isEmpty() || !path.equals(normalize(path)) || fs.files.containsKey(path) || !fs.directory(parent(path)))
+            for (int offset = Drive.SECTOR; offset < end;) {
+                int length = volume.read(offset, 2).getShort();
+                if (length <= 0 || length > MAX_PATH * 3 || length + 6 > end - offset)
+                    throw new IOException("invalid volume entry");
+                var entry = volume.read(offset + 2, length + 4);
+                String path = readName(entry, length, MAX_PATH);
+                if (!path.equals(normalize(path)) || fs.files.containsKey(path) || !fs.directory(parent(path)))
                     throw new IOException("invalid volume path");
-                int size = in.getInt();
-                in.position(aligned(in.position()));
-                if (size < -1 || size > in.remaining()) throw new IOException("invalid file size");
-                byte[] data = size == -1 ? null : new byte[size];
-                if (data != null) in.get(data);
-                in.position(aligned(in.position()));
-                fs.files.put(path, new File(data));
+                int size = entry.getInt();
+                offset += aligned(6 + length);
+                if (size < -1 || size > end - offset) throw new IOException("invalid file size");
+                fs.files.put(path, size == -1 ? new File(null) : new File(volume, offset, size));
+                if (size >= 0) offset += aligned(size);
             }
-        } catch (IllegalArgumentException | java.nio.BufferUnderflowException invalid) {
+        } catch (IllegalArgumentException invalid) {
             throw new IOException("invalid volume entry", invalid);
         }
         fs.used = used;
@@ -405,8 +418,11 @@ public final class MemoryFileSystem {
                 if (entry.getKey().isEmpty()) continue;
                 out.writeUTF(entry.getKey());
                 var file = entry.getValue();
-                out.writeInt(file.directory() ? -1 : file.data.length);
-                if (!file.directory()) out.write(file.data);
+                out.writeInt(file.directory() ? -1 : file.length());
+                if (file.blocks != null) {
+                    for (int i = 0; i < file.length(); i += MAX_READ)
+                        out.write(file.read(i, Math.min(MAX_READ, file.length() - i)));
+                } else if (!file.directory()) out.write(file.data);
             }
         });
     }
