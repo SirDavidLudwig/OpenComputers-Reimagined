@@ -295,6 +295,27 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void idleTerminalWakesBetweenServerTicks(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var player = near(test);
+        equip(menu(pc, player));
+        var terminal = (TerminalMenu) terminal(test, POS.above(), player, 2);
+        keyboard(test, POS.above(2));
+        pc.toggle();
+        await(test, pc, "OpenOS", 500);
+        for (int i = 0; i < 10; i++) pc.tick();
+        long tick = pc.uptime();
+        test.assertTrue(terminal.clickMenuButton(player, 256 + 'z'), "Key rejected");
+        test.assertTrue(text(pc).endsWith("/home # z"), "No output between ticks: " + text(pc));
+        test.assertTrue(pc.uptime() == tick, "Input created an extra tick");
+        var packet = terminal.screen.getUpdateTag(test.getLevel().registryAccess());
+        test.assertTrue(java.util.Arrays.equals(CaseFrame.encode(pc.screen()), packet.getByteArray("display").orElseThrow()),
+                "Worker result not published");
+        pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
     public void terminalLatency(GameTestHelper test) {
         var pc = place(test, POS, "computer_case_3");
         var player = near(test);

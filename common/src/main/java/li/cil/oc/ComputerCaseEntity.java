@@ -56,7 +56,11 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     long uptime() { return uptime; }
     Machine.State state() { return session == null ? Machine.State.STOPPED : session.machine.state(); }
     String error() { return error; }
-    TextScreen screen() { return session == null || session.screens.isEmpty() ? null : session.screens.getFirst().display; }
+    TextScreen screen() {
+        if (session == null) return null;
+        session.machine.awaitExecution();
+        return session.screens.isEmpty() ? null : session.screens.getFirst().display;
+    }
     int tier() { return ((ComputerCaseBlock) getBlockState().getBlock()).tier; }
     boolean powered() { return getBlockState().getValue(LIT); }
     boolean toggle() { return level.setBlockAndUpdate(worldPosition, getBlockState().cycle(LIT)); }
@@ -76,10 +80,12 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
                 error = "";
                 session = new CaseComputer(this);
                 uptime = session.boot(folder());
-            } else if (uptime % 4 == 0) session.refreshDisplays();
+            } else {
+                session.machine.awaitExecution();
+                if (uptime % 4 == 0) session.refreshDisplays();
+            }
             session.machine.tick();
             level.getChunkAt(worldPosition).markUnsaved();
-            for (var screen : session.screens) screen.sync();
             if (++uptime % 100 == 1) session.save();
             if (session.machine.lastError() != null) throw session.machine.lastError();
             if (session.machine.state() != Machine.State.STOPPED) return;

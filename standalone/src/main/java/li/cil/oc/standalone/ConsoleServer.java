@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +29,8 @@ final class ConsoleServer implements AutoCloseable {
             "/", "text/html", "/app.js", "text/javascript", "/style.css", "text/css");
     private final Gson json = new Gson();
     private final ScheduledExecutorService clock = Executors.newSingleThreadScheduledExecutor();
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(Thread.ofPlatform()
+            .name("OpenComputers console").daemon().factory());
     private final HttpServer server;
     private final Computer pc;
     private final URI url;
@@ -50,6 +53,9 @@ final class ConsoleServer implements AutoCloseable {
         this.server = server;
         this.pc = pc;
         url = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/#" + UUID.randomUUID());
+        pc.runAsync(worker, task -> {
+            if (!clock.isShutdown()) clock.execute(task);
+        });
         server.createContext("/", this::serve);
         server.start();
         clock.scheduleWithFixedDelay(pc::tick, 0, 50, TimeUnit.MILLISECONDS);
@@ -147,6 +153,7 @@ final class ConsoleServer implements AutoCloseable {
     }
 
     private View handle(String path, String query, String text) throws IOException {
+        if (!path.equals("/down") && !path.equals("/up") && !path.equals("/paste")) pc.awaitExecution();
         switch (path) {
             case "/power" -> pc.power(text);
             case "/hardware" -> pc.configure(text);
@@ -230,6 +237,6 @@ final class ConsoleServer implements AutoCloseable {
         server.stop(0);
         clock.shutdown();
         clock.close();
-        pc.close();
+        try (worker) { pc.close(); }
     }
 }

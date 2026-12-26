@@ -44,6 +44,7 @@ final class TerminalMenu extends AbstractContainerMenu {
         keyboard.keyDown(character, code);
         keyboard.keyUp(character, code);
         if (control) keyboard.keyUp(0, 29);
+        screen.wake();
         return true;
     }
 }

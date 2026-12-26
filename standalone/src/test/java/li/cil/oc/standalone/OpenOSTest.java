@@ -80,6 +80,29 @@ class OpenOSTest {
     }
 
     @Test
+    void idleWebTerminalWakesBetweenClockTicksAndCanSaveImmediately() throws Exception {
+        var tasks = new java.util.concurrent.LinkedBlockingQueue<Runnable>();
+        try (var workers = java.util.concurrent.Executors.newSingleThreadExecutor();
+             var pc = Computer.open(folder, true)) {
+            awaitBoot(pc);
+            advance(pc, 10);
+            pc.runAsync(workers, tasks::add);
+            pc.tick();
+            pc.awaitExecution();
+            tasks.clear();
+            pc.key(true, 'z', 44);
+            pc.key(false, 'z', 44);
+            pc.awaitExecution();
+            assertTrue(screen(pc).endsWith("/home # z"), () -> screen(pc));
+            pc.paste("ebra");
+        }
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 10);
+            assertTrue(screen(pc).endsWith("/home # zebra"), () -> screen(pc));
+        }
+    }
+
+    @Test
     void keyboardBurstReachesTheShellWithoutOneTickPerEvent() throws Exception {
         try (var pc = Computer.open(folder, true)) {
             int boot = 0;

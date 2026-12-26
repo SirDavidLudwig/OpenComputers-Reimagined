@@ -1,5 +1,6 @@
 package li.cil.oc;
 
+import dev.architectury.extensions.injected.InjectedAttachmentHolderExtension;
 import li.cil.oc.config.OCConfig;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.device.*;
@@ -45,6 +46,11 @@ final class CaseComputer implements AutoCloseable {
         runtime = ComputerRuntime.builder(owner).config(OCConfig.computerConfig())
                 .architecture("lua", this::architecture).build();
         machine = runtime.createMachine("lua", owner.address());
+        var server = owner.getLevel().getServer();
+        var workers = OpenComputers.WORKERS.getOrCreate((InjectedAttachmentHolderExtension) server.overworld());
+        machine.runAsync(workers, task -> {
+            if (!server.isStopped()) server.execute(task);
+        }, () -> screens.forEach(ScreenEntity::sync));
     }
 
     void refreshDisplays() {
@@ -175,7 +181,7 @@ final class CaseComputer implements AutoCloseable {
 
     void checkpoint(long uptime) throws IOException {
         save();
-        if (!LuaArchitecture.supportsSnapshots()) return;
+        if (temporary == null || !LuaArchitecture.supportsSnapshots()) return;
         owner.save(owner.address(), "lua", DeviceImage.encode(FORMAT, out -> {
             out.writeUTF(owner.getLevel().dimension().identifier().toString());
             out.writeLong(owner.getBlockPos().asLong());
@@ -274,6 +280,7 @@ final class CaseComputer implements AutoCloseable {
     }
 
     void save() throws IOException {
+        machine.awaitExecution();
         IOException failure = null;
         for (var entry : disks.entrySet()) {
             try {

@@ -50,6 +50,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.Executor;
 import java.util.zip.CRC32;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -250,7 +251,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         tiers.forEach(this::installScreen);
         gpuNode = graphics(hardware.gpu());
         var keys = node("keyboard");
-        keyboard = new Keyboard(keys);
+        keyboard = new Keyboard(keys, machine);
         keys.attach(new Component<>(Keyboard.TYPE, keyboard), NEIGHBORS);
         for (int i = 0; i < modems.length; i++) {
             var modem = runtime.network().addNode(address(i == 0 ? "modem" : "modem-2"), NETWORK);
@@ -626,7 +627,16 @@ final class Computer implements RuntimeHost, AutoCloseable {
         return state() == Machine.State.RUNNING || state() == Machine.State.SLEEPING;
     }
 
+    void runAsync(Executor workers, Executor owner) {
+        machine.runAsync(workers, owner, () -> {
+            if (!running()) checkpoint();
+        });
+    }
+
+    void awaitExecution() { machine.awaitExecution(); }
+
     void tick() {
+        awaitExecution();
         ticks++;
         machine.power().charge(supply);
         boolean wasRunning = running();
@@ -638,12 +648,14 @@ final class Computer implements RuntimeHost, AutoCloseable {
         if (!running()) throw new IllegalStateException("Computer is off");
         if (down) keyboard.keyDown(character, code);
         else keyboard.keyUp(character, code);
+        machine.wake();
     }
 
     void paste(String text) {
         if (!running()) throw new IllegalStateException("Computer is off");
         // A clipboard newline would execute shell commands before the user presses Enter.
         keyboard.paste(openOS ? text.replaceAll("[\\r\\n]+", " ") : text);
+        machine.wake();
     }
 
     void power(String action) {
@@ -728,6 +740,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     }
 
     private void saveDevices() throws IOException {
+        awaitExecution();
         var bytes = new ByteArrayOutputStream();
         var crc = new CRC32();
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));

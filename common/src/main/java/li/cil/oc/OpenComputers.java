@@ -1,6 +1,11 @@
 package li.cil.oc;
 
+import dev.architectury.attachment.AttachmentRegistry;
+import dev.architectury.attachment.AttachmentType;
+import dev.architectury.event.events.common.LifecycleEvent;
+import dev.architectury.extensions.injected.InjectedAttachmentHolderExtension;
 import dev.architectury.platform.Platform;
+import li.cil.oc.config.OCConfig;
 import dev.architectury.registry.CreativeTabRegistry;
 import dev.architectury.registry.menu.MenuRegistry;
 import dev.architectury.registry.registries.DeferredRegister;
@@ -27,11 +32,18 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.UnaryOperator;
 
 public final class OpenComputers {
     public static final String MOD_ID = "opencomputers";
     public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+    static final AttachmentType<ExecutorService> WORKERS = AttachmentRegistry.registerDefaulted(
+            Identifier.fromNamespaceAndPath(MOD_ID, "workers"), () -> Executors.newFixedThreadPool(
+                    OCConfig.COMPUTER_THREADS.getAsInt(),
+                    Thread.ofPlatform().name("OpenComputers worker ", 1).daemon().factory()));
 
     private static final Identifier CASE_ID = Identifier.fromNamespaceAndPath(MOD_ID, "computer_case");
     private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(MOD_ID, Registries.BLOCK);
@@ -147,6 +159,10 @@ public final class OpenComputers {
     }
 
     public static void init() {
+        LifecycleEvent.SERVER_LEVEL_UNLOAD.register(level -> {
+            var workers = WORKERS.remove((InjectedAttachmentHolderExtension) level);
+            if (workers != null) workers.close();
+        });
         registerMaterials();
         registerHardware();
         BLOCKS.register();
