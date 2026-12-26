@@ -81,12 +81,14 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
                 session = new CaseComputer(this);
                 uptime = session.boot(folder());
             } else {
+                if (session.machine.executing()) return;
                 session.machine.awaitExecution();
                 if (uptime % 4 == 0) session.refreshDisplays();
             }
+            if (uptime % 100 == 0) session.save();
             session.machine.tick();
             level.getChunkAt(worldPosition).markUnsaved();
-            if (++uptime % 100 == 1) session.save();
+            uptime++;
             if (session.machine.lastError() != null) throw session.machine.lastError();
             if (session.machine.state() != Machine.State.STOPPED) return;
         } catch (Exception failure) {

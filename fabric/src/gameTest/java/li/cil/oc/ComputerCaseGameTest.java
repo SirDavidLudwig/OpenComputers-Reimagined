@@ -194,9 +194,16 @@ public class ComputerCaseGameTest {
         return lines.toString().strip();
     }
 
+    // These tests fast-forward game time. Wait for the worker instead of simulating server lag.
+    private static void step(ComputerCaseEntity pc) {
+        pc.screen();
+        pc.tick();
+        pc.screen();
+    }
+
     private static void await(GameTestHelper test, ComputerCaseEntity pc, String expected, int ticks) {
         for (int i = 0; i < ticks && pc.getBlockState().getValue(LIT); i++) {
-            pc.tick();
+            step(pc);
             if (i % 10 == 9 && text(pc).contains(expected) && text(pc).endsWith("/home #")) return;
         }
         test.fail("Missing " + expected + " " + text(pc));
@@ -225,7 +232,7 @@ public class ComputerCaseGameTest {
         var parts = menu(pc, player);
         equip(parts);
         parts.clickMenuButton(player, 0);
-        pc.tick();
+        step(pc);
         test.assertTrue(pc.screen() == null, "Built-in screen still present");
         test.assertFalse(parts.clickMenuButton(player, 256 + 'a'), "Case accepted terminal input");
         parts.clickMenuButton(player, 0);
@@ -235,23 +242,23 @@ public class ComputerCaseGameTest {
                 .defaultBlockState().setValue(FACE, AttachFace.WALL).setValue(FACING, Direction.NORTH);
         test.assertFalse(wall.canSurvive(test.getLevel(), test.absolutePos(pos.north())), "Covered screen glass");
         parts.clickMenuButton(player, 0);
-        pc.tick();
+        step(pc);
         test.assertTrue(pc.screen().width() == 50 && pc.screen().depth() == 1, "Tier one limits");
         test.assertFalse(terminal.clickMenuButton(player, 321), "Missing keyboard accepted input");
         keyboard(test, pos.above());
-        for (int i = 0; i < 5; i++) pc.tick();
+        for (int i = 0; i < 5; i++) step(pc);
         test.assertTrue(terminal.clickMenuButton(player, 321), "Attached keyboard rejected input");
         test.assertFalse(terminal.clickMenuButton(player, 256 + 0xd800), "Accepted invalid Unicode");
         test.destroyBlock(pos.above());
         test.assertFalse(terminal.clickMenuButton(player, 321), "Removed keyboard accepted input");
         test.setBlock(pos.east(), wall.setValue(FACING, Direction.EAST));
-        for (int i = 0; i < 5; i++) pc.tick();
+        for (int i = 0; i < 5; i++) step(pc);
         test.assertTrue(terminal.clickMenuButton(player, 321), "Side keyboard rejected input");
         player.setPos(player.getX(), player.getY() + 40, player.getZ());
         test.assertFalse(terminal.clickMenuButton(player, 321), "Remote key injection");
         test.destroyBlock(pos);
         test.assertBlockPresent(Blocks.AIR, pos.east());
-        for (int i = 0; i < 5; i++) pc.tick();
+        for (int i = 0; i < 5; i++) step(pc);
         test.assertTrue(pc.screen() == null && pc.powered(), "Removing screen stopped computer or leaked screen");
         parts.clickMenuButton(near(test), 0);
         test.succeed();
@@ -276,7 +283,7 @@ public class ComputerCaseGameTest {
         test.setBlock(POS.north().above(), BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:keyboard"))
                 .defaultBlockState().setValue(FACE, AttachFace.FLOOR).setValue(FACING, Direction.SOUTH));
         parts.clickMenuButton(player, 0);
-        pc.tick();
+        step(pc);
         test.assertTrue(pc.powered() && !primary.screen.address().equals(extra.screen.address()),
                 "Cloned screen broke machine: " + pc.error());
         test.assertTrue(primary.screen.display.width() == 80 && extra.screen.display.width() == 50, "Shared display");
@@ -284,10 +291,10 @@ public class ComputerCaseGameTest {
         test.assertFalse(extra.clickMenuButton(player, 321), "Keyboard leaked to another screen");
         place(test, POS.above(2), "computer_case");
         test.assertFalse(primary.clickMenuButton(player, 321), "Shared screen routed input to wrong case");
-        for (int i = 0; i < 5; i++) pc.tick();
+        for (int i = 0; i < 5; i++) step(pc);
         test.assertTrue(primary.screen.display == null && extra.screen.display != null, "Ambiguous screen still connected");
         test.destroyBlock(POS.above(2));
-        for (int i = 0; i < 5; i++) pc.tick();
+        for (int i = 0; i < 5; i++) step(pc);
         test.assertTrue(primary.clickMenuButton(player, 321), "Screen did not reconnect");
         parts.clickMenuButton(player, 0);
         test.assertTrue(primary.screen.display == null && extra.screen.display == null, "Shutdown left stale output");
@@ -303,7 +310,7 @@ public class ComputerCaseGameTest {
         keyboard(test, POS.above(2));
         pc.toggle();
         await(test, pc, "OpenOS", 500);
-        for (int i = 0; i < 10; i++) pc.tick();
+        for (int i = 0; i < 10; i++) step(pc);
         long tick = pc.uptime();
         test.assertTrue(terminal.clickMenuButton(player, 256 + 'z'), "Key rejected");
         test.assertTrue(text(pc).endsWith("/home # z"), "No output between ticks: " + text(pc));
@@ -328,21 +335,21 @@ public class ComputerCaseGameTest {
         var terminal = (TerminalMenu) terminal(test, POS.above(), player, 3);
         keyboard(test, POS.above(2));
         parts.clickMenuButton(player, 0);
-        for (int i = 0; i < 500 && !text(pc).endsWith("/home #"); i++) pc.tick();
+        for (int i = 0; i < 500 && !text(pc).endsWith("/home #"); i++) step(pc);
         test.assertTrue(text(pc).endsWith("/home #"), "No shell: " + text(pc));
         long boot = pc.uptime();
-        for (int i = 0; i < 10; i++) pc.tick();
+        for (int i = 0; i < 10; i++) step(pc);
         String input = "echo abcdefghij";
         for (char key : input.toCharArray()) test.assertTrue(terminal.clickMenuButton(player, 256 + key), "Key rejected");
         long start = pc.uptime();
-        while (pc.uptime() - start < 80 && pc.powered() && !text(pc).contains(input)) pc.tick();
+        while (pc.uptime() - start < 80 && pc.powered() && !text(pc).contains(input)) step(pc);
         long typing = pc.uptime() - start;
         var packet = terminal.screen.getUpdateTag(test.getLevel().registryAccess());
         test.assertTrue(java.util.Arrays.equals(CaseFrame.encode(pc.screen()), packet.getByteArray("display").orElseThrow()),
                 "Screen update lagged behind the machine");
         terminal.clickMenuButton(player, 269);
         start = pc.uptime();
-        while (pc.uptime() - start < 100 && pc.powered() && !text(pc).endsWith("/home #")) pc.tick();
+        while (pc.uptime() - start < 100 && pc.powered() && !text(pc).endsWith("/home #")) step(pc);
         OpenComputers.LOGGER.info("OpenOS ticks: boot {}, typing {}, echo {}", boot, typing, pc.uptime() - start);
         test.assertTrue(text(pc).contains("\nabcdefghij\n/home #"), "Lost input: " + text(pc));
         test.assertTrue(typing <= 8, "Queued input took " + typing + " ticks");
@@ -358,7 +365,7 @@ public class ComputerCaseGameTest {
         level.removeBlockEntity(pos);
         var restored = (ComputerCaseEntity) BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, registries);
         level.setBlockEntity(restored);
-        restored.tick();
+        step(restored);
         return restored;
     }
 
@@ -370,13 +377,13 @@ public class ComputerCaseGameTest {
         equip(menu);
         menu.getSlot(6).set(ItemStack.EMPTY); // No disk lock to protect the original.
         pc.toggle();
-        pc.tick();
+        step(pc);
         var registries = test.getLevel().registryAccess();
         var tag = pc.saveWithFullMetadata(registries);
         var copy = place(test, POS.east(), "computer_case_3");
         copy.toggle();
         copy.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, tag));
-        copy.tick();
+        step(copy);
         test.assertFalse(copy.powered(), "A copied case has control of the original checkpoint");
         test.assertTrue(pc.load(pc.address(), "lua").isPresent(), "Original lost its checkpoint");
         pc.toggle();
@@ -389,7 +396,7 @@ public class ComputerCaseGameTest {
         var pc = place(test, POS, "computer_case_3");
         equip(menu(pc, near(test)));
         pc.toggle();
-        pc.tick();
+        step(pc);
         var registries = test.getLevel().registryAccess();
         var tag = pc.saveWithFullMetadata(registries);
         test.assertTrue(tag.contains("checkpoint"), "Missing server checkpoint");
@@ -401,12 +408,12 @@ public class ComputerCaseGameTest {
         level.removeBlockEntity(pos);
         var restored = (ComputerCaseEntity) BlockEntity.loadStatic(pos, level.getBlockState(pos), tag, registries);
         level.setBlockEntity(restored);
-        restored.tick();
+        step(restored);
         test.assertTrue(!restored.powered() && !restored.error().isBlank(), "Silent cold boot after damage");
         test.assertTrue(restored.error().contains("checkpoint"), restored.error());
         test.assertTrue(Files.size(file) == 2, "Damaged checkpoint overwritten");
         restored.toggle();
-        restored.tick();
+        step(restored);
         test.assertTrue(restored.uptime() == 1, "Could not start manually after damage");
         restored.toggle();
         test.succeed();
@@ -425,9 +432,9 @@ public class ComputerCaseGameTest {
         command(terminal, player, "echo retained > /tmp/session");
         await(test, pc, "echo retained", 200);
         command(terminal, player, "lua");
-        for (int i = 0; i < 100; i++) pc.tick();
+        for (int i = 0; i < 100; i++) step(pc);
         command(terminal, player, "a=42; f=assert(io.open('/tmp/session')); component.modem.open(333)");
-        for (int i = 0; i < 100; i++) pc.tick();
+        for (int i = 0; i < 100; i++) step(pc);
         String before = text(pc);
         test.assertTrue(before.endsWith("lua>"), before);
         long elapsed = pc.uptime();
@@ -435,11 +442,11 @@ public class ComputerCaseGameTest {
         test.assertTrue(pc.uptime() == elapsed + 1, "Case rebooted instead of resuming: " + pc.error());
         test.assertTrue(text(pc).contains("/tmp/session"), "Lost display");
         command(terminal, player, "=a+1,f:read(),component.modem.isOpen(333)");
-        for (int i = 0; i < 100; i++) pc.tick();
+        for (int i = 0; i < 100; i++) step(pc);
         test.assertTrue(text(pc).replaceAll("\\s+", " ").endsWith("43 \"retained\" true lua>"), text(pc));
         pc.toggle();
         pc.toggle();
-        pc.tick();
+        step(pc);
         test.assertTrue(pc.uptime() == 1 && !text(pc).contains("lua>"), "Manual power cycle resumed stale VM");
         pc.toggle();
         test.succeed();

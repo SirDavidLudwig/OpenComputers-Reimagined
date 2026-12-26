@@ -137,6 +137,38 @@ class AsyncMachineTest {
     }
 
     @Test
+    void slowComputerCannotHoldTheNextHostTickOrRunTwoSlicesAtOnce() throws Exception {
+        var calls = new AtomicInteger();
+        var release = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2); var pc = machine(ctx -> () -> {
+            calls.incrementAndGet();
+            if (!release.await(2, TimeUnit.SECONDS)) throw new IOException("next tick waited for worker");
+            return new ExecutionResult.Sleep(1);
+        })) {
+            pc.runAsync(workers, tasks::add, () -> {});
+            pc.start();
+            pc.tick();
+            pc.tick();
+            release.countDown();
+            pc.awaitExecution();
+            assertNull(pc.lastError());
+            assertEquals(1, calls.get());
+        }
+    }
+
+    @Test
+    void anUnreadSignalCannotScheduleUnboundedExtraWork() throws Exception {
+        try (var workers = Executors.newSingleThreadExecutor(); var pc = machine(ctx -> () -> new ExecutionResult.Sleep(20))) {
+            pc.runAsync(workers, tasks::add, () -> {});
+            pc.start();
+            pc.signal("unread");
+            pc.tick();
+            pump();
+            assertNull(tasks.poll(100, TimeUnit.MILLISECONDS), "same unread signal woke the guest again");
+        }
+    }
+
+    @Test
     void savingAndStoppingJoinWorkersAndIgnoreOldCompletions() throws Exception {
         var events = new StringBuilder();
         try (var workers = Executors.newSingleThreadExecutor(); var pc = machine(ctx -> new Architecture() {

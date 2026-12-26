@@ -636,6 +636,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     void awaitExecution() { machine.awaitExecution(); }
 
     void tick() {
+        if (machine.executing()) return;
         awaitExecution();
         ticks++;
         machine.power().charge(supply);

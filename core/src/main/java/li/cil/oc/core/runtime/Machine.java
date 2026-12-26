@@ -45,6 +45,7 @@ public final class Machine implements CallContext, AutoCloseable {
     private Executor workers, owner;
     private Runnable onUpdate;
     private CompletableFuture<ExecutionResult> execution;
+    private boolean wakeRequested;
     private Object retry;
     private int retries;
 
@@ -187,6 +188,7 @@ public final class Machine implements CallContext, AutoCloseable {
     private void dispatch() {
         context.sampleTime();
         var task = new CompletableFuture<ExecutionResult>();
+        wakeRequested = false;
         execution = task;
         try {
             workers.execute(() -> {
@@ -195,7 +197,7 @@ public final class Machine implements CallContext, AutoCloseable {
                 owner.execute(() -> {
                     if (execution != task) return;
                     awaitExecution();
-                    wake();
+                    if (wakeRequested) wake();
                 });
             });
         } catch (RuntimeException rejected) {
@@ -203,6 +205,9 @@ public final class Machine implements CallContext, AutoCloseable {
             throw rejected;
         }
     }
+
+    /** A slow guest keeps its current slice. The host can skip dispatch without blocking. */
+    public boolean executing() { return execution != null && !execution.isDone(); }
 
     /** Finish a dispatched slice once, even if its completion is still in the host queue. */
     public void awaitExecution() {
@@ -226,7 +231,11 @@ public final class Machine implements CallContext, AutoCloseable {
 
     /** Wake a signal wait on the owner thread without advancing the clock or replenishing budgets. */
     public void wake() {
-        if (workers == null || execution != null || busy || (state != State.SLEEPING && retry == null) ||
+        if (execution != null) {
+            wakeRequested = true;
+            return;
+        }
+        if (workers == null || busy || (state != State.SLEEPING && retry == null) ||
                 !context.hasSignals()) return;
         resumeEarly();
     }
@@ -244,6 +253,7 @@ public final class Machine implements CallContext, AutoCloseable {
 
     /** Hosts sharing devices supply the same simulation tick to all machines, independent of day time. */
     public void tick(long gameTick) {
+        if (executing()) return;
         awaitExecution();
         if (busy || state == State.CLOSED) return;
         retry = null;
