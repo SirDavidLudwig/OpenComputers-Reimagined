@@ -140,7 +140,7 @@ do
   end
   guard(table, "move", "table.move", shift)
   guard(table, "insert", "table.insert", function(t, ...)
-    if select("#", ...) ~= 2 or (not getmeta(t) and #t < 256) then return insert(t, ...) end
+    if select("#", ...) ~= 2 or (getmeta(t) == nil and #t < 256) then return insert(t, ...) end
     local pos, value = ...
     local n = integer(#t)
     pos = integer(pos)
@@ -149,7 +149,7 @@ do
     t[pos] = value
   end)
   guard(table, "remove", "table.remove", function(t, pos)
-    if pos == nil or (not getmeta(t) and #t < 256) then return remove(t, pos) end
+    if pos == nil or (getmeta(t) == nil and #t < 256) then return remove(t, pos) end
     local n = integer(#t)
     pos = integer(pos)
     if not n or not pos or (pos ~= n and (pos < 1 or pos-1 > n)) then raise("position out of bounds", 2) end

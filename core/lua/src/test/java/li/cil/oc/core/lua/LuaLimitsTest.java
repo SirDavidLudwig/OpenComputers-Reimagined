@@ -489,6 +489,15 @@ class LuaLimitsTest {
                 for i=1,600 do t[i] = i end
                 assert(table.move(t, 1, 600, 2) == t and t[1] == 1 and t[601] == 600)
                 assert(table.move(t, "2", "601", "1") == t and t[600] == 600)
+                local calls = 0
+                local virtual = setmetatable({7}, {__metatable=false, __len=function()
+                  calls = calls+1
+                  return calls == 1 and 1 or 20000
+                end})
+                table.insert(virtual, 1, 3)
+                assert(calls == 1 and virtual[1] == 3 and virtual[2] == 7, "insert read length twice")
+                calls = 0
+                assert(table.remove(virtual, 1) == 3 and calls == 1, "remove read length twice")
                 local copy = table.move(t, 1, 600, 1, {})
                 table.insert(copy, 2, "two")
                 assert(copy[3] == 2 and #copy == 601 and table.remove(copy, 2) == "two")
