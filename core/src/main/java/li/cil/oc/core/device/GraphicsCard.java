@@ -12,15 +12,12 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.Consumer;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import static java.util.Map.entry;
 
 public final class GraphicsCard implements Callback.DirectCost, Component.DeviceInfo {
-    private static final Callback<GraphicsCard> RESOLUTION =
-            operation("Current dimensions", (g,s,a) -> new Object[]{s.width, s.height});
-
     public static final ComponentType<GraphicsCard> TYPE = new ComponentType<>("gpu", Map.ofEntries(
             entry("getActiveBuffer", direct("Selected page (zero is the screen)", (g,c,a) -> new Object[]{g.active})),
             entry("setActiveBuffer", direct("Select a page and return the previous index", (g,c,a) -> g.select(a.checkInteger(0)))),
@@ -43,8 +40,9 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
             })),
             entry("getScreen", new Callback<>("Bound screen address", 64, Callback.Access.METHOD, (d,c,a) ->
                     d.screen(c) == null ? unbound() : new Object[]{d.address.toString()})),
-            entry("maxResolution", operation("Maximum dimensions", (g,s,a) -> g.active == 0 ? new Object[]{g.width(s), g.height(s)} : new Object[]{s.width, s.height})),
-            entry("getResolution", RESOLUTION),
+            entry("maxResolution", operation("Maximum dimensions", (g,s,a) ->
+                    g.active == 0 ? new Object[]{g.width(s), g.height(s)} : new Object[]{s.width, s.height})),
+            entry("getResolution", operation("Current dimensions", (g,s,a) -> new Object[]{s.width, s.height})),
             entry("getViewport", operation("Visible dimensions", (g,s,a) ->
                     new Object[]{s.viewportWidth(), s.viewportHeight()})),
             entry("setViewport", direct("Crop the visible area", (g,c,a) -> g.resize(c, a, true))),
@@ -183,8 +181,8 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
         int y = optional(args, 7, 1);
         long dx = (long) optional(args, 1, 1) - x;
         long dy = (long) optional(args, 2, 1) - y;
-        target.copy(source, x, y, optional(args, 3, target.width), optional(args, 4, target.height), dx, dy);
-        if (src != 0 && dst == 0) source.dirty = false;
+        boolean copied = target.copy(source, x, y, optional(args, 3, target.width), optional(args, 4, target.height), dx, dy);
+        if (copied && src != 0 && dst == 0) source.dirty = false;
         return new Object[]{true};
     }
 
@@ -268,7 +266,7 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
             s.foreground = 0xffffff;
             s.background = 0;
         }
-        if (!target.equals(address)) pages.values().forEach(page -> page.dirty = true);
+        if (reset || !target.equals(address)) pages.values().forEach(page -> page.dirty = true);
         address = target;
         if (resized) caller.emitFrom(address, "screen_resized", s.width, s.height);
         return new Object[]{true};

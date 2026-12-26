@@ -303,8 +303,7 @@ class DisplayTierTest {
         call("set",1,1,"xyz");
         for (int[] data : new int[][]{{1,0}, {0,-1}, {0,801}, {0,1,0}, {0,1,801},
                 {1,1,1,Integer.MAX_VALUE,Integer.MAX_VALUE}, {1,1,1,1,1,8}, {1,1,1,1,1,1}}) {
-            var bytes = java.nio.ByteBuffer.allocate(4*data.length);
-            if (data.length > 3) bytes = java.nio.ByteBuffer.allocate(4*data.length + 1);
+            var bytes = java.nio.ByteBuffer.allocate(4 * data.length + (data.length > 3 ? 1 : 0));
             for (int i=0; i<data.length; i++) {
                 if (i == 3) bytes.put((byte) 1);
                 bytes.putInt(data[i]);
@@ -315,5 +314,29 @@ class DisplayTierTest {
             assertEquals(797,call("freeMemory")[0]);
             assertEquals("z",call("get",3,1)[0]);
         }
+    }
+
+    @Test
+    void restoredSelectionKeepsUploadCostUntilTheScreenResets() throws Exception {
+        bind(TWO, TWO);
+        call("allocateBuffer", 40, 25);
+        call("setActiveBuffer", 1);
+        call("set", 1, 1, "x");
+        var args = new li.cil.oc.core.component.Arguments();
+        assertEquals(0.5, gpu.device().directCost("bitblt", args, 0));
+        call("bitblt", 0, 81, 1);
+        assertEquals(0.5, gpu.device().directCost("bitblt", args, 0), "Fully clipped transfer");
+        call("bitblt");
+        var bytes = new java.io.ByteArrayOutputStream();
+        gpu.device().writePages(new java.io.DataOutputStream(bytes));
+        call("freeAllBuffers");
+        gpu.device().readPages(caller, new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray())));
+        assertEquals(1, call("getActiveBuffer")[0]);
+        assertEquals("x", call("get", 1, 1)[0]);
+        assertEquals(0.001, gpu.device().directCost("bitblt", args, 0));
+        call("bind", id.toString(), false);
+        assertEquals(0.001, gpu.device().directCost("bitblt", args, 0));
+        call("bind", id.toString());
+        assertEquals(0.5, gpu.device().directCost("bitblt", args, 0), "Reset discards uploaded pages");
     }
 }
