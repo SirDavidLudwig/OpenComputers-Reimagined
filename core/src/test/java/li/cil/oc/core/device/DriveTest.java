@@ -30,4 +30,19 @@ class DriveTest {
         assertThrows(IllegalArgumentException.class, () -> card.invoke("writeByte", HOST, 1, 256));
         assertEquals(0, card.invoke("readByte", HOST, 1)[0]);
     }
+
+    @Test
+    void rawImagesAreFixedLengthAndOwnedByTheDrive() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> new Drive(0));
+        assertThrows(IllegalArgumentException.class, () -> new Drive(Integer.MAX_VALUE));
+        assertThrows(IllegalArgumentException.class, () -> new Drive(new byte[513]));
+        byte[] original = new byte[512];
+        original[0] = 42;
+        var drive = new Drive(original);
+        original[0] = 0;
+        drive.image()[0] = 0;
+        var card = new Component<>(Drive.TYPE, drive);
+        assertThrows(IllegalArgumentException.class, () -> card.invoke("writeSector", HOST, 1, new byte[513]));
+        assertEquals(42, card.invoke("readByte", HOST, 1)[0]);
+    }
 }

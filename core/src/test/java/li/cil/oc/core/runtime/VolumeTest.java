@@ -157,4 +157,26 @@ class VolumeTest {
         assertEquals(true, call("unmount", 1));
         assertTrue(caller.hooks.isEmpty());
     }
+
+    @Test
+    void failedCheckpointRecoveryReleasesEveryClaimWithoutChangingData() throws Exception {
+        id = UUID.fromString((String) call("format", 2, 6));
+        var h = fs("open", "file", "w");
+        assertEquals(true, fs("write", h, "contents"));
+        var data = (byte[]) raw.invoke("readSector", pc, 4)[0];
+        assertEquals("contents", new String(data, 0, 8, java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(true, fs("close", h));
+        assertNotNull(call("format", 8, 3));
+        var image = disk.image();
+        var checkpoint = new java.io.ByteArrayOutputStream();
+        manager.device().writeMounts(new java.io.DataOutputStream(checkpoint));
+        manager.device().close();
+        var bad = java.util.Arrays.copyOf(checkpoint.toByteArray(), checkpoint.size() - 1);
+        assertThrows(java.io.IOException.class, () -> manager.device().readMounts(
+                new java.io.DataInputStream(new java.io.ByteArrayInputStream(bad))));
+        assertNull(pc.device(id));
+        assertArrayEquals(image, disk.image());
+        assertEquals(id.toString(), call("mount", 2, 6));
+        assertNotNull(call("mount", 8, 3));
+    }
 }

@@ -276,6 +276,13 @@ class OpenOSTest {
             enter(pc, "lua");
             var result = enter(pc, "=require('component').drive.readSector(1):sub(1,13)");
             assertTrue(result.contains("\n\"custom format\"\n"), result);
+            // A Lua-only driver can expose a raw extent as an ordinary OpenOS file.
+            enter(pc, "f=require('filesystem'); d=require('component').drive");
+            enter(pc, "t={address='custom',exists=function(p) return p=='note' end,open=function() return 1 end}");
+            enter(pc, "t.read=function(h,n) return d.readSector(h):sub(1,n) end; t.close=function() end");
+            enter(pc, "assert(f.mount(t, '/custom'))");
+            var note = enter(pc, "h=assert(f.open('/custom/note')); print(h:read(13)); h:close()");
+            assertTrue(note.contains("\ncustom format\n"), note);
         }
         var bytes = Files.readAllBytes(file);
         assertEquals(1024 * 1024, bytes.length);

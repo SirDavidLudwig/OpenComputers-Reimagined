@@ -54,9 +54,29 @@ At `lua>`, try `6*7` and press **Ctrl+D** to return to the shell. To write a pro
 
 The first launch installs [OpenOS](core/lua/src/main/openos) from the supplied OpenComputers 1.16.5 distribution ([license](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). It includes the original shell, programs, libraries and manuals. The long listing in `ls` uses a minimum column width for Cobalt when file dates are unknown.
 
-OpenOS uses its own persistent 1 MiB drive in `standalone/run/openos/computer.bin`. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. Existing images are never reinstalled. Use `--args="--openos other-directory"` for another computer. The two modes reject each other's saves.
+OpenOS keeps its 1 MiB system disk in `standalone/run/openos/computer.bin`. A separate 1 MiB hard drive starts blank in `drive.ocdisk`. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. Use `--args="--openos other-directory"` for another computer. The two modes reject each other's saves.
 
 OpenOS runs on the installed virtual devices. Internet, redstone, user management and speaker output are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU and 1 MiB of guest RAM. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
+
+### Using the blank hard drive
+
+Run these commands at the OpenOS prompt on a fresh computer. They create a 256 KiB partition, format it, and write a file. The remaining sectors stay free.
+
+```sh
+fdisk
+fdisk init
+fdisk add 512
+mkfs 1 data
+mount data /data
+echo hello > /data/note
+cat /data/note
+```
+
+- `fdisk add COUNT [START]` uses **sectors**, each 512 bytes. Sector 1 holds the optional [OCPT table](core/lua/src/main/openos/lib/partition.lua) with eight independent slots. Omit the start to use the first suitable gap. For a single volume without a table, run `mkfs 0 data` on a blank disk instead.
+- `mkfs` formats and attaches a filesystem. OpenOS discovers OCF1 volumes again at boot. Run `mount` to see their paths or repeat `mount data /data` for the custom path. `fdisk unmount 1` releases the volume after all files are closed. Use `fdisk mount 1` to reattach it.
+- **`mkfs 1 -f` erases the selected range.** Without force, formatting requires all bytes to be zero. `fdisk delete 1 --force` removes only the table entry. It leaves the data in place.
+- Stop the host and back up the entire save directory together. The checkpoint records the disk checksum, active mounts and open handles. The host recovers interrupted replacements using a temporary pending file and refuses to pair a saved machine with a missing or mismatched drive. Checksums detect accidental damage only.
+- On the first upgrade of a pre-drive save, the host adds the four disk tools as a group if there is room and none of their paths are in use. Reboot the guest after restoring a pre-drive live session for full discovery. Use a fresh save to try the tools if the old system disk is full or customized.
 
 ### Basic Lua console
 
@@ -187,7 +207,7 @@ var machine = runtime.createMachine("lua", computerId, hardware);
 | THREE | 16 | 1.5 | 15,000 |
 | CREATIVE | 1,024 | 1.5 | 15,000 |
 
-- A machine needs a CPU and at least one RAM module. Four visible filesystems count as one component, rounded down. The machine checks its limit at startup and on every tick, including while asleep.
+- A machine needs a CPU and at least one RAM module. Each physical drive or independent filesystem costs one quarter of a component, rounded down after summing. The storage service and mounted views share the drive’s allocation. The machine checks its limit at startup and on every tick, including while asleep.
 - The shared direct-call budget is the average of the CPU and every RAM module's budget, following OpenComputers 1.16.5. Modules of 192 or 256 KiB contribute 0.5 each, 384 or 512 KiB contribute 1 each, and 768 or 1,024 KiB contribute 1.5 each. A direct call costs one divided by its callback limit. A call that exceeds the remaining budget waits for a host call.
 - A filesystem open costs 1/4 of a budget and a read costs 1/15. GPU rates follow the installed card even on a lower-tier screen. For tiers one through three the rates per unit budget are 64/128/256 text writes, 16/32/64 copies, 32/64/128 fills or color changes and 2/8/16 palette updates.
 - Run `lshw -s -p` in OpenOS to see the CPU model and the original mod’s nominal clock rating. The rates in the table above are specific to this rewrite. `os.clock()` measures virtual CPU seconds. `computer.uptime()` includes time asleep.
@@ -271,6 +291,26 @@ Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a fac
 - The EEPROM holds 4096 firmware bytes and 256 data bytes. `makeReadonly` checks the legacy CRC32 and permanently locks firmware and label. Boot data stays writable. No power costs or programming delays are simulated.
 - The in-memory disk charges 512 bytes per file or directory plus file contents. It uses slash paths, 16 numeric handles per caller and reads of up to 2048 bytes. Directory listings are sorted, with a trailing slash on directories. Removing a tree with open handles or replacing a destination by rename is refused. Machines release handles on shutdown. Raw callers must close them explicitly.
 - Use `chip.snapshot()` and `disk.snapshot()` on the host thread. Store the images atomically in host storage by device ID, separately from architecture snapshots. Cold boot with `Eeprom.restore(bytes)` and `MemoryFileSystem.restore(capacity, bytes)`. For live resumes also use `disk.writeHandles` and `disk.readHandles` with the owning machine. A damaged, incompatible or oversized image throws `IOException`. Keep the previous image on failure. The CRC detects accidental corruption only.
+
+### Raw drives and filesystem drivers
+
+[Drive](core/src/main/java/li/cil/oc/core/device/Drive.java) exposes bytes and sectors. It has no partition parser. Create a blank medium with `new Drive(sectors)` or reload `new Drive(image)` from an exact multiple of 512 bytes. `drive.image()` flushes mounted data and returns a copy. The host controls when to persist it. Bind one storage service to each attached drive. Close its volume manager on shutdown and before disconnecting or replacing that drive so the filesystem nodes and write locks are released.
+
+| Lua component | Operations |
+| --- | --- |
+| `component.drive` | `getCapacity()` returns bytes. `getSectorSize()` returns 512. Both `readByte(i)` / `writeByte(i, value)` and `readSector(i)` / `writeSector(i, string)` start at 1. Short writes preserve the remaining bytes. |
+| `component.storage` | `getDrive()` identifies the backing device. `format(start, count[, label, force])` and `mount(start, count)` return a filesystem address or `nil, reason`. `volumes()` lists start, count and address. `unmount(start)` releases the range. |
+| `component.proxy(address)` | A mounted native volume supports the ordinary filesystem callbacks, including labels, directories, space accounting, file handles and seeks. |
+
+From the OpenOS Lua prompt, inspect the first block without changing it.
+
+```lua
+local d = require("component").drive; print(d.getCapacity(), d.readSector(1):sub(1, 4))
+```
+
+[VolumeManager](core/src/main/java/li/cil/oc/core/device/VolumeManager.java) accepts any contiguous range of at least two sectors. It excludes overlapping mounts and raw writes while allowing raw reads. The built-in OCF1 format reserves the first sector for the volume identity, label, size and CRC. Directory entries, names and file data consume whole sectors. The implementation packs records in path order when flushing modified volumes. It is intended for small, memory-resident disks.
+
+To build a different format, read and write an unmounted range directly from Lua. A driver can supply a table with a unique `address` and filesystem methods to `require("filesystem").mount(driver, "/custom")`. The [standalone test](standalone/src/test/java/li/cil/oc/standalone/OpenOSTest.java) reads a file through a Lua-only driver. The supplied boot script leaves unknown formats alone.
 
 ## Virtual display and input
 
