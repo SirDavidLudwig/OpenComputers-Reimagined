@@ -16,10 +16,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MachineEnergyTest {
     private final UUID id = UUID.randomUUID();
+    private final ComputerRuntimeTest.Host host = new ComputerRuntimeTest.Host();
     private int steps;
 
     private ComputerRuntime runtime(Architecture.Factory factory) {
-        return ComputerRuntime.builder(new ComputerRuntimeTest.Host()).architecture("test", factory).build();
+        return ComputerRuntime.builder(host).architecture("test", factory).build();
     }
 
     @Test
@@ -156,6 +157,7 @@ class MachineEnergyTest {
             assertEquals(4.25, a.energy());
             assertEquals(4.5, b.energy());
             a.stop();
+            host.tick++;
             b.tick();
             assertEquals(4.2, b.energy());
             b.node().disconnect(panel);
@@ -212,6 +214,35 @@ class MachineEnergyTest {
             assertThrows(IOException.class, () -> pc.restore(image));
             assertEquals(23, pc.maxEnergy());
             assertEquals(2, pc.energy());
+        }
+    }
+
+    @Test
+    void sharedScreenIsBilledOnceEvenIfTheOwnerShutsDownDuringTheTick() {
+        var runtime = runtime(ctx -> () -> ctx.address().getLeastSignificantBits() == 1
+                ? new ExecutionResult.Shutdown(false) : new Sleep(0));
+        var panel = runtime.network().addNode(Visibility.NETWORK);
+        Component.PowerConsumer display = caller -> assertTrue(caller.consumeEnergy(0.25));
+        panel.attach(new Component<>(new ComponentType<>("screen", Map.of()), display), Visibility.NEIGHBORS);
+        try (var a = runtime.createMachine("test", new UUID(0, 1));
+             var b = runtime.createMachine("test", new UUID(0, 2))) {
+            for (var pc : new Machine[]{a, b}) {
+                pc.node().connect(panel);
+                pc.power().configure(5, 5, false);
+                assertTrue(pc.start());
+            }
+            a.tick();
+            assertEquals(STOPPED, a.state());
+            b.tick();
+            assertEquals(4.25, a.energy());
+            assertEquals(4.5, b.energy());
+            host.tick++;
+            assertTrue(a.start());
+            assertTrue(a.consumeEnergy(4));
+            b.tick();
+            a.tick();
+            assertEquals(CRASHED, a.state());
+            assertEquals(3.75, b.energy());
         }
     }
 }

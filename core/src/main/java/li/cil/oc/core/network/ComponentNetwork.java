@@ -86,6 +86,8 @@ public final class ComponentNetwork {
         private Component<?> component;
         private Visibility visibility = Visibility.NONE;
         private Map<UUID, String> visible = Map.of();
+        private UUID powerSource;
+        private long poweredAt;
 
         private Node(UUID address, Visibility reachability, CallContext caller) {
             this.address = Objects.requireNonNull(address);
@@ -242,9 +244,12 @@ public final class ComponentNetwork {
         }
 
         /** A shared device draws from the lowest-address active computer that can see it. */
-        public void powerComponents(Predicate<CallContext> active) {
+        public void powerComponents(long tick, Predicate<CallContext> active) {
             for (var id : components().keySet()) {
-                if (!(device(id) instanceof Component.PowerConsumer consumer)) continue;
+                var device = nodes.get(id);
+                if (!(device.component.device() instanceof Component.PowerConsumer consumer)) continue;
+                // A previous owner may have shut down between host calls in this frame.
+                if (device.poweredAt == tick && device.powerSource != null && !address.equals(device.powerSource)) continue;
                 boolean owner = true;
                 for (var peer : nodes.values()) {
                     if (peer.address.compareTo(address) < 0 && peer.caller != null &&
@@ -253,7 +258,11 @@ public final class ComponentNetwork {
                         break;
                     }
                 }
-                if (owner) consumer.updatePower(caller);
+                if (owner) {
+                    device.poweredAt = tick;
+                    device.powerSource = address;
+                    consumer.updatePower(caller);
+                }
             }
         }
 

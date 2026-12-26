@@ -124,6 +124,18 @@ public final class Machine implements CallContext, AutoCloseable {
         }
     }
 
+    private boolean sleeping() {
+        return state == State.SLEEPING && delay > 1 && !context.hasSignals();
+    }
+
+    private double tickCost(boolean sleeping) {
+        return sleeping && context.pauseTicks() <= 1 ? SLEEP_COST : RUN_COST;
+    }
+
+    private static boolean canPowerDevices(CallContext caller) {
+        return caller instanceof Machine pc && pc.engine != null && pc.energy() >= pc.tickCost(pc.sleeping());
+    }
+
     /** Advance at most one engine slice or one deferred host call. */
     public void tick() {
         if (busy || engine == null) return;
@@ -132,12 +144,14 @@ public final class Machine implements CallContext, AutoCloseable {
         busy = true;
         try {
             checkComponents();
+            boolean sleeping = sleeping();
+            if (!consumeEnergy(tickCost(sleeping))) throw new IllegalStateException("not enough energy");
             context.advanceClock();
-            boolean sleeping = state == State.SLEEPING && --delay > 0 && !context.hasSignals();
-            double cost = sleeping && context.pauseTicks() == 0 ? SLEEP_COST : RUN_COST;
-            if (!consumeEnergy(cost)) throw new IllegalStateException("not enough energy");
-            node.powerComponents(caller -> caller instanceof Machine machine && machine.engine != null);
-            if (sleeping) return;
+            node.powerComponents(host.worldTime(), Machine::canPowerDevices);
+            if (sleeping) {
+                delay--;
+                return;
+            }
             state = State.RUNNING;
             if (context.pauseTicks() > 0) return;
             context.beginTick(pending != null);
