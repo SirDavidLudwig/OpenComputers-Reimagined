@@ -3,7 +3,7 @@
 local find, match, gsub, sub = string.find, string.match, string.gsub, string.sub
 local pack, unpack, concat = table.pack, table.unpack, table.concat
 local type, tostring, tonumber, error = type, tostring, tonumber, error
-local floor, max = math.floor, math.max
+local floor, max, huge, tointeger = math.floor, math.max, math.huge, math.tointeger
 local reserve = computer.reserve
 
 local function stringArg(v)
@@ -15,7 +15,8 @@ end
 local function integer(v, default)
   if v == nil then return default end
   local n = tonumber(v)
-  if not n or n ~= floor(n) then error("integer expected", 3) end
+  if tointeger then n = tointeger(v) end
+  if not n or n == huge or n == -huge or n ~= floor(n) then error("integer expected", 3) end
   return n
 end
 
@@ -53,8 +54,19 @@ local function item(p, k)
   return {test = "^" .. atom, op = op, next = last + 1 + #op}
 end
 
+-- Compare in chunks so a near miss cannot copy a large string on every retry.
+local function equalAt(s, pos, value, first, last)
+  if pos + last - first > #s then return false end
+  for i = first, last, 256 do
+    local width = last-i < 255 and last-i or 255
+    if sub(s, pos, pos+width) ~= sub(value, i, i+width) then return false end
+    pos = pos+256
+  end
+  return true
+end
+
 local function search(s, p, init, anchored)
-  local items, starts, parents, caps = {}, {}, {}, {}
+  local items, starts, parents, ends = {}, {}, {}, {}
   local function attempt(i, k, n, open, depth)
     if depth > 200 then error("pattern too complex") end
     while k <= #p do
@@ -63,14 +75,14 @@ local function search(s, p, init, anchored)
         n = n + 1
         if n > 32 then error("too many captures") end
         if nextChar == ")" then
-          caps[n], k = i, k+2
+          starts[n], ends[n], k = i, false, k+2
         else
-          starts[n], parents[n], caps[n] = i, open, nil
+          starts[n], parents[n], ends[n] = i, open, nil
           open, k = n, k+1
         end
       elseif c == ")" then
         if not open then error("invalid pattern capture") end
-        caps[open] = sub(s, starts[open], i-1)
+        ends[open] = i-1
         open, k = parents[open], k+1
       elseif c == "$" and k == #p then
         if i <= #s then return end
@@ -97,10 +109,9 @@ local function search(s, p, init, anchored)
         k = last+1
       elseif c == "%" and tonumber(nextChar) then
         local index = tonumber(nextChar)
-        if index > n or not caps[index] then error("invalid capture index %" .. nextChar) end
-        local value = caps[index]
-        if type(value) ~= "string" or sub(s, i, i+#value-1) ~= value then return end
-        i, k = i+#value, k+2
+        if index > n or ends[index] == nil then error("invalid capture index %" .. nextChar) end
+        if not ends[index] or not equalAt(s, i, s, starts[index], ends[index]) then return end
+        i, k = i + ends[index] - starts[index] + 1, k+2
       else
         local a = items[k]
         if not a then a = item(p, k); items[k] = a end
@@ -134,28 +145,35 @@ local function search(s, p, init, anchored)
   end
   for i = init, anchored and init or #s+1 do
     local stop, n = attempt(i, 1, 0, nil, 0)
-    if stop then return i, stop, unpack(caps, 1, n) end
+    if stop then
+      for j = 1, n do
+        if ends[j] then starts[j] = sub(s, starts[j], ends[j]) end
+      end
+      return i, stop, unpack(starts, 1, n)
+    end
   end
   return nil
 end
 
-local function lookup(s, p, init, plain)
+local function lookup(s, p, init, plain, patternOnly)
+  -- Only find treats a lone closing parenthesis as literal text.
+  local unmatched = patternOnly and find(p, ")", 1, true) and not find(p, "(", 1, true)
+  if not unmatched and small(s, p) then return find(s, p, init, plain) end
   local pos = integer(init, 1)
   if pos < 0 then pos = #s + pos + 1 end
   if pos > #s+1 then return nil end
   pos = max(pos, 1)
-  if plain or not find(p, "[%^$(*+?.%%[%-]") then
+  if plain or (not unmatched and not find(p, "[%^$(*+?.%%[%-]")) then
     if #p <= 64 or #p * #s <= 65536 then return find(s, p, pos, true) end
     local prefix = sub(p, 1, 64)
     while pos <= #s-#p+1 do
       pos = find(s, prefix, pos, true)
       if not pos then break end
-      if sub(s, pos, pos+#p-1) == p then return pos, pos+#p-1 end
+      if equalAt(s, pos+64, p, 65, #p) then return pos, pos+#p-1 end
       pos = pos+1
     end
     return nil
   end
-  if small(s, p) then return find(s, p, pos) end
   local anchored = sub(p, 1, 1) == "^"
   return search(s, anchored and sub(p, 2) or p, pos, anchored)
 end
@@ -173,7 +191,7 @@ end
 function string.match(s, p, init)
   s, p = stringArg(s), stringArg(p)
   if small(s, p) then return match(s, p, init) end
-  return captures(s, pack(lookup(s, p, init)))
+  return captures(s, pack(lookup(s, p, init, false, true)))
 end
 
 -- A Lua iterator also keeps its cursor serializable by Eris.
@@ -183,7 +201,7 @@ function string.gmatch(s, p)
   local pos, last = 1
   return function()
     while pos <= #s+1 do
-      local m = pack(lookup(s, p, pos))
+      local m = pack(lookup(s, p, pos, false, true))
       if not m[1] then return end
       if m[2] ~= last then
         last, pos = m[2], m[2]+1
@@ -200,7 +218,7 @@ function string.gsub(s, p, replacement, limit)
   local kind = type(replacement)
   if kind == "number" then replacement, kind = tostring(replacement), "string" end
   if kind ~= "function" and kind ~= "table" and kind ~= "string" then error("invalid replacement value") end
-  if small(s, p) or (#p == 1 and kind == "string" and #replacement <= 64) then
+  if small(s, p) then
     return gsub(s, p, replacement, limit)
   end
   limit = integer(limit, #s+1)
@@ -211,6 +229,16 @@ function string.gsub(s, p, replacement, limit)
     value = stringArg(value)
     size = size + #value
     if value ~= "" then parts[#parts+1] = value end
+  end
+  -- Single-byte substitutions can run in bounded blocks without splitting
+  -- a match. Avoid allocating one result table per input byte.
+  if #p == 1 and not anchored and p ~= "$" and kind == "string" and #replacement <= 64 then
+    while pos <= #s and count < limit do
+      local chunk, n = gsub(sub(s, pos, pos+255), p, replacement, limit-count)
+      add(chunk)
+      count, pos = count+n, pos+256
+    end
+    copied = pos
   end
   while count < limit and pos <= #s+1 do
     local m = pack(search(s, p, pos, anchored))

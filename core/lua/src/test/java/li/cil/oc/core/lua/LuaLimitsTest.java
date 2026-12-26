@@ -359,6 +359,87 @@ class LuaLimitsTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void largeLiteralCandidatesPayForRepeatedPrefixComparisons(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
+        runtime = runtime(new ComputerConfig(1, 256, 2));
+        try (var pc = boot(new MachineHardware(ONE, K1024), """
+                local text = ("a"):rep(20100)
+                local needle = ("a"):rep(19999) .. "z"
+                assert(not text:find(needle, 1, true))
+                """)) {
+            run(pc, 14);
+            assertEquals(CRASHED, pc.state());
+            assertTrue(pc.lastError().getMessage().contains("too long without yielding"), pc.lastError().toString());
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void guardedPatternBoundariesAndInvalidCaptures(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
+        try (var pc = boot(new MachineHardware(TWO, K512), """
+                local s = ("."):rep(512)..")"
+                assert(s:find(")") == 513 and s:find(")",1,true) == 513)
+                assert(not pcall(string.match, s, ")"))
+                assert(not pcall(string.match, s, "%f"))
+                if math.tointeger then
+                  assert(not pcall(string.find, s, ".", math.huge))
+                  assert(not pcall(string.gsub, s, "%s+", "", math.huge))
+                end
+                assert(not pcall(string.match, s, "%b("))
+                local t = ("a"):rep(1500)
+                local i,j = (t.."xyz"):find(t.."xyz", 1, true)
+                assert(i==1 and j==1503)
+                assert((t..t):match("^(a+)%1$") == t)
+                assert(s:find("", #s+1) == #s+1)
+                """)) {
+            stopped(pc, 100);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void simpleLargeSubstitutionIsSlicedWithoutAResultTablePerByte(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
+        try (var pc = boot(new MachineHardware(ONE, K1024), """
+                local s = ("x"):rep(450000)
+                local out, count = s:gsub(".", "")
+                assert(out == "" and count == #s)
+                local t = ("x"):rep(777)
+                out, count = t:gsub("x", "%1!", 514)
+                assert(out == ("x!"):rep(514)..t:sub(515) and count == 514)
+                assert(t:gsub("$","!") == t.."!")
+                """)) {
+            run(pc, 2);
+            assertEquals(RUNNING, pc.state());
+            stopped(pc, 50);
+        }
+    }
+
+    @Test
+    void savedIteratorAndReplacementCallbackContinueInsideGuardedPatterns() throws Exception {
+        nativeEngine = true;
+        try (var pc = boot(MachineHardware.DEFAULT, """
+                local words = ((" "):rep(512).."ab cd"):gmatch("(%a+)")
+                assert(words() == "ab")
+                local s = (" "):rep(512) .. "ab"
+                local out = s:gsub("%a+", function(word)
+                  computer.pullSignal(1)
+                  return word .. words()
+                end)
+                assert(out == s .. "cd" and words() == nil)
+                """)) {
+            for (int i=0; i<20 && pc.state()==RUNNING; i++) pc.tick();
+            assertEquals(SLEEPING, pc.state(), () -> String.valueOf(pc.lastError()));
+            var image = pc.snapshot();
+            pc.stop();
+            pc.restore(image);
+            stopped(pc, 40);
+        }
+    }
+
     @Test
     void guestFinalizersCannotRunOutsideHooksDuringCollectionOrCheckpoint() throws Exception {
         nativeEngine = true;
@@ -416,6 +497,7 @@ class LuaLimitsTest {
                 assert(not pcall(table.move, t, math.mininteger, math.maxinteger, 0))
                 assert(not pcall(table.insert, copy, 0, "oops"))
                 assert(not pcall(table.remove, copy, 0))
+                assert(table.remove(copy, #copy+1) == nil and copy[600] == 600)
                 table.sort(copy, function(a,b) return a>b end)
                 assert(copy[1] == 600 and copy[600] == 1)
                 assert(string.rep("", 10000, "") == "" and string.rep("", 3, "-") == "--")

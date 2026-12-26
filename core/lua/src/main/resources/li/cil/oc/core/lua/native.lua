@@ -154,8 +154,8 @@ do
     pos = integer(pos)
     if not n or not pos or (pos ~= n and (pos < 1 or pos-1 > n)) then raise("position out of bounds", 2) end
     local value = t[pos]
-    if pos < n then shift(t, pos+1, n, pos) end
-    t[n] = nil
+    if pos < n then shift(t, pos+1, n, pos); pos = n end
+    t[pos] = nil
     return value
   end)
   local function less(a, b) return a < b end
