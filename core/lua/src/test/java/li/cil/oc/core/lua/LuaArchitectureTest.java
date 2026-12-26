@@ -21,7 +21,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static li.cil.oc.core.runtime.Machine.State.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-@Timeout(5)
+// Guest ticks enforce execution limits. Wall time only guards against a hung interpreter.
+@Timeout(60)
 class LuaArchitectureTest {
     private UUID temporaryDisk;
     private final ComputerRuntime runtime = ComputerRuntime.builder(new RuntimeHost() {

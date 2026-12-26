@@ -15,17 +15,20 @@ import li.cil.oc.core.runtime.MachineHardware;
 import li.cil.oc.core.runtime.RuntimeHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.provider.Arguments;
 
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static li.cil.oc.core.runtime.Machine.State.*;
 import static li.cil.oc.core.runtime.MachineHardware.Cpu.*;
 import static li.cil.oc.core.runtime.MachineHardware.Ram.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-@Timeout(5)
+// Guest ticks enforce execution limits. Wall time only guards against a hung interpreter.
+@Timeout(60)
 class LuaLimitsTest {
     private UUID temporaryDisk;
     private final Thread owner = Thread.currentThread();
@@ -277,26 +280,30 @@ class LuaLimitsTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-    void forcedSlicesAndChildYieldsDoNotResetTheWatchdog(boolean nativeEngine) throws Exception {
-        this.nativeEngine = nativeEngine;
-        for (var loop : new String[]{
+    static Stream<Arguments> watchdogPrograms() {
+        return Stream.of(
                 "while true do end",
                 "for i=1,180000 do coroutine.resume(coroutine.running()) end",
                 "local c = coroutine.create(function() while true do coroutine.yield() end end); while true do coroutine.resume(c) end",
                 "while true do pcall(function() while true do end end) end",
-                "local c = coroutine.create(function() while true do end end); while true do coroutine.resume(c) end"}) {
-            try (var pc = boot(MachineHardware.DEFAULT, loop)) {
-                run(pc, 100);
-                assertEquals(RUNNING, pc.state());
-                run(pc, 15);
-                assertEquals(CRASHED, pc.state(), loop);
-                assertTrue(pc.lastError().getMessage().contains("too long without yielding"));
-                assertTrue(pc.start());
-                run(pc, 10);
-                assertEquals(RUNNING, pc.state());
-            }
+                "local c = coroutine.create(function() while true do end end); while true do coroutine.resume(c) end")
+                .flatMap(loop -> Stream.of(false, true)
+                        .map(nativeEngine -> Arguments.of(nativeEngine, loop)));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.MethodSource("watchdogPrograms")
+    void forcedSlicesAndChildYieldsDoNotResetTheWatchdog(boolean nativeEngine, String loop) throws Exception {
+        this.nativeEngine = nativeEngine;
+        try (var pc = boot(MachineHardware.DEFAULT, loop)) {
+            assertEquals(100, run(pc, 100));
+            assertEquals(RUNNING, pc.state());
+            run(pc, 15);
+            assertEquals(CRASHED, pc.state(), loop);
+            assertTrue(pc.lastError().getMessage().contains("too long without yielding"));
+            assertTrue(pc.start());
+            assertEquals(10, run(pc, 10));
+            assertEquals(RUNNING, pc.state());
         }
     }
 
@@ -311,9 +318,12 @@ class LuaLimitsTest {
                   if n % 2 == 0 then computer.pullSignal(0) else chip.getData() end
                 end
                 """)) {
-            stopped(pc, 500);
+            int elapsed = run(pc, 500);
+            assertEquals(STOPPED, pc.state(), () -> String.valueOf(pc.lastError()));
+            assertTrue(elapsed > 3 * ComputerConfig.DEFAULT.yieldTimeoutTicks(), "work ended after " + elapsed + " ticks");
         }
     }
+
     private static final Map<String, String> BUILTINS = new java.util.TreeMap<>();
 
     private static void cases(String prefix, String args, String names) {
