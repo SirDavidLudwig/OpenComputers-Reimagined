@@ -1,11 +1,16 @@
 package li.cil.oc.core.runtime;
 
+import li.cil.oc.core.network.ComponentNetwork;
+
 import java.io.IOException;
 import java.util.Optional;
 import java.util.UUID;
 
 /** A world or standalone host owns the clock and storage namespace for its runtime. */
 public interface RuntimeHost {
+    /** Return a shared graph for machines on the same host thread, or an isolated graph by default. */
+    default ComponentNetwork componentNetwork() { return new ComponentNetwork(); }
+
     /** Monotonic CPU clock, sampled on the host thread. */
     default long nanoTime() { return System.nanoTime(); }
 

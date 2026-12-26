@@ -1,6 +1,7 @@
 package li.cil.oc.core.runtime;
 
 import li.cil.oc.core.component.Component;
+import li.cil.oc.core.device.Keyboard;
 import li.cil.oc.core.device.WiredModem;
 import li.cil.oc.core.network.ComponentNetwork;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,42 @@ import static org.junit.jupiter.api.Assertions.*;
 class WiredModemTest {
     private final ComputerRuntime runtime = ComputerRuntime.builder(new ComputerRuntimeTest.Host())
             .architecture("test", context -> () -> new ExecutionResult.Sleep(0)).build();
+
+    @Test
+    void separateHostsCanJoinOneGraphAndEnforceTheirOwnCpuLimits() {
+        var network = new ComponentNetwork();
+        class Host extends ComputerRuntimeTest.Host {
+            @Override public ComponentNetwork componentNetwork() { return network; }
+        }
+        var a = ComputerRuntime.builder(new Host()).architecture("a", c -> () -> new ExecutionResult.Sleep(20)).build();
+        var b = ComputerRuntime.builder(new Host()).architecture("b", c -> () -> new ExecutionResult.Sleep(20)).build();
+        var cable = network.addNode(NONE);
+        try (var low = a.createMachine("a", UUID.randomUUID(), new MachineHardware(MachineHardware.Cpu.ONE, MachineHardware.Ram.K512));
+             var high = b.createMachine("b", UUID.randomUUID())) {
+            assertSame(network, a.network());
+            low.node().connect(cable);
+            high.node().connect(cable);
+            for (int i = 0; i < 8; i++) {
+                var port = network.addNode(NETWORK);
+                port.attach(new Component<>(Keyboard.TYPE, new Keyboard(port)), NETWORK);
+                cable.connect(port);
+            }
+            assertEquals(8, low.node().components().size());
+            assertTrue(low.start());
+            assertTrue(high.start());
+            var extra = network.addNode(NETWORK);
+            extra.attach(new Component<>(Keyboard.TYPE, new Keyboard(extra)), NETWORK);
+            cable.connect(extra);
+            low.tick();
+            high.tick();
+            assertEquals("too many components", low.lastError().getMessage());
+            assertNull(high.lastError());
+            assertEquals(9, high.node().components().size());
+            cable.remove();
+            assertTrue(high.node().components().isEmpty());
+            assertTrue(low.start());
+        }
+    }
 
     private final class Station {
         final Machine machine = runtime.createMachine("test", UUID.randomUUID());

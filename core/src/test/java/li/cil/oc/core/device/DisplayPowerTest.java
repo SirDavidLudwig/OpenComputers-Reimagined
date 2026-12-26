@@ -40,6 +40,19 @@ class DisplayPowerTest {
         assertEquals(true, call("bind", id.toString())[0]);
     }
 
+    @Test void sharingAPanelSerializesDrawingAndTheEnergyDecisionWithFrameSnapshots() throws Exception {
+        var worker = new CallContext() {
+            public Object device(UUID address) { return screen; }
+            public boolean signal(String name, Object... args) { return false; }
+            public boolean consumeEnergy(double amount) {
+                assertTrue(Thread.holdsLock(screen), "A second GPU could resize the screen during a draw");
+                return true;
+            }
+        };
+        gpu.invoke("set", worker, 1, 1, "shared");
+        assertEquals("shared", screen.line(1).strip());
+    }
+
     private Object[] call(String name, Object... args) throws Exception {
         return gpu.invoke(name, caller, args);
     }

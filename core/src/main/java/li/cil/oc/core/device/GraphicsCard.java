@@ -201,15 +201,17 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
         int src = optional(args, 5, active);
         var source = page(caller, src);
         if (source == null) return missing(src);
-        int x = optional(args, 6, 1);
-        int y = optional(args, 7, 1);
-        long dx = (long) optional(args, 1, 1) - x;
-        long dy = (long) optional(args, 2, 1) - y;
-        var area = target.clip(source, x, y, optional(args, 3, target.width), optional(args, 4, target.height), dx, dy);
-        return draw(caller, dst, area, 0.25 / 15, () -> {
-            target.copy(source, area, dx, dy);
-            if (src != 0 && dst == 0) source.dirty = false;
-        });
+        synchronized (dst == 0 ? target : source) {
+            int x = optional(args, 6, 1);
+            int y = optional(args, 7, 1);
+            long dx = (long) optional(args, 1, 1) - x;
+            long dy = (long) optional(args, 2, 1) - y;
+            var area = target.clip(source, x, y, optional(args, 3, target.width), optional(args, 4, target.height), dx, dy);
+            return draw(caller, dst, area, 0.25 / 15, () -> {
+                target.copy(source, area, dx, dy);
+                if (src != 0 && dst == 0) source.dirty = false;
+            });
+        }
     }
 
     private Object[] free(int index) {
@@ -278,24 +280,28 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
         var s = screen(caller);
         if (s == null) return unbound();
         if (!supports(w, h)) throw new IllegalArgumentException("unsupported resolution");
-        boolean changed = viewport ? s.viewport(w, h) : s.resize(w, h);
-        if (changed) caller.emitFrom(address, "screen_resized", w, h);
-        return new Object[]{changed};
+        synchronized (s) {
+            boolean changed = viewport ? s.viewport(w, h) : s.resize(w, h);
+            if (changed) caller.emitFrom(address, "screen_resized", w, h);
+            return new Object[]{changed};
+        }
     }
 
     private Object[] bind(CallContext caller, String id, boolean reset) {
         var target = UUID.fromString(id);
         if (!(caller.device(target) instanceof TextScreen s)) return new Object[]{null, "no such screen"};
-        boolean resized = (reset || !supports(s.width, s.height)) && s.resize(width(s), height(s));
-        if (reset || s.depth() > depth(s)) s.setDepth(depth(s));
-        if (reset) {
-            s.foreground = 0xffffff;
-            s.background = 0;
+        synchronized (s) {
+            boolean resized = (reset || !supports(s.width, s.height)) && s.resize(width(s), height(s));
+            if (reset || s.depth() > depth(s)) s.setDepth(depth(s));
+            if (reset) {
+                s.foreground = 0xffffff;
+                s.background = 0;
+            }
+            if (reset || !target.equals(address)) pages.values().forEach(page -> page.dirty = true);
+            address = target;
+            if (resized) caller.emitFrom(address, "screen_resized", s.width, s.height);
+            return new Object[]{true};
         }
-        if (reset || !target.equals(address)) pages.values().forEach(page -> page.dirty = true);
-        address = target;
-        if (resized) caller.emitFrom(address, "screen_resized", s.width, s.height);
-        return new Object[]{true};
     }
 
     @Override public void stopped(CallContext caller, String error) {
@@ -314,9 +320,11 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
 
     private TextScreen screen(CallContext caller) {
         if (address == null || !(caller.device(address) instanceof TextScreen s)) return null;
-        // A different card can switch this screen to a mode the bound card cannot drive.
-        if (!supports(s.width, s.height) || s.depth() > depth(s)) return null;
-        return s;
+        synchronized (s) {
+            // A different card can switch this screen to a mode the bound card cannot drive.
+            if (!supports(s.width, s.height) || s.depth() > depth(s)) return null;
+            return s;
+        }
     }
 
     private static Object[] unbound() { return new Object[]{null, "no screen"}; }
@@ -346,7 +354,10 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
     private static Callback.Handler<GraphicsCard> onPage(Operation op) {
         return (gpu, caller, args) -> {
             var screen = gpu.page(caller, gpu.active);
-            return screen == null ? unbound() : op.apply(gpu, screen, caller, args);
+            if (screen == null) return unbound();
+            synchronized (screen) {
+                return op.apply(gpu, screen, caller, args);
+            }
         };
     }
 

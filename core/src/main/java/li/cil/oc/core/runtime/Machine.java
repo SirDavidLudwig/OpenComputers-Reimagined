@@ -209,7 +209,7 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     /**
-     * Opt an isolated machine network into worker execution. The owner executor must post
+     * Opt this machine into worker execution. Shared devices must serialize their own access. The owner executor must post
      * back to the host thread. Join before reading or changing devices on that thread.
      */
     public void runAsync(Executor workers, Executor owner, Runnable onUpdate) {

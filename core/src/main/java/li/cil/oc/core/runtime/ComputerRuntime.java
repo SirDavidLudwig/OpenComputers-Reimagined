@@ -15,7 +15,7 @@ import java.util.UUID;
 
 /** Runtime-local wiring with immutable host configuration and factories. */
 public final class ComputerRuntime {
-    private final ComponentNetwork network = new ComponentNetwork();
+    private final ComponentNetwork network;
     private final RuntimeHost host;
     private final ComputerConfig config;
     private final ComponentRegistry components;
@@ -23,6 +23,7 @@ public final class ComputerRuntime {
 
     private ComputerRuntime(Builder builder) {
         host = builder.host;
+        network = Objects.requireNonNull(host.componentNetwork());
         config = builder.config;
         components = builder.components;
         architectures = Collections.unmodifiableSequencedMap(new LinkedHashMap<>(builder.architectures));

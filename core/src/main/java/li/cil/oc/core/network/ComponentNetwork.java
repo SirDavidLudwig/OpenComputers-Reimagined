@@ -19,11 +19,13 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 
-/** A host-thread graph containing all wired networks in one runtime. */
+/** Topology changes run on one host thread. Workers read published discovery snapshots. */
 public final class ComponentNetwork {
     private final Map<UUID, Node> nodes = new HashMap<>();
     private final ArrayDeque<Runnable> signals = new ArrayDeque<>();
     private boolean dispatching;
+
+    public boolean contains(UUID address) { return nodes.containsKey(address); }
 
     public Node addNode(Visibility reachability) {
         return addNode(UUID.randomUUID(), reachability);
@@ -51,8 +53,11 @@ public final class ComponentNetwork {
         while (!pending.isEmpty()) {
             var group = pending.getFirst().connected();
             pending.removeAll(group);
-            for (Node node : group) {
-                if (node.caller != null) node.discover(group);
+            var computers = group.stream().filter(n -> n.caller != null).toList();
+            for (var node : computers) node.discover(group);
+            for (var node : group) {
+                if (node.component != null) node.observers = node.visibility == Visibility.NETWORK ? computers :
+                        computers.stream().filter(pc -> pc.view.devices.containsKey(node.address)).toList();
             }
         }
         dispatchSignals();
@@ -86,7 +91,10 @@ public final class ComponentNetwork {
         private final Set<Node> neighbors = new LinkedHashSet<>();
         private Component<?> component;
         private Visibility visibility = Visibility.NONE;
-        private Map<UUID, String> visible = Map.of();
+        private record View(Map<UUID, String> names, Map<UUID, Node> devices) {}
+        private volatile View view = new View(Map.of(), Map.of());
+        private volatile List<Node> observers = List.of();
+        private volatile boolean removed;
         private UUID powerSource;
         private long poweredAt;
 
@@ -101,7 +109,7 @@ public final class ComponentNetwork {
         }
 
         private void checkActive() {
-            if (nodes.get(address) != this) throw new IllegalStateException("Removed node: " + address);
+            if (removed) throw new IllegalStateException("Removed node: " + address);
         }
 
         private void checkPeer(Node other) {
@@ -171,7 +179,9 @@ public final class ComponentNetwork {
             for (Node other : neighbors) other.neighbors.remove(this);
             List<Node> affected = isPassiveLeaf() ? List.of() : List.copyOf(neighbors);
             neighbors.clear();
-            visible = Map.of();
+            removed = true;
+            observers = List.of();
+            view = new View(Map.of(), Map.of());
             refresh(affected);
         }
 
@@ -238,15 +248,17 @@ public final class ComponentNetwork {
 
         private void discover(Set<Node> group) {
             var next = new LinkedHashMap<UUID, String>();
+            var devices = new HashMap<UUID, Node>();
             for (Node target : group) {
                 if (target.component == null) continue;
                 if (target == this || target.visibility == Visibility.NETWORK ||
                         (target.visibility == Visibility.NEIGHBORS && neighbors.contains(target))) {
                     next.put(target.address, target.component.type().name());
+                    devices.put(target.address, target);
                 }
             }
-            var previous = visible;
-            visible = Collections.unmodifiableMap(next);
+            var previous = view.names;
+            view = new View(Collections.unmodifiableMap(next), devices);
             previous.forEach((id, name) -> {
                 if (!next.containsKey(id)) enqueue("component_removed", id, name);
             });
@@ -263,24 +275,33 @@ public final class ComponentNetwork {
 
         public Map<UUID, String> components() {
             checkActive();
-            return visible;
+            return view.names;
         }
 
-        private Component<?> resolve(UUID address) {
-            if (!components().containsKey(address)) throw new NoSuchElementException("No such component: " + address);
-            return nodes.get(address).component;
+        private Node resolve(UUID address) {
+            checkActive();
+            var target = view.devices.get(address);
+            if (target == null) throw new NoSuchElementException("No such component: " + address);
+            return target;
+        }
+
+        /** Connected computers that can actually see this device. */
+        public List<CallContext> observers() {
+            return observers.stream().map(peer -> peer.caller).toList();
         }
 
         /** Resolve a device for another trusted component, rechecking visibility on every call. */
         public Object device(UUID address) {
-            return components().containsKey(address) ? nodes.get(address).component.device() : null;
+            checkActive();
+            var target = view.devices.get(address);
+            return target == null ? null : target.component.device();
         }
 
         /** Only directly attached components receive the computer's stop notification. */
         public List<Component.StopListener> stopListeners() {
             var listeners = new ArrayList<Component.StopListener>();
             for (var peer : neighbors) {
-                if (visible.containsKey(peer.address) && peer.component.device() instanceof Component.StopListener listener)
+                if (view.devices.containsKey(peer.address) && peer.component.device() instanceof Component.StopListener listener)
                     listeners.add(listener);
             }
             return listeners;
@@ -294,9 +315,8 @@ public final class ComponentNetwork {
                 // A previous owner may have shut down between host calls in this frame.
                 if (device.poweredAt == tick && device.powerSource != null && !address.equals(device.powerSource)) continue;
                 boolean owner = true;
-                for (var peer : nodes.values()) {
-                    if (peer.address.compareTo(address) < 0 && peer.caller != null &&
-                            peer.visible.containsKey(id) && active.test(peer.caller)) {
+                for (var peer : device.observers) {
+                    if (peer.address.compareTo(address) < 0 && active.test(peer.caller)) {
                         owner = false;
                         break;
                     }
@@ -310,8 +330,12 @@ public final class ComponentNetwork {
         }
 
         public void emitFrom(UUID source, String name, Object... args) {
-            resolve(source);
-            nodes.get(source).emit(name, args);
+            // A direct GPU callback may run on a worker. Do not walk wires or edit the host signal queue.
+            var device = resolve(source);
+            var event = device.event(args);
+            for (var peer : device.observers) {
+                if (peer.view.devices.get(source) == device) peer.caller.signal(name, event.clone());
+            }
         }
 
         /** Deliver an event with this device's address prepended to its arguments. */
@@ -323,14 +347,18 @@ public final class ComponentNetwork {
             dispatchSignals();
         }
 
-        private void enqueueEvent(String name, Object[] args) {
+        private Object[] event(Object[] args) {
             Object[] event = new Object[args.length + 1];
             event[0] = address.toString();
             System.arraycopy(args, 0, event, 1, args.length);
-            for (var target : connected()) {
-                if (!target.visible.containsKey(address)) continue;
+            return event;
+        }
+
+        private void enqueueEvent(String name, Object[] args) {
+            var event = event(args);
+            for (var target : observers) {
                 signals.add(() -> {
-                    if (nodes.get(address) == this && target.visible.containsKey(address)) {
+                    if (nodes.get(address) == this && target.view.devices.get(address) == this) {
                         target.caller.signal(name, event.clone());
                     }
                 });
@@ -338,11 +366,11 @@ public final class ComponentNetwork {
         }
 
         public ComponentType<?> type(UUID address) {
-            return resolve(address).type();
+            return resolve(address).component.type();
         }
 
         public Object[] invoke(UUID address, String method, Object... args) throws Exception {
-            return resolve(address).invoke(method, caller, args);
+            return resolve(address).component.invoke(method, caller, args);
         }
     }
 }

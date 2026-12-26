@@ -46,7 +46,7 @@ public final class TextScreen implements Component.PowerConsumer {
     }
 
     /** Compare on the same screen to skip unchanged frames. Zero denotes a dark panel. */
-    public long revision() { return isOn() ? revision : 0; }
+    public synchronized long revision() { return isOn() ? revision : 0; }
 
     public TextScreen(DisplayTier tier) {
         this(tier.width, tier.height, tier.depth);
@@ -75,14 +75,14 @@ public final class TextScreen implements Component.PowerConsumer {
     public int viewportHeight() { return viewportHeight; }
 
     /** Rendering needs power as well as the guest-controlled switch. */
-    public boolean isOn() { return on && powered; }
+    public synchronized boolean isOn() { return on && powered; }
 
     private double fullyLitCost() {
         return 0.05 * INTERVAL_TICKS * maxWidth * maxHeight / BASIC_CELLS;
     }
 
     @Override
-    public void updatePower(CallContext caller) {
+    public synchronized void updatePower(CallContext caller) {
         if (!on) return;
         if (dirty) {
             int lit = 0;
@@ -100,7 +100,7 @@ public final class TextScreen implements Component.PowerConsumer {
         powered = energyPerInterval == 0 || caller.consumeEnergy(energyPerInterval);
     }
 
-    private boolean power(CallContext caller, boolean value) {
+    private synchronized boolean power(CallContext caller, boolean value) {
         if (on == value) return false;
         on = value;
         if (on) {
@@ -129,9 +129,9 @@ public final class TextScreen implements Component.PowerConsumer {
         return result.toString();
     }
 
-    public boolean showingError() { return faultRevision == revision; }
+    public synchronized boolean showingError() { return faultRevision == revision; }
 
-    void stopped(int w, int h, int depth, String message) {
+    synchronized void stopped(int w, int h, int depth, String message) {
         resize(w, h);
         colors = new ScreenColors(depth);
         foreground = 0xffffff;
@@ -272,7 +272,7 @@ public final class TextScreen implements Component.PowerConsumer {
         changed();
     }
 
-    public void write(java.io.DataOutputStream out) throws java.io.IOException {
+    public synchronized void write(java.io.DataOutputStream out) throws java.io.IOException {
         // Older images start with a positive width and always show the whole screen.
         if (viewportWidth != width || viewportHeight != height) {
             out.writeInt(-1);
@@ -299,7 +299,7 @@ public final class TextScreen implements Component.PowerConsumer {
         return colors.checked(value < 0 ? ~value : value, value < 0);
     }
 
-    public void read(java.io.DataInputStream in) throws java.io.IOException {
+    public synchronized void read(java.io.DataInputStream in) throws java.io.IOException {
         int w = in.readInt();
         if (w == -1) {
             int vw = in.readInt();
