@@ -183,7 +183,7 @@ public final class ExecutionContext implements CallContext {
         }
     }
 
-    synchronized boolean hasSignals() {
+    public synchronized boolean hasSignals() {
         return !signals.isEmpty();
     }
 

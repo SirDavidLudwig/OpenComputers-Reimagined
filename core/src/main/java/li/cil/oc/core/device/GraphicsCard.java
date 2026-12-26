@@ -38,7 +38,7 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
                 boolean reset = !a.isDefined(1) || !Boolean.FALSE.equals(a.checkAny(1));
                 return d.bind(c, a.checkString(0), reset);
             })),
-            entry("getScreen", new Callback<>("Bound screen address", 64, Callback.Access.METHOD, (d,c,a) ->
+            entry("getScreen", new Callback<>("Bound screen address", Integer.MAX_VALUE, Callback.Access.METHOD, (d,c,a) ->
                     d.screen(c) == null ? unbound() : new Object[]{d.address.toString()})),
             entry("maxResolution", operation("Maximum dimensions", (g,s,c,a) ->
                     g.active == 0 ? new Object[]{g.width(s), g.height(s)} : new Object[]{s.width, s.height})),
@@ -307,7 +307,7 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
     }
 
     private static Callback<GraphicsCard> operation(String doc, Operation op) {
-        return new Callback<>(doc, 16, Callback.Access.METHOD, onPage(op));
+        return new Callback<>(doc, Integer.MAX_VALUE, Callback.Access.METHOD, onPage(op));
     }
 
     private static Callback<GraphicsCard> operation(int one, int two, int three, String doc, Operation op) {

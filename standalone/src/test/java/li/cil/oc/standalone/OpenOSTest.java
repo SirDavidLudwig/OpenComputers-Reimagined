@@ -80,6 +80,30 @@ class OpenOSTest {
     }
 
     @Test
+    void keyboardBurstReachesTheShellWithoutOneTickPerEvent() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            int boot = 0;
+            while (boot < 500 && !screen(pc).endsWith("/home #")) { pc.tick(); boot++; }
+            assertTrue(screen(pc).endsWith("/home #"), pc::error);
+            advance(pc, 10);
+            String input = "echo abcdefghij";
+            for (char key : input.toCharArray()) {
+                pc.key(true, key, 0);
+                pc.key(false, key, 0);
+            }
+            int typing = 0;
+            while (typing < 80 && !screen(pc).contains(input)) { pc.tick(); typing++; }
+            pc.key(true, 13, 28);
+            pc.key(false, 13, 28);
+            int echo = 0;
+            while (echo < 100 && !screen(pc).endsWith("/home #")) { pc.tick(); echo++; }
+            System.out.printf("Web OpenOS ticks: boot %d, typing %d, echo %d%n", boot, typing, echo);
+            assertTrue(screen(pc).contains("\nabcdefghij\n/home #"), () -> screen(pc));
+            assertTrue(typing <= 12, "Input took " + typing + " ticks");
+        }
+    }
+
+    @Test
     void restoresSuspendedOpenOSProcessAndTemporaryFiles() throws Exception {
         String terminal;
         long uptime;

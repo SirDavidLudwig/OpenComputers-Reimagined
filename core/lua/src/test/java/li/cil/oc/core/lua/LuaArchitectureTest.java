@@ -202,6 +202,25 @@ class LuaArchitectureTest {
     }
 
     @Test
+    void terminalQueriesDoNotEachForceAHostRoundTrip() throws Exception {
+        attach(new Component<>(GraphicsCard.TYPE, new GraphicsCard()));
+        attach(new Component<>(TextScreen.TYPE, new TextScreen(80, 25)));
+        boot("""
+                local gpu = component.proxy(component.list("gpu")())
+                assert(gpu.bind(component.list("screen")()))
+                local rom = component.proxy(...)
+                local before = computer.uptime()
+                for i=1,32 do
+                  assert(rom.getData() == "")
+                  assert(gpu.getScreen() and gpu.getForeground() and gpu.getBackground())
+                  assert(gpu.get(1, 1) == " ")
+                end
+                assert(computer.uptime() == before)
+                """);
+        runUntil(STOPPED);
+    }
+
+    @Test
     void filesystemReadsShareTheTickBudget() throws Exception {
         attach(new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(2048)));
         boot("""

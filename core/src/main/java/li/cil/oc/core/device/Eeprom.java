@@ -24,7 +24,7 @@ public final class Eeprom {
                 return null;
             }),
             "getSize", new Callback<>("Firmware capacity", (d,c,a) -> new Object[]{SIZE}),
-            "getData", new Callback<>("Read boot data", (d,c,a) -> new Object[]{d.data.clone()}),
+            "getData", new Callback<>("Read boot data", Integer.MAX_VALUE, Callback.Access.METHOD, (d,c,a) -> new Object[]{d.data.clone()}),
             "setData", new Callback<>("Replace boot data", (d,c,a) -> {
                 var data = bytes(a, DATA_SIZE);
                 if (!c.consumeEnergy(WRITE_COST)) return new Object[]{null, "not enough energy"};

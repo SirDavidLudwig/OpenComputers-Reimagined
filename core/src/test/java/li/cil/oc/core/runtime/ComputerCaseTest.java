@@ -67,7 +67,7 @@ class ComputerCaseTest {
             pc.install(new ComputerCase(1,Cpu.ONE,null,Ram.K256,Map.of(EEPROM,chip)));
             assertTrue(pc.start());
             assertEquals(256 * 1024, actual.memoryBytes());
-            assertEquals(5000, actual.cpu().instructionsPerTick());
+            assertEquals(25000, actual.cpu().instructionsPerTick());
             assertEquals(0.5, pc.callBudget());
             assertThrows(IllegalStateException.class, () -> pc.install(new ComputerCase(2,Cpu.TWO,null,null,Map.of())));
             assertNotNull(pc.device(chip.node().address()));

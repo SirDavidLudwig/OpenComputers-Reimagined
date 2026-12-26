@@ -295,6 +295,38 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void terminalLatency(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var player = near(test);
+        var parts = menu(pc, player);
+        equip(parts);
+        parts.getSlot(0).set(item("cpu_3"));
+        parts.getSlot(1).set(item("ram_6"));
+        parts.getSlot(2).set(item("ram_6"));
+        parts.getSlot(3).set(item("graphics_card_3"));
+        var terminal = (TerminalMenu) terminal(test, POS.above(), player, 3);
+        keyboard(test, POS.above(2));
+        parts.clickMenuButton(player, 0);
+        for (int i = 0; i < 500 && !text(pc).endsWith("/home #"); i++) pc.tick();
+        test.assertTrue(text(pc).endsWith("/home #"), "No shell: " + text(pc));
+        long boot = pc.uptime();
+        for (int i = 0; i < 10; i++) pc.tick();
+        String input = "echo abcdefghij";
+        for (char key : input.toCharArray()) test.assertTrue(terminal.clickMenuButton(player, 256 + key), "Key rejected");
+        long start = pc.uptime();
+        while (pc.uptime() - start < 80 && pc.powered() && !text(pc).contains(input)) pc.tick();
+        long typing = pc.uptime() - start;
+        terminal.clickMenuButton(player, 269);
+        start = pc.uptime();
+        while (pc.uptime() - start < 100 && pc.powered() && !text(pc).endsWith("/home #")) pc.tick();
+        OpenComputers.LOGGER.info("OpenOS ticks: boot {}, typing {}, echo {}", boot, typing, pc.uptime() - start);
+        test.assertTrue(text(pc).contains("\nabcdefghij\n/home #"), "Lost input: " + text(pc));
+        test.assertTrue(typing <= 8, "Queued input took " + typing + " ticks");
+        parts.clickMenuButton(player, 0);
+        test.succeed();
+    }
+
+    @GameTest
     public void diskTransfer(GameTestHelper test) {
         var player = near(test);
         var source = place(test, POS, "computer_case_3");

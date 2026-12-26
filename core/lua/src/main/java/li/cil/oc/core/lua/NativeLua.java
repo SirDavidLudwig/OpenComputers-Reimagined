@@ -323,16 +323,16 @@ final class NativeLua implements Architecture {
     @Override public ExecutionResult resume() {
         if (lua == null) return (ExecutionResult.HostCall) this::boot;
         boolean run = !resultPending;
-        if (waiting) {
-            waiting = false;
-            var signal = context.pollSignal();
-            if (signal != null) {
-                push(signal.name());
-                var args = signal.arguments();
-                for (int i = 0; i < args.count(); i++) push(args.checkAny(i));
-            }
-        }
         while (true) {
+            if (waiting) {
+                waiting = false;
+                var signal = context.pollSignal();
+                if (signal != null) {
+                    push(signal.name());
+                    var args = signal.arguments();
+                    for (int i = 0; i < args.count(); i++) push(args.checkAny(i));
+                }
+            }
             if (run) {
                 if (runner == null) runner = new NativeSlices(this::runLua);
                 runner.advance();
@@ -357,6 +357,10 @@ final class NativeLua implements Architecture {
                     double seconds = lua.isNoneOrNil(3) ? Double.POSITIVE_INFINITY : lua.checkNumber(3);
                     lua.setTop(1);
                     waiting = true;
+                    if (context.hasSignals()) {
+                        run = true;
+                        continue;
+                    }
                     if (seconds > 0) releaseWorker();
                     budget.yielded();
                     return new ExecutionResult.Sleep((int) Math.ceil(seconds * 20));

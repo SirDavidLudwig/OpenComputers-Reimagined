@@ -150,19 +150,19 @@ final class CobaltArchitecture implements Architecture {
     @Override
     public ExecutionResult resume() throws Exception {
         if (thread == null) return (ExecutionResult.HostCall) this::boot;
-        if (waiting) {
-            waiting = false;
-            var signal = context.pollSignal();
-            if (signal != null) {
-                memory.reserve(signal.sizeBytes());
-                var args = signal.arguments();
-                var values = new LuaValue[1 + args.count()];
-                values[0] = string(signal.name());
-                for (int i = 0; i < args.count(); i++) values[i + 1] = lua(args.checkAny(i));
-                input = varargsOf(values);
-            }
-        }
         while (true) {
+            if (waiting) {
+                waiting = false;
+                var signal = context.pollSignal();
+                if (signal != null) {
+                    memory.reserve(signal.sizeBytes());
+                    var args = signal.arguments();
+                    var values = new LuaValue[1 + args.count()];
+                    values[0] = string(signal.name());
+                    for (int i = 0; i < args.count(); i++) values[i + 1] = lua(args.checkAny(i));
+                    input = varargsOf(values);
+                }
+            }
             var output = LuaThread.run(interrupted ? state.getCurrentThread() : thread, input);
             input = NONE;
             interrupted = output == null;
@@ -176,9 +176,10 @@ final class CobaltArchitecture implements Architecture {
                 case "shutdown" -> { return new ExecutionResult.Shutdown(output.arg(2).toBoolean()); }
                 case "pull" -> {
                     memory.free();
-                    budget.yielded();
-                    waiting = true;
                     double seconds = output.arg(2).optDouble(Double.POSITIVE_INFINITY);
+                    waiting = true;
+                    if (context.hasSignals()) continue;
+                    budget.yielded();
                     return new ExecutionResult.Sleep((int) Math.ceil(seconds * 20));
                 }
                 case "invoke" -> {

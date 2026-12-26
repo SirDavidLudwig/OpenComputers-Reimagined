@@ -36,31 +36,31 @@ class ExecutionBudgetTest {
     @Test
     void snapshotsCarryTheRemainingWorkAndOnlyARealYieldResetsTheDeadline() {
         var clock = budget(TWO);
-        clock.charge(20_000);
+        clock.charge(2 * TWO.instructionsPerTick());
         assertTrue(clock.takeSlice());
         var copy = budget(TWO);
         copy.restore(clock.instructions(), clock.sinceYield(), clock.debt());
         assertEquals(0.1, copy.cpuTime());
         assertTrue(copy.takeSlice());
         assertFalse(copy.takeSlice());
-        assertEquals(ABORT, copy.charge(100_000));
+        assertEquals(ABORT, copy.charge(10 * TWO.instructionsPerTick()));
         clock.yielded();
         assertFalse(clock.takeSlice());
         assertEquals(0.1, clock.cpuTime());
-        assertEquals(OK, clock.charge(10_000));
-        assertEquals(TIMEOUT, clock.charge(10_000));
+        assertEquals(OK, clock.charge(TWO.instructionsPerTick()));
+        assertEquals(TIMEOUT, clock.charge(TWO.instructionsPerTick()));
     }
 
     @Test
     void unevenMeteringCannotSkipTheTimeoutOrDropPartialWork() {
         var clock = budget(TWO);
-        assertEquals(OK, clock.charge(19_999));
+        assertEquals(OK, clock.charge(2 * TWO.instructionsPerTick() - 1));
         assertTrue(clock.takeSlice());
         assertEquals(TIMEOUT, clock.charge(17));
         assertTrue(clock.takeSlice());
         assertEquals(16, clock.debt());
         assertEquals(OK, clock.charge(1));
-        assertEquals(ABORT, clock.charge(100_000));
+        assertEquals(ABORT, clock.charge(10 * TWO.instructionsPerTick()));
     }
 
     @Test

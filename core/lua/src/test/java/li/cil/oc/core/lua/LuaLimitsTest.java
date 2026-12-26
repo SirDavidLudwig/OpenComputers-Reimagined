@@ -283,7 +283,7 @@ class LuaLimitsTest {
     static Stream<Arguments> watchdogPrograms() {
         return Stream.of(
                 "while true do end",
-                "for i=1,180000 do coroutine.resume(coroutine.running()) end",
+                "for i=1,900000 do coroutine.resume(coroutine.running()) end",
                 "local c = coroutine.create(function() while true do coroutine.yield() end end); while true do coroutine.resume(c) end",
                 "while true do pcall(function() while true do end end) end",
                 "local c = coroutine.create(function() while true do end end); while true do coroutine.resume(c) end")
@@ -314,8 +314,8 @@ class LuaLimitsTest {
         try (var pc = boot(MachineHardware.DEFAULT, """
                 local chip = component.proxy(...)
                 for n = 1, 6 do
-                  for i = 1, 600000 do end
-                  if n % 2 == 0 then computer.pullSignal(0) else chip.getData() end
+                  for i = 1, 3000000 do end
+                  if n % 2 == 0 then computer.pullSignal(0) else chip.setLabel("test") end
                 end
                 """)) {
             int elapsed = run(pc, 500);
@@ -400,8 +400,8 @@ class LuaLimitsTest {
                 local start = computer.uptime()
                 local co = coroutine.create(function()
                   local n = 0
-                  for i=1,30000 do n = n + i end
-                  assert(n == 450015000 and os.time() == 1)
+                  for i=1,150000 do n = n + i end
+                  assert(n == 11250075000 and os.time() == 1)
                   assert(computer.uptime() - start >= 0.45)
                   assert(computer.pushSignal("guest"))
                 end)
@@ -462,6 +462,23 @@ class LuaLimitsTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void queuedSignalsShareTheCurrentSliceInOrder(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
+        try (var pc = boot(MachineHardware.DEFAULT, """
+                for i = 1, 16 do
+                  local event, n = computer.pullSignal(i % 2 == 0 and 0 or 60)
+                  assert(event == "key" and n == i)
+                end
+                """)) {
+            run(pc, 5);
+            assertEquals(SLEEPING, pc.state());
+            for (int i = 1; i <= 16; i++) assertTrue(pc.signal("key", i));
+            stopped(pc, 1);
+        }
+    }
+
     @Test
     void sleepingMachinesReleaseTheirNativeWorkerAndWakeOnInput() throws Exception {
         nativeEngine = true;
@@ -482,12 +499,12 @@ class LuaLimitsTest {
         try (var pc = boot(new MachineHardware(ONE, K512), """
                 string.gsub("a", ".", function(c)
                   local n = 0
-                  for i=1,30000 do n=n+i end
+                  for i=1,150000 do n=n+i end
                   assert(computer.pushSignal("result", n))
                   return c
                 end)
                 local name, n = computer.pullSignal(0)
-                assert(name == "result" and n == 450015000, "lost signal")
+                assert(name == "result" and n == 11250075000, "lost signal")
                 assert(computer.pullSignal(0) == nil)
                 """)) {
             run(pc, 5);
@@ -502,7 +519,7 @@ class LuaLimitsTest {
     @Test
     void checkpointOnAnExactBudgetBoundaryPreservesCompletionTick() throws Exception {
         nativeEngine = true;
-        String work = "local x=0; for i=1,150000 do x=x+1 end; assert(x==150000)";
+        String work = "local x=0; for i=1,750000 do x=x+1 end; assert(x==750000)";
         try (var direct = boot(MachineHardware.DEFAULT, work);
              var saved = boot(MachineHardware.DEFAULT, work)) {
             int ticks = run(direct, 90);
@@ -523,12 +540,12 @@ class LuaLimitsTest {
         try (var pc = boot(MachineHardware.DEFAULT, """
                 for i=1,50 do
                   local n=0
-                  for j=1,64 do n=n+j end
+                  for j=1,320 do n=n+j end
                   computer.pullSignal(0.05)
                 end
                 computer.pullSignal()
                 """)) {
-            run(pc, 2);
+            run(pc, 1);
             for (int i=0; i<50; i++) {
                 pc.tick();
                 assertEquals(SLEEPING, pc.state());
@@ -545,14 +562,14 @@ class LuaLimitsTest {
         nativeEngine = true;
         try (var pc = boot(new MachineHardware(ONE, K512), """
                 local total = 0
-                for j=1,1000 do
+                for j=1,5000 do
                   assert(coroutine.resume(coroutine.create(function()
                     local n = 0
                     for i=1,100 do n = n + i end
                     total = total + n
                   end)))
                 end
-                assert(total == 5050000)
+                assert(total == 25250000)
                 """)) {
             int ticks = run(pc, 100);
             assertEquals(STOPPED, pc.state(), () -> String.valueOf(pc.lastError()));
@@ -566,16 +583,16 @@ class LuaLimitsTest {
         try (var pc = boot(new MachineHardware(ONE, K512), """
                 local c = coroutine.create(function()
                   local total = 0
-                  for j=1,1000 do
+                  for j=1,5000 do
                     for i=1,100 do total = total + i end
                     coroutine.yield()
                   end
                 end)
-                for j=1,1000 do assert(coroutine.resume(c)) end
+                for j=1,5000 do assert(coroutine.resume(c)) end
                 """)) {
             int ticks = run(pc, 100);
             assertEquals(STOPPED, pc.state());
-            assertTrue(ticks >= 40, "200,000 child instructions finished in " + ticks + " ticks");
+            assertTrue(ticks >= 40, "1,000,000 child instructions finished in " + ticks + " ticks");
         }
     }
 
@@ -630,7 +647,7 @@ class LuaLimitsTest {
         nativeEngine = true;
         for (var cpu : java.util.List.of(ONE, TWO, THREE, CREATIVE)) {
             try (var pc = boot(new MachineHardware(cpu, K512), "while true do end")) {
-                run(pc, 2);
+                run(pc, 1);
                 assertEquals(0, nativeCpu.cpuTime());
                 for (int i=1; i<=4; i++) {
                     pc.tick();
@@ -638,7 +655,7 @@ class LuaLimitsTest {
                 }
                 pc.stop();
                 assertTrue(pc.start());
-                run(pc,3);
+                run(pc,2);
                 assertEquals(0.05, nativeCpu.cpuTime(), 0.00001);
             }
         }

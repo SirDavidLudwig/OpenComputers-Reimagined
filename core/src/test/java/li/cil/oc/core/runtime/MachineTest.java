@@ -78,7 +78,7 @@ class MachineTest {
     }
 
     @Test
-    void drivesOneStepPerTickAndReleasesTheAddressOnlyOnClose() {
+    void resumesAfterDeferredCallAndReleasesTheAddressOnlyOnClose() {
         var runtime = runtime(context -> new Architecture() {
             public ExecutionResult resume() {
                 return switch (++steps) {
@@ -104,12 +104,11 @@ class MachineTest {
         assertEquals(1, steps);
         machine.tick();
         assertEquals(2, steps);
-        machine.tick();
-        assertEquals(3, steps);
         assertTrue(machine.signal("old"));
         machine.tick();
+        assertEquals(4, steps);
         assertEquals(2, boots.size());
-        assertEquals(5, boots.getFirst().uptimeTicks());
+        assertEquals(4, boots.getFirst().uptimeTicks());
         assertEquals(0, boots.getLast().uptimeTicks());
         assertEquals(1, closes);
         assertEquals(RUNNING, machine.state());
@@ -268,8 +267,9 @@ class MachineTest {
         var runtime = runtime(context -> () -> {
             assertEquals("card", context.components().get(device));
             assertTrue(context.type(device).methods().containsKey("slow"));
-            assertEquals(1, context.tryInvoke(device, "fast")[0]);
-            assertEquals(2, context.tryInvoke(device, "fast")[0]);
+            int before = steps;
+            assertEquals(before + 1, context.tryInvoke(device, "fast")[0]);
+            assertEquals(before + 2, context.tryInvoke(device, "fast")[0]);
             assertNull(context.tryInvoke(device, "fast"));
             assertNull(context.tryInvoke(device, "slow"));
             return (HostCall) () -> context.tryInvoke(device, "slow");
@@ -285,13 +285,11 @@ class MachineTest {
             machine.tick();
             assertEquals(2, steps);
             machine.tick();
-            assertEquals(3, steps);
-            steps = 0;
-            machine.tick();
+            assertEquals(5, steps); // One synchronized call, then two direct calls in the new tick.
             node.remove();
             machine.tick();
             assertInstanceOf(NoSuchElementException.class, machine.lastError());
-            assertEquals(2, steps);
+            assertEquals(5, steps);
             assertThrows(IllegalStateException.class, () -> boots.getFirst().components());
         }
     }

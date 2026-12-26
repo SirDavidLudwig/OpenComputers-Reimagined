@@ -163,7 +163,7 @@ public final class Machine implements CallContext, AutoCloseable {
         return caller instanceof Machine pc && pc.engine != null && pc.energy() >= pc.tickCost(pc.sleeping());
     }
 
-    /** Advance at most one engine slice or one deferred host call. */
+    /** Complete the previous host request, then advance at most one engine slice. */
     public void tick() { tick(gameTick + 1); }
 
     /** Hosts sharing devices supply the same simulation tick to all machines, independent of day time. */
@@ -194,8 +194,8 @@ public final class Machine implements CallContext, AutoCloseable {
                 var call = pending;
                 pending = null;
                 call.run();
+                if (context.pauseTicks() > 0) return;
                 context.beginTick(false);
-                return;
             }
             var result = engine.resume();
             if (context.hasCompletedCall()) {
