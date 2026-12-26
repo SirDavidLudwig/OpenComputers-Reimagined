@@ -1,11 +1,14 @@
 package li.cil.oc.core.device;
 
 import li.cil.oc.core.component.Arguments;
+import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.network.ComponentNetwork;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.Map;
 import java.util.TreeMap;
@@ -14,7 +17,7 @@ import java.util.UUID;
 import static li.cil.oc.core.network.Visibility.NEIGHBORS;
 
 /** Native filesystem service. The caller supplies the block range, including for a whole disk. */
-public final class VolumeManager {
+public final class VolumeManager implements AutoCloseable {
     public static final ComponentType<VolumeManager> TYPE = new ComponentType<>("storage", Map.of(
             "getDrive", new Callback<>("Raw drive address", (m,c,a) -> new Object[]{m.address.toString()}),
             "volumes", new Callback<>("Mounted ranges", (m,c,a) -> new Object[]{m.mounts.entrySet().stream()
@@ -22,13 +25,13 @@ public final class VolumeManager {
                             "address", e.getValue().node.address().toString())).toList()}),
             "format", new Callback<>("Format and mount start, count[, label, force]", (m,c,a) -> m.open(a, true)),
             "mount", new Callback<>("Mount a native filesystem at start, count", (m,c,a) -> m.open(a, false)),
-            "unmount", new Callback<>("Release a mounted range by starting sector", (m,c,a) -> m.unmount(a.checkInteger(0)))
+            "unmount", new Callback<>("Release a mounted range by starting sector", (m,c,a) -> m.unmount(Drive.integer(a, 0)))
     ), 0);
     // The backing drive already consumes its hardware slot.
     private static final ComponentType<MemoryFileSystem> VOLUME =
             new ComponentType<>("filesystem", MemoryFileSystem.TYPE.methods(), 0);
 
-    private record Mount(int count, ComponentNetwork.Node node, MemoryFileSystem fs) {}
+    private record Mount(Drive drive, int count, ComponentNetwork.Node node, MemoryFileSystem fs) {}
     private final Map<Integer, Mount> mounts = new TreeMap<>();
     private final ComponentNetwork network;
     private final ComponentNetwork.Node computer;
@@ -46,8 +49,8 @@ public final class VolumeManager {
     }
 
     private Object[] open(Arguments args, boolean format) {
-        int start = args.checkInteger(0);
-        int count = args.checkInteger(1);
+        int start = Drive.integer(args, 0);
+        int count = Drive.integer(args, 1);
         try {
             if (count < 2) throw new IllegalArgumentException("volume needs at least two sectors");
             var drive = drive();
@@ -57,7 +60,7 @@ public final class VolumeManager {
             var node = network.addNode(fs.volumeId(), NEIGHBORS);
             node.attach(new Component<>(VOLUME, fs), NEIGHBORS);
             drive.claim(range, fs::flush);
-            mounts.put(start, new Mount(count, node, fs));
+            mounts.put(start, new Mount(drive, count, node, fs));
             fs.flush();
             computer.connect(node);
             return new Object[]{node.address().toString()};
@@ -70,10 +73,50 @@ public final class VolumeManager {
         var mount = mounts.get(start);
         if (mount == null) return new Object[]{null, "not mounted"};
         if (mount.fs.busy()) return new Object[]{null, "files are open"};
-        mount.fs.flush();
-        drive().release(start);
-        mounts.remove(start);
-        mount.node.remove();
+        release(start, mounts.remove(start));
         return new Object[]{true};
+    }
+
+    private void release(int start, Mount mount) {
+        mount.fs.flush();
+        mount.drive.release(start);
+        mount.node.remove();
+    }
+
+    @Override public void close() {
+        mounts.forEach(this::release);
+        mounts.clear();
+    }
+
+    // Restore devices before resuming Lua, then bind descriptors to the running machine.
+    public void writeMounts(DataOutputStream out) throws IOException {
+        out.writeInt(mounts.size());
+        for (var entry : mounts.entrySet()) {
+            out.writeInt(entry.getKey());
+            out.writeInt(entry.getValue().count);
+            out.writeUTF(entry.getValue().node.address().toString());
+        }
+    }
+
+    public void readMounts(DataInputStream in) throws IOException {
+        int count = in.readInt();
+        if (!mounts.isEmpty() || count < 0 || count > drive().sectors() / 2) throw new IOException("Invalid mount count");
+        try {
+            for (int i = 0; i < count; i++) {
+                var range = new Arguments(in.readInt(), in.readInt());
+                if (!in.readUTF().equals(open(range, false)[0])) throw new IOException("Cannot restore volume");
+            }
+        } catch (IOException e) {
+            close();
+            throw e;
+        }
+    }
+
+    public void writeHandles(CallContext owner, DataOutputStream out) throws IOException {
+        for (var mount : mounts.values()) mount.fs.writeHandles(owner, out);
+    }
+
+    public void readHandles(CallContext owner, DataInputStream in) throws IOException {
+        for (var mount : mounts.values()) mount.fs.readHandles(owner, in);
     }
 }

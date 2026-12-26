@@ -6,6 +6,9 @@ public interface CallContext {
     /** Managed machines run each cleanup once on shutdown. Raw callers must close resources themselves. */
     default void onShutdown(java.util.function.Consumer<CallContext> cleanup) {}
 
+    /** Drop the hook when the final resource has already been closed. */
+    default void cancelShutdown(java.util.function.Consumer<CallContext> cleanup) {}
+
     /** Host-only lookup, or null if the device is not visible to this computer. */
     default Object device(java.util.UUID address) { return null; }
 

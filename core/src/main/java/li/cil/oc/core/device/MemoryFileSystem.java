@@ -249,7 +249,10 @@ public final class MemoryFileSystem {
         var owned = handles.get(caller);
         var handle = owned == null ? null : owned.remove(id);
         if (handle == null) return error("bad file descriptor");
-        if (owned.isEmpty()) handles.remove(caller);
+        if (owned.isEmpty()) {
+            handles.remove(caller);
+            caller.cancelShutdown(release);
+        }
         handle.file.open--;
         return result(true);
     }

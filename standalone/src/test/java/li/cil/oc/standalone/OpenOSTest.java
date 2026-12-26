@@ -261,4 +261,50 @@ class OpenOSTest {
         });
         assertArrayEquals(saved, Files.readAllBytes(path));
     }
+
+    @Test
+    void blankDiskAcceptsAnUnknownFormatAndSurvivesReboots() throws Exception {
+        var file = folder.resolve("drive.ocdisk");
+        try (var pc = Computer.open(folder, true)) {
+            assertTrue(pc.devices().containsValue("drive"), "missing raw drive");
+            assertArrayEquals(new byte[1024 * 1024], Files.readAllBytes(file));
+            advance(pc, 200);
+            enter(pc, "lua");
+            enter(pc, "d=require('component').drive; d.writeSector(1,'custom format'); d.writeByte(d.getCapacity(),255)");
+            pc.power("restart");
+            advance(pc, 200);
+            enter(pc, "lua");
+            var result = enter(pc, "=require('component').drive.readSector(1):sub(1,13)");
+            assertTrue(result.contains("\n\"custom format\"\n"), result);
+        }
+        var bytes = Files.readAllBytes(file);
+        assertEquals(1024 * 1024, bytes.length);
+        assertEquals(255, Byte.toUnsignedInt(bytes[bytes.length-1]));
+        try (var pc = Computer.open(folder, true)) {
+            var result = enter(pc, "=require('component').drive.readByte(1048576)");
+            assertTrue(result.contains("\n255\n"), result);
+        }
+        assertArrayEquals(bytes, Files.readAllBytes(file));
+    }
+
+    @Test
+    void liveDriveRestoresOpenHandlesAndRejectsTheWrongImage() throws Exception {
+        var file = folder.resolve("drive.ocdisk");
+        try (var pc = Computer.open(folder, true)) {
+            assertTrue(pc.devices().containsValue("storage"), "missing volume service");
+            advance(pc, 200);
+            enter(pc, "lua");
+            enter(pc, "c=require('component'); a=assert(c.storage.format(2,64,'test')); v=c.proxy(a); h=assert(v.open('note','w')); v.write(h,'hello')");
+        }
+        try (var pc = Computer.open(folder, true)) {
+            var result = enter(pc, "assert(v.write(h,' world')); v.close(h); print(v.read(v.open('note','r'),20))");
+            assertTrue(result.contains("\nhello world\n"),result);
+        }
+        byte[] wrong = new byte[1024 * 1024];
+        Files.write(file, wrong);
+        byte[] checkpoint = Files.readAllBytes(folder.resolve("computer.bin"));
+        assertThrows(java.io.IOException.class, () -> Computer.open(folder, true));
+        assertArrayEquals(wrong, Files.readAllBytes(file));
+        assertArrayEquals(checkpoint, Files.readAllBytes(folder.resolve("computer.bin")));
+    }
 }

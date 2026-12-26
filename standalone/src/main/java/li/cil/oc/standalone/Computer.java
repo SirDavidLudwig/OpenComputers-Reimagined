@@ -6,11 +6,13 @@ import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.device.DeviceImage;
 import li.cil.oc.core.device.DisplayTier;
+import li.cil.oc.core.device.Drive;
 import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.device.GraphicsCard;
 import li.cil.oc.core.device.Keyboard;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.device.TextScreen;
+import li.cil.oc.core.device.VolumeManager;
 import li.cil.oc.core.device.WiredModem;
 import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.lua.OpenOS;
@@ -56,6 +58,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int LIVE_OS = 0x4f435306;
     private static final int LIVE_GPU = 0x4f435307;
     private static final int LIVE_GPU_OS = 0x4f435308;
+    private static final int OPEN_OS_DRIVE = 0x4f435309;
+    private static final int LIVE_DRIVE_OS = 0x4f43530a;
     private static final int MAX_IMAGE = 24 * CAPACITY;
     private MemoryFileSystem temporary;
     private final ComponentNetwork.Node modemNode;
@@ -69,6 +73,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private final UUID id;
     private final Eeprom chip;
     private final MemoryFileSystem disk;
+    private final Drive drive;
+    private final DiskStore store;
+    private final VolumeManager volumes;
     private final ComputerRuntime runtime;
     private final Machine machine;
     private final Keyboard keyboard;
@@ -107,6 +114,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         this.lock = lock;
         byte[] live = null;
         boolean hasPages = false;
+        Integer driveCrc = null;
         var tiers = new TreeMap<Integer, DisplayTier>();
         tiers.put(1, DisplayTier.TWO);
         if (Files.notExists(file)) {
@@ -129,12 +137,13 @@ final class Computer implements RuntimeHost, AutoCloseable {
             }
             try (var in = new DataInputStream(new ByteArrayInputStream(saved, 0, saved.length - Integer.BYTES))) {
                 int version = in.readInt();
-                if (version < LEGACY || version > LIVE_GPU_OS) throw new IOException("Unknown computer image");
+                if (version < LEGACY || version > LIVE_DRIVE_OS) throw new IOException("Unknown computer image");
                 hasPages = version >= LIVE_GPU;
-                if ((version == OPEN_OS || version == LIVE_OS || version == LIVE_GPU_OS) != openOS) {
+                if ((version == OPEN_OS || version == LIVE_OS || version == LIVE_GPU_OS || version >= OPEN_OS_DRIVE) != openOS) {
                     throw new IOException("Save belongs to " + (openOS ? "the Lua console" : "OpenOS"));
                 }
                 id = new UUID(in.readLong(), in.readLong());
+                if (version >= OPEN_OS_DRIVE) driveCrc = in.readInt();
                 if (version >= SINGLE_SCREEN) {
                     try {
                         tiers.put(1, tier(in.readUnsignedByte()));
@@ -157,7 +166,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 int length = in.readInt();
                 if (length < 0 || length > 8192) throw new IOException("Invalid EEPROM size");
                 chip = Eeprom.restore(in.readNBytes(length));
-                if (version >= LIVE) {
+                if (version >= LIVE && version != OPEN_OS_DRIVE) {
                     disk = MemoryFileSystem.restore(CAPACITY, DeviceImage.read(in, in.readInt(), 8 * CAPACITY));
                     live = in.readAllBytes();
                 } else disk = MemoryFileSystem.restore(CAPACITY, in.readAllBytes());
@@ -168,6 +177,17 @@ final class Computer implements RuntimeHost, AutoCloseable {
         machine = runtime.createMachine("lua", id);
         attach(Eeprom.TYPE, chip);
         diskAddress = attach(MemoryFileSystem.TYPE, disk).address();
+        if (openOS) {
+            store = new DiskStore(file.getParent(), CAPACITY);
+            drive = new Drive(store.load(driveCrc));
+            var raw = attach(Drive.TYPE, drive);
+            volumes = new VolumeManager(runtime.network(), machine.node(), raw.address());
+            attach(VolumeManager.TYPE, volumes);
+        } else {
+            store = null;
+            drive = null;
+            volumes = null;
+        }
         tiers.forEach(this::installScreen);
         gpuNode = attach(GraphicsCard.TYPE, new GraphicsCard(gpuTier));
         if (saved == null) saveDevices();
@@ -178,9 +198,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
         modemNode.attach(new Component<>(WiredModem.TYPE, new WiredModem(modemNode)), NEIGHBORS);
         if (live == null) power("start");
         else try {
-            restoreLive(new DataInputStream(new ByteArrayInputStream(live)), hasPages);
+            restoreLive(new DataInputStream(new ByteArrayInputStream(live)), hasPages, driveCrc != null);
         } catch (Exception e) {
             machine.close();
+            if (openOS) volumes.close();
             throw new IOException("Cannot restore live computer", e);
         }
     }
@@ -188,6 +209,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private LuaArchitecture architecture(ExecutionContext context) throws Exception {
         started = ticks;
         if (!openOS) return new LuaArchitecture(context);
+        machine.onShutdown(caller -> volumes.close());
         // Keep the shell on the panel with the keyboard, independent of Lua table order.
         if (temporary == null) {
             machine.node().invoke(gpuNode.address(), "bind", screenAddress(1).toString());
@@ -373,6 +395,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private void writeLive(DataOutputStream out) throws IOException {
         out.writeLong(ticks - started);
         if (openOS) {
+            volumes.writeMounts(out);
             var tmp = temporary.snapshot();
             out.writeInt(tmp.length);
             out.write(tmp);
@@ -381,7 +404,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
         out.writeInt(image.length);
         out.write(image);
         disk.writeHandles(machine, out);
-        if (openOS) temporary.writeHandles(machine, out);
+        if (openOS) {
+            temporary.writeHandles(machine, out);
+            volumes.writeHandles(machine, out);
+        }
         for (var monitor : screens.values()) monitor.screen().write(out);
         try {
             var bound = machine.node().invoke(gpuNode.address(), "getScreen")[0];
@@ -395,14 +421,16 @@ final class Computer implements RuntimeHost, AutoCloseable {
         ((GraphicsCard)machine.device(gpuNode.address())).writePages(out);
     }
 
-    private void restoreLive(DataInputStream in, boolean hasPages) throws Exception {
+    private void restoreLive(DataInputStream in, boolean hasPages, boolean hasDrive) throws Exception {
         long elapsed = in.readLong();
         if (elapsed < 0) throw new IOException("Invalid uptime");
+        if (hasDrive) volumes.readMounts(in);
         if (openOS) temporary = MemoryFileSystem.restore(256 * 1024, DeviceImage.read(in, in.readInt(), 2 * CAPACITY));
         machine.restore(DeviceImage.read(in, in.readInt(), MAX_IMAGE));
         started = ticks - elapsed;
         disk.readHandles(machine, in);
         if (openOS) temporary.readHandles(machine, in);
+        if (hasDrive) volumes.readHandles(machine, in);
         for (var monitor : screens.values()) monitor.screen().read(in);
         var screen = in.readUTF();
         if (!screen.isEmpty() && !Boolean.TRUE.equals(machine.node().invoke(gpuNode.address(), "bind", screen, false)[0]))
@@ -422,9 +450,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var crc = new CRC32();
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
         boolean live = running() && LuaArchitecture.supportsSnapshots();
-        out.writeInt(live ? (openOS ? LIVE_GPU_OS : LIVE_GPU) : (openOS ? OPEN_OS : FORMAT));
+        byte[] medium = openOS ? drive.image() : null;
+        out.writeInt(openOS ? (live ? LIVE_DRIVE_OS : OPEN_OS_DRIVE) : (live ? LIVE_GPU : FORMAT));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
+        if (openOS) out.writeInt(DiskStore.checksum(medium));
         out.writeByte(screenTier());
         out.writeByte(gpuTier());
         out.writeByte(screens.size() - 1);
@@ -435,18 +465,21 @@ final class Computer implements RuntimeHost, AutoCloseable {
         byte[] firmware = chip.snapshot();
         out.writeInt(firmware.length);
         out.write(firmware);
-        var drive = disk.snapshot();
-        if (live) out.writeInt(drive.length);
-        out.write(drive);
+        var system = disk.snapshot();
+        if (live) out.writeInt(system.length);
+        out.write(system);
         if (live) writeLive(out);
         out.writeInt((int) crc.getValue());
         byte[] image = bytes.toByteArray();
         if (image.length > MAX_IMAGE) throw new IOException("Oversized computer image");
         if (Arrays.equals(saved, image)) return;
+        if (openOS) store.stage(medium);
         Path temp = Files.createTempFile(file.getParent(), "computer-", ".tmp");
         try {
             Files.write(temp, image);
             Files.move(temp, file, ATOMIC_MOVE, REPLACE_EXISTING);
+            saved = null;
+            if (openOS) store.commit();
             saved = image;
         } finally {
             Files.deleteIfExists(temp);

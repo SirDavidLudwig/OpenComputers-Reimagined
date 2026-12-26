@@ -1,7 +1,7 @@
 package li.cil.oc.core.device;
 
 import li.cil.oc.core.component.Callback;
-import li.cil.oc.core.component.Component;
+import li.cil.oc.core.component.Arguments;
 import li.cil.oc.core.component.ComponentType;
 
 import java.nio.ByteBuffer;
@@ -19,12 +19,12 @@ public final class Drive {
             entry("getSectorSize", direct(64, "Bytes per sector", (d,c,a) -> new Object[]{SECTOR})),
             entry("getPlatterCount", direct(64, "Platter count", (d,c,a) -> new Object[]{1})),
             entry("readSector", direct(10, "Read one sector", (d,c,a) -> {
-                int start = d.offset(a.checkInteger(0), SECTOR);
+                int start = d.offset(integer(a, 0), SECTOR);
                 d.access(start, false);
                 return new Object[]{Arrays.copyOfRange(d.data, start, start + SECTOR)};
             })),
             entry("writeSector", direct(5, "Overwrite up to one sector", (d,c,a) -> {
-                int start = d.offset(a.checkInteger(0), SECTOR);
+                int start = d.offset(integer(a, 0), SECTOR);
                 byte[] value = a.checkByteArray(1);
                 if (value.length > SECTOR) throw new IllegalArgumentException("sector overflow");
                 d.access(start, true);
@@ -32,14 +32,14 @@ public final class Drive {
                 return new Object[]{true};
             })),
             entry("readByte", direct(48, "Read an unsigned byte", (d,c,a) -> {
-                int start = d.offset(a.checkInteger(0), 1);
+                int start = d.offset(integer(a, 0), 1);
                 d.access(start, false);
                 return new Object[]{Byte.toUnsignedInt(d.data[start])};
             })),
             entry("writeByte", direct(24, "Write an unsigned byte", (d,c,a) -> {
-                int value = a.checkInteger(1);
+                int value = integer(a, 1);
                 if (value < 0 || value > 255) throw new IllegalArgumentException("invalid byte");
-                int start = d.offset(a.checkInteger(0), 1);
+                int start = d.offset(integer(a, 0), 1);
                 d.access(start, true);
                 d.data[start] = (byte) value;
                 return new Object[]{true};
@@ -93,6 +93,13 @@ public final class Drive {
 
     void release(int first) {
         claimed.removeIf(range -> range.start == (first - 1) * SECTOR);
+    }
+
+    // Unlike legacy reads, block I/O cannot safely truncate a fractional address.
+    static int integer(Arguments args, int index) {
+        double n = args.checkDouble(index);
+        if (n != (int) n) throw new IllegalArgumentException("expected integer");
+        return (int) n;
     }
 
     private int offset(int index, int unit) {

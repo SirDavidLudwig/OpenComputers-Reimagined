@@ -68,6 +68,11 @@ public final class Machine implements CallContext, AutoCloseable {
         cleanups.add(Objects.requireNonNull(cleanup));
     }
 
+    @Override
+    public void cancelShutdown(Consumer<CallContext> cleanup) {
+        cleanups.remove(cleanup);
+    }
+
     private void checkComponents() {
         long quarters = 0;
         for (var id : node.components().keySet()) {
@@ -210,7 +215,7 @@ public final class Machine implements CallContext, AutoCloseable {
             engine = null;
             pending = null;
         }
-        for (var action : cleanups) {
+        for (var action : java.util.List.copyOf(cleanups)) {
             try {
                 action.accept(this);
             } catch (RuntimeException cleanup) {

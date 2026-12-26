@@ -1,11 +1,19 @@
 package li.cil.oc.core.runtime;
 
+import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Component;
+import li.cil.oc.core.device.Eeprom;
+import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.device.Drive;
 import li.cil.oc.core.device.VolumeManager;
 import li.cil.oc.core.network.Visibility;
 import org.junit.jupiter.api.Test;
+
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class VolumeTest {
@@ -94,7 +102,7 @@ class VolumeTest {
         pc.node().connect(service);
         for (int i = 0; i < 12; i++) {
             var card = runtime.network().addNode(Visibility.NETWORK);
-            card.attach(new Component<>(li.cil.oc.core.device.Eeprom.TYPE, new li.cil.oc.core.device.Eeprom()), Visibility.NEIGHBORS);
+            card.attach(new Component<>(Eeprom.TYPE, new Eeprom()), Visibility.NEIGHBORS);
             pc.node().connect(card);
         }
         for (int i = 1; i < 12; i+=2) assertNotNull(call("format",i,2));
@@ -119,5 +127,34 @@ class VolumeTest {
         assertEquals(id.toString(),call("mount",1,5));
         assertEquals(512,fs("size",longName));
         assertEquals(true,fs("isDirectory","a"));
+    }
+
+    @Test
+    void fractionalAddressesNeverRoundIntoAnotherSector() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> raw.invoke("writeByte", pc, 1.1, 1));
+        assertThrows(IllegalArgumentException.class, () -> raw.invoke("writeByte", pc, 1, -0.1));
+        assertThrows(IllegalArgumentException.class, () -> raw.invoke("writeSector", pc, 1.9, "oops"));
+        assertThrows(IllegalArgumentException.class, () -> call("format", 1.1, 5, "bad", true));
+        assertThrows(IllegalArgumentException.class, () -> call("format", 1, 5.1, "bad", true));
+        assertArrayEquals(new byte[6144], disk.image());
+    }
+
+    @Test
+    void closingLastHandleDoesNotPinReleasedVolumesUntilReboot() throws Exception {
+        class Caller implements CallContext {
+            final Set<Consumer<CallContext>> hooks = new HashSet<>();
+            public void onShutdown(Consumer<CallContext> hook) { hooks.add(hook); }
+            public void cancelShutdown(Consumer<CallContext> hook) { hooks.remove(hook); }
+            public boolean signal(String name, Object... args) { return false; }
+        }
+        var caller = new Caller();
+        id = UUID.fromString((String)call("format", 1, 5));
+        var volume = (MemoryFileSystem) pc.device(id);
+        var component = new Component<>(MemoryFileSystem.TYPE, volume);
+        Object h = component.invoke("open", caller, "new", "w")[0];
+        assertEquals(1, caller.hooks.size());
+        component.invoke("close", caller, h);
+        assertEquals(true, call("unmount", 1));
+        assertTrue(caller.hooks.isEmpty());
     }
 }
