@@ -375,7 +375,7 @@ class LuaLimitsTest {
         cases("unicode.", "97", "char");
         cases("unicode.", "'abc'", "upper lower len wlen charWidth isWide");
         cases("unicode.", "'abc',2", "sub wtrunc");
-        cases("computer.", "", "address uptime tmpAddress totalMemory freeMemory beep getDeviceInfo getProgramLocations shutdown");
+        cases("computer.", "", "address uptime energy maxEnergy tmpAddress totalMemory freeMemory beep getDeviceInfo getProgramLocations shutdown");
         cases("computer.", "'test'", "pushSignal addUser removeUser");
         cases("computer.", "0", "pullSignal");
         cases("component.", "", "list");
