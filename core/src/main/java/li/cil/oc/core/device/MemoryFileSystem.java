@@ -279,10 +279,20 @@ public final class MemoryFileSystem implements Callback.DirectCost {
 
     @Override
     public double directCost(String method, Arguments args, double standard) {
+        return directCost(null, method, args, standard);
+    }
+
+    @Override
+    public double directCost(CallContext caller, String method, Arguments args, double standard) {
         if (drive == null) return standard;
         return switch (method) {
             case "read" -> standard + transferCost(Math.clamp(args.checkInteger(1), 0, MAX_READ), false);
-            case "write" -> transferCost(args.checkByteArray(1).length, true);
+            case "write" -> {
+                var h = handle(caller, args);
+                long size = args.checkByteArray(1).length;
+                if (size > 0 && h != null && h.mode == 'w') size += Math.max(0, h.position - h.file.length());
+                yield transferCost((int) Math.min(size, Integer.MAX_VALUE), true);
+            }
             case "seek" -> 1.0 / drive.performance().fileReads();
             default -> standard;
         };
@@ -300,7 +310,7 @@ public final class MemoryFileSystem implements Callback.DirectCost {
     private void transferred(CallContext caller, File file, int start, int bytes, boolean writing) {
         if (drive == null) return;
         // Deferred calls run outside the direct budget. Large writes still occupy the caller.
-        int ticks = (int) Math.ceil(transferCost(bytes, writing)) - 1;
+        int ticks = (int) Math.ceil(transferCost(bytes, writing) / caller.callBudget()) - 1;
         drive.complete(caller, firstSector + file.blocks.sector(start),
                 firstSector + file.blocks.sector(start + bytes - 1), ticks);
     }
@@ -340,6 +350,7 @@ public final class MemoryFileSystem implements Callback.DirectCost {
         int start = h.mode == 'a' ? file.length() : h.position;
         long end = (long) start + bytes.length;
         if (end - allocated(file.length()) > capacity - used) return error("not enough space");
+        int transferStart = Math.min(start, file.length());
         int previous = allocated(file.length());
         dirty = true;
         if (file.blocks != null) file.blocks.transfer(start, bytes, true);
@@ -348,7 +359,7 @@ public final class MemoryFileSystem implements Callback.DirectCost {
             System.arraycopy(bytes, 0, file.data, start, bytes.length);
         }
         used += allocated(file.length()) - previous;
-        transferred(caller, file, start, bytes.length, true);
+        transferred(caller, file, transferStart, (int) end - transferStart, true);
         h.position = (int) end;
         return result(true);
     }

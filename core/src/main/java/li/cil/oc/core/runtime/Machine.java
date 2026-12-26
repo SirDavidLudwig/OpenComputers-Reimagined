@@ -66,6 +66,9 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     @Override
+    public double callBudget() { return context == null ? hardware.callBudget() : context.callBudget(); }
+
+    @Override
     public void pause(int ticks) {
         if (context != null) context.pause(ticks);
     }
@@ -93,7 +96,7 @@ public final class Machine implements CallContext, AutoCloseable {
         if (busy || engine != null || state == State.CLOSED) return false;
         busy = true;
         lastError = null;
-        context = new ExecutionContext(host, node.address(), name, null, node, config, hardware);
+        context = new ExecutionContext(host, node.address(), name, this, node, config, hardware);
         try {
             if (hardware.cpu() == MachineHardware.Cpu.NONE) throw new IllegalStateException("no CPU");
             checkComponents();
@@ -129,7 +132,18 @@ public final class Machine implements CallContext, AutoCloseable {
                 context.beginTick(false);
                 return;
             }
-            switch (engine.resume()) {
+            var result = engine.resume();
+            if (context.hasCompletedCall()) {
+                // Deliver into the suspended VM before any snapshot. Guest execution stays paused.
+                if (!(result instanceof ExecutionResult.HostCall call))
+                    throw new IllegalStateException("Expected a host call to collect the device result");
+                context.beginTick(true);
+                call.run();
+                context.beginTick(false);
+                if (context.hasCompletedCall()) throw new IllegalStateException("Uncollected device result");
+                return;
+            }
+            switch (result) {
                 case ExecutionResult.Sleep(int ticks) -> {
                     delay = ticks;
                     if (delay > 0) state = State.SLEEPING;

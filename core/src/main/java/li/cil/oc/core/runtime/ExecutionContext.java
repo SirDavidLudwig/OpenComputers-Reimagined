@@ -27,6 +27,9 @@ public final class ExecutionContext implements CallContext {
     private final ComputerConfig config;
     private final MachineHardware hardware;
     private final double callBudget;
+    private final ExecutionBudget executionBudget;
+    private record Completed(UUID address, String method, Object[] result) {}
+    private Completed completed;
     private boolean closed;
     private boolean hostCall;
     private double budget;
@@ -45,6 +48,7 @@ public final class ExecutionContext implements CallContext {
         this.config = config;
         this.hardware = hardware;
         callBudget = hardware.callBudget();
+        executionBudget = new ExecutionBudget(hardware, config);
         signalLimit = hardware.memoryBytes();
         this.host = host;
         this.computer = Objects.requireNonNull(computer);
@@ -52,6 +56,8 @@ public final class ExecutionContext implements CallContext {
         this.caller = caller;
     }
 
+    public ExecutionBudget budget() { return executionBudget; }
+    @Override public double callBudget() { return callBudget; }
     public ComputerConfig config() { return config; }
     public MachineHardware hardware() { return hardware; }
     public UUID address() { return computer; }
@@ -69,8 +75,7 @@ public final class ExecutionContext implements CallContext {
         pauseTicks = Math.max(pauseTicks, ticks);
     }
 
-    /** Engines must yield with the completed result when a device requests a pause. */
-    public int pauseTicks() { return pauseTicks; }
+    int pauseTicks() { return pauseTicks; }
 
     public long worldTime() {
         checkOpen();
@@ -120,21 +125,37 @@ public final class ExecutionContext implements CallContext {
         return network().type(address);
     }
 
-    /** Null means defer to a HostCall. A completed call always returns an array. */
+    boolean hasCompletedCall() { return completed != null; }
+
+    /** On null, yield a HostCall that repeats this request once to collect the result. */
     public Object[] tryInvoke(UUID address, String method, Object... args) throws Exception {
+        if (completed != null) {
+            if (!hostCall) return null;
+            if (!completed.address.equals(address) || !completed.method.equals(method))
+                throw new IllegalStateException("Expected the deferred request");
+            var result = completed.result;
+            completed = null;
+            return result;
+        }
         var callback = type(address).methods().get(method);
         if (callback == null) throw new NoSuchMethodException(method);
         if (!hostCall) {
             if (!callback.direct()) return null;
             double cost = 1.0 / callback.directLimit();
             if (node.device(address) instanceof Callback.DirectCost device) {
-                cost = device.directCost(method, new Arguments(args), cost);
+                cost = device.directCost(caller, method, new Arguments(args), cost);
                 if (!Double.isFinite(cost) || cost < 0) throw new IllegalStateException("Invalid direct call cost");
             }
             if (cost > budget + 1e-12) return null;
             budget -= cost;
         }
-        return node.invoke(address, method, args);
+        var result = node.invoke(address, method, args);
+        if (!hostCall && pauseTicks > 0) {
+            // Use the ordinary host-call boundary without repeating a completed device operation.
+            completed = new Completed(address, method, result);
+            return null;
+        }
+        return result;
     }
 
     private synchronized boolean enqueue(String name, Object[] args) {
@@ -172,6 +193,6 @@ public final class ExecutionContext implements CallContext {
 
     @Override
     public boolean signal(String name, Object... args) {
-        return caller == null ? enqueue(name, args) : caller.signal(name, args);
+        return node != null ? enqueue(name, args) : caller.signal(name, args);
     }
 }

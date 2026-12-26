@@ -3,6 +3,9 @@ package li.cil.oc.core.component;
 /** Services provided by the computer making this call, not by the device. */
 @FunctionalInterface
 public interface CallContext {
+    /** Direct-call units available each tick, before any calls have been made. */
+    default double callBudget() { return 1; }
+
     /** Delay the caller after this operation. Queued signals cannot shorten the wait. */
     default void pause(int ticks) {}
 

@@ -360,4 +360,43 @@ class MachineTest {
             assertTrue(accepted.isEmpty());
         }
     }
+
+    @Test
+    void unawareEngineUsesOrdinaryDeferredCallsForDeviceWaitsWithoutRepeatingEffects() {
+        var address = UUID.randomUUID();
+        var runtime = runtime(context -> new Architecture() {
+            Object[] result;
+            public ExecutionResult resume() throws Exception {
+                steps++;
+                if (result == null) {
+                    result = context.tryInvoke(address, "write");
+                    if (result == null) return (HostCall) () -> result = context.tryInvoke(address, "write");
+                }
+                assertArrayEquals(new Object[]{"saved"}, result);
+                return new Shutdown(false);
+            }
+        });
+        var writes = new int[1];
+        var drive = runtime.network().addNode(address, Visibility.NETWORK);
+        var type = new ComponentType<int[]>("storage", Map.of("write",
+                new Callback<>("Write", 2, Callback.Access.METHOD, (d, c, a) -> {
+                    d[0]++;
+                    c.pause(2);
+                    return new Object[]{"saved"};
+                })));
+        drive.attach(new Component<>(type, writes), Visibility.NEIGHBORS);
+        try (var machine = runtime.createMachine("test", id)) {
+            machine.node().connect(drive);
+            assertTrue(machine.start());
+            machine.tick();
+            assertEquals(SLEEPING, machine.state());
+            assertTrue(machine.signal("event"));
+            machine.tick();
+            assertEquals(1, steps);
+            machine.tick();
+            assertEquals(STOPPED, machine.state(), () -> String.valueOf(machine.lastError()));
+            assertEquals(2, steps);
+            assertEquals(1, writes[0]);
+        }
+    }
 }

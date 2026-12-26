@@ -23,7 +23,7 @@ class StorageTimingTest {
                 context = c;
                 return () -> new ExecutionResult.Sleep(0);
             }).build();
-    private final Machine pc = runtime.createMachine("test", UUID.randomUUID());
+    private Machine pc = runtime.createMachine("test", UUID.randomUUID());
     private final BlockDevice media = BlockDevice.wrap(ByteBuffer.allocate(2048 * Drive.SECTOR));
     private final UUID raw = UUID.randomUUID();
     private UUID fs;
@@ -87,21 +87,21 @@ class StorageTimingTest {
         pc.tick();
         drive.flush();
         assertEquals(0, context.pauseTicks());
-        assertNotNull(context.tryInvoke(raw, "readByte", 1));
+        assertNotNull(pc.node().invoke(raw, "readByte", 1));
         assertEquals(2, context.pauseTicks());
         pc.tick();
         pc.tick();
-        assertArrayEquals(new byte[]{'a'}, (byte[]) context.tryInvoke(fs, "read", reader, 1)[0]);
+        assertArrayEquals(new byte[]{'a'}, (byte[]) pc.node().invoke(fs, "read", reader, 1)[0]);
         assertEquals(514, drive.headPosition()); // Header and one path record precede the data.
         assertEquals(2, context.pauseTicks());
         pc.tick();
         pc.tick();
-        assertNotNull(context.tryInvoke(raw, "readSector", 515));
+        assertNotNull(pc.node().invoke(raw, "readSector", 515));
         assertEquals(0, context.pauseTicks());
-        assertNotNull(context.tryInvoke(raw, "readSector", 1));
+        assertNotNull(pc.node().invoke(raw, "readSector", 1));
         pc.tick();
         pc.tick();
-        assertEquals(0, context.tryInvoke(fs, "seek", reader, "set", 0)[0]);
+        assertEquals(0, pc.node().invoke(fs, "seek", reader, "set", 0)[0]);
         assertEquals(514, drive.headPosition());
         assertEquals(2, context.pauseTicks());
     }
@@ -117,5 +117,29 @@ class StorageTimingTest {
         assertEquals(true, context.tryInvoke(fs, "write", writer, payload)[0]);
         assertEquals(2, context.pauseTicks());
         assertEquals(payload.length, pc.node().invoke(fs, "size", "file")[0]);
+    }
+
+    @Test
+    void extendingAcrossAHolePaysForTheZeroedSectors() throws Exception {
+        format(DrivePerformance.HDD_ONE, 1);
+        assertEquals(10239, pc.node().invoke(fs, "seek", writer, "set", 10239)[0]);
+        assertNull(context.tryInvoke(fs, "write", writer, "x"));
+        assertEquals(0, pc.node().invoke(fs, "size", "file")[0]);
+        assertEquals(0, context.pauseTicks());
+        context.beginTick(true);
+        assertEquals(true, context.tryInvoke(fs, "write", writer, "x")[0]);
+        assertEquals(2, context.pauseTicks());
+        assertEquals(10240, pc.node().invoke(fs, "size", "file")[0]);
+    }
+
+    @Test
+    void bulkTransfersScaleWithTheComputersBudget() throws Exception {
+        pc.close();
+        pc = runtime.createMachine("test", UUID.randomUUID(),
+                new MachineHardware(MachineHardware.Cpu.ONE, MachineHardware.Ram.K192));
+        format(DrivePerformance.HDD_ONE, 1);
+        context.beginTick(true);
+        assertEquals(true, context.tryInvoke(fs, "write", writer, new byte[5 * 2048])[0]);
+        assertEquals(4, context.pauseTicks());
     }
 }

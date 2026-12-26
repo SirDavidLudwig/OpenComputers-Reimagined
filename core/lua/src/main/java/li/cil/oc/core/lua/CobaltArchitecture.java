@@ -1,6 +1,7 @@
 package li.cil.oc.core.lua;
 
 import li.cil.oc.core.runtime.Architecture;
+import li.cil.oc.core.runtime.ExecutionBudget;
 import li.cil.oc.core.runtime.ExecutionContext;
 import li.cil.oc.core.runtime.ExecutionResult;
 import org.squiddev.cobalt.*;
@@ -30,11 +31,7 @@ final class CobaltArchitecture implements Architecture {
     private final ExecutionContext context;
     private static final String TIMEOUT = "too long without yielding";
     private final UUID temporaryDisk;
-    private final int instructionsPerTick;
-    private final long deadline;
-    private long instructions;
-    private long sinceYield;
-    private int remaining;
+    private final ExecutionBudget budget;
     private final LuaState state = LuaState.builder().interruptHandler(() -> InterruptAction.SUSPEND).build();
     private final LuaMemory memory;
     private LuaThread thread;
@@ -51,8 +48,7 @@ final class CobaltArchitecture implements Architecture {
         this.context = context;
         this.temporaryDisk = temporaryDisk;
         memory = new LuaMemory(state, context.hardware().memoryBytes());
-        instructionsPerTick = context.hardware().cpu().instructionsPerTick();
-        deadline = (long) context.config().yieldTimeoutTicks() * instructionsPerTick;
+        budget = context.budget();
     }
 
     private void boot() throws Exception {
@@ -111,10 +107,8 @@ final class CobaltArchitecture implements Architecture {
         thread.getDebugState().setHook(new DebugHook() {
             @Override
             public void onCount(LuaState state, DebugState debug, DebugFrame frame) throws LuaError {
-                // All child coroutines share the slice. A per-thread counter can be evaded by creating new threads.
-                instructions++;
-                if (++sinceYield == deadline) throw new LuaError(TIMEOUT);
-                if (--remaining == 0) state.interrupt();
+                if (budget.charge(1) == ExecutionBudget.Watchdog.TIMEOUT) throw new LuaError(TIMEOUT);
+                if (budget.takeSlice()) state.interrupt();
                 memory.instruction(frame);
             }
         }, false, false, false, 1);
@@ -131,7 +125,7 @@ final class CobaltArchitecture implements Architecture {
         computer.rawset("devices", LibFunction.createV((s, args) -> lua(LuaArchitecture.devices(context))));
         computer.rawset("tmpAddress", LibFunction.createV((s, args) -> string(temporaryDisk.toString())));
         var os = new LuaTable();
-        os.rawset("clock", LibFunction.createV((s, args) -> valueOf(instructions / (20.0 * instructionsPerTick))));
+        os.rawset("clock", LibFunction.createV((s, args) -> valueOf(budget.cpuTime())));
         os.rawset("time", LibFunction.createV((s, args) -> valueOf(context.worldTime() / 20)));
         os.rawset("calendar", LibFunction.createV((s, args) -> {
             try {
@@ -154,7 +148,6 @@ final class CobaltArchitecture implements Architecture {
     @Override
     public ExecutionResult resume() throws Exception {
         if (thread == null) return (ExecutionResult.HostCall) this::boot;
-        remaining = instructionsPerTick;
         if (waiting) {
             waiting = false;
             var signal = context.pollSignal();
@@ -171,8 +164,7 @@ final class CobaltArchitecture implements Architecture {
             var output = LuaThread.run(interrupted ? state.getCurrentThread() : thread, input);
             input = NONE;
             interrupted = output == null;
-            // Allow half a second for an error handler to unwind, then stop even a pcall loop.
-            if (sinceYield >= deadline + 10L * instructionsPerTick) throw new LuaError(TIMEOUT);
+            if (budget.expired()) throw new LuaError(TIMEOUT);
             if (interrupted) {
                 memory.free();
                 return new ExecutionResult.Sleep(0);
@@ -182,7 +174,7 @@ final class CobaltArchitecture implements Architecture {
                 case "shutdown" -> { return new ExecutionResult.Shutdown(output.arg(2).toBoolean()); }
                 case "pull" -> {
                     memory.free();
-                    sinceYield = 0;
+                    budget.yielded();
                     waiting = true;
                     double seconds = output.arg(2).optDouble(Double.POSITIVE_INFINITY);
                     return new ExecutionResult.Sleep((int) Math.ceil(seconds * 20));
@@ -190,12 +182,8 @@ final class CobaltArchitecture implements Architecture {
                 case "invoke" -> {
                     if (!invoke(output)) {
                         memory.free();
-                        sinceYield = 0;
+                        budget.yielded();
                         return (ExecutionResult.HostCall) () -> invoke(output);
-                    }
-                    if (context.pauseTicks() > 0) {
-                        sinceYield = 0;
-                        return new ExecutionResult.Sleep(0);
                     }
                 }
                 default -> throw new LuaError("unexpected firmware yield");

@@ -1,0 +1,88 @@
+package li.cil.oc.core.runtime;
+
+import li.cil.oc.core.ComputerConfig;
+import org.junit.jupiter.api.Test;
+
+import static li.cil.oc.core.runtime.ExecutionBudget.Watchdog.*;
+import static li.cil.oc.core.runtime.MachineHardware.Cpu.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ExecutionBudgetTest {
+    private static ExecutionBudget budget(MachineHardware.Cpu cpu) {
+        return new ExecutionBudget(new MachineHardware(cpu, MachineHardware.Ram.K512),
+                new ComputerConfig(1, 256, 2));
+    }
+
+    @Test
+    void singleInstructionsAndBulkHooksShareOneTieredClock() {
+        for (var cpu : new MachineHardware.Cpu[]{ONE, TWO, THREE, CREATIVE}) {
+            var clock = budget(cpu);
+            int slice = cpu.instructionsPerTick();
+            assertEquals(OK, clock.charge(slice - 1));
+            assertFalse(clock.takeSlice());
+            assertEquals(OK, clock.charge(1));
+            assertTrue(clock.takeSlice());
+            assertFalse(clock.takeSlice());
+            assertEquals(0.05, clock.cpuTime());
+            assertEquals(TIMEOUT, clock.charge(slice));
+            assertTrue(clock.takeSlice());
+            assertEquals(OK, clock.charge(9 * slice));
+            assertFalse(clock.expired());
+            assertEquals(ABORT, clock.charge(slice));
+            assertTrue(clock.expired());
+        }
+    }
+
+    @Test
+    void snapshotsCarryTheRemainingWorkAndOnlyARealYieldResetsTheDeadline() {
+        var clock = budget(TWO);
+        clock.charge(20_000);
+        assertTrue(clock.takeSlice());
+        var copy = budget(TWO);
+        copy.restore(clock.instructions(), clock.sinceYield(), clock.debt());
+        assertEquals(0.1, copy.cpuTime());
+        assertTrue(copy.takeSlice());
+        assertFalse(copy.takeSlice());
+        assertEquals(ABORT, copy.charge(100_000));
+        clock.yielded();
+        assertFalse(clock.takeSlice());
+        assertEquals(0.1, clock.cpuTime());
+        assertEquals(OK, clock.charge(10_000));
+        assertEquals(TIMEOUT, clock.charge(10_000));
+    }
+
+    @Test
+    void unevenMeteringCannotSkipTheTimeoutOrDropPartialWork() {
+        var clock = budget(TWO);
+        assertEquals(OK, clock.charge(19_999));
+        assertTrue(clock.takeSlice());
+        assertEquals(TIMEOUT, clock.charge(17));
+        assertTrue(clock.takeSlice());
+        assertEquals(16, clock.debt());
+        assertEquals(OK, clock.charge(1));
+        assertEquals(ABORT, clock.charge(100_000));
+    }
+
+    @Test
+    void invalidMeteringAndCounterImagesCannotGrantExtraWork() {
+        var clock = budget(TWO);
+        clock.charge(500);
+        assertThrows(IllegalArgumentException.class, () -> clock.charge(-1));
+        assertThrows(IllegalArgumentException.class, () -> clock.charge(0));
+        assertThrows(IllegalArgumentException.class, () -> clock.restore(1, 2, 0));
+        assertThrows(IllegalArgumentException.class, () -> clock.restore(2, 1, 2));
+        assertThrows(IllegalArgumentException.class, () -> clock.restore(2, 1, -1));
+        assertEquals(500, clock.debt());
+        clock.restore(Long.MAX_VALUE, 0, 0);
+        assertThrows(ArithmeticException.class, () -> clock.charge(1));
+        assertEquals(0, clock.debt());
+    }
+
+    @Test
+    void missingProcessorCannotSpendAnySlices() {
+        var clock = budget(NONE);
+        assertEquals(0, clock.cpuTime());
+        assertFalse(clock.takeSlice());
+        assertThrows(IllegalStateException.class, () -> clock.charge(1));
+    }
+}

@@ -12,6 +12,10 @@ public record Callback<T>(String doc, int directLimit, Access access, Handler<T>
     /** Optional per-invocation pricing. Must not change device state before the call is accepted. */
     public interface DirectCost {
         double directCost(String method, Arguments args, double standard);
+
+        default double directCost(CallContext caller, String method, Arguments args, double standard) {
+            return directCost(method, args, standard);
+        }
     }
 
     public enum Access { METHOD, GETTER, SETTER, GETTER_SETTER }

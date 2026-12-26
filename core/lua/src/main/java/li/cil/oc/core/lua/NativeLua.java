@@ -1,6 +1,7 @@
 package li.cil.oc.core.lua;
 
 import li.cil.oc.core.runtime.Architecture;
+import li.cil.oc.core.runtime.ExecutionBudget;
 import li.cil.oc.core.runtime.ExecutionContext;
 import li.cil.oc.core.runtime.ExecutionResult;
 import li.cil.repack.com.naef.jnlua.LuaState;
@@ -51,14 +52,13 @@ final class NativeLua implements Architecture {
     private final ExecutionContext context;
     private final UUID tmp;
     private final int limit;
-    private final int slice;
-    private final long deadline;
+    private final ExecutionBudget budget;
     private LuaState lua;
     private NativeSlices runner;
     private boolean checkpointing;
     // Costs advance in steps of 250. Reserve 1 for a pending result with no cost left.
     private static final long READY = 1;
-    private long instructions, sinceYield, debt;
+    private boolean resultPending;
     private boolean waiting;
     private String failure;
     private int saveRef, restoreRef;
@@ -68,8 +68,7 @@ final class NativeLua implements Architecture {
         this.context = context;
         this.tmp = tmp;
         limit = context.hardware().memoryBytes();
-        slice = context.hardware().cpu().instructionsPerTick();
-        deadline = (long) context.config().yieldTimeoutTicks() * slice;
+        budget = context.budget();
     }
 
     private void boot() throws Exception {
@@ -115,7 +114,7 @@ final class NativeLua implements Architecture {
             checkpointing = true;
             try {
                 runner.advance();
-                debt = Math.max(READY, debt);
+                resultPending = true;
             } finally {
                 checkpointing = false;
             }
@@ -124,9 +123,9 @@ final class NativeLua implements Architecture {
             out.writeUTF(tmp == null ? "" : tmp.toString());
             out.writeBoolean(lua != null);
             if (lua == null) return;
-            out.writeLong(instructions);
-            out.writeLong(sinceYield);
-            out.writeLong(debt);
+            out.writeLong(budget.instructions());
+            out.writeLong(budget.sinceYield());
+            out.writeLong(resultPending && budget.debt() == 0 ? READY : budget.debt());
             out.writeBoolean(waiting);
             out.writeUTF(failure == null ? "" : failure);
             int top = lua.getTop();
@@ -151,9 +150,11 @@ final class NativeLua implements Architecture {
         var in = DeviceImage.open(FORMAT, data);
         if (!in.readUTF().equals(tmp == null ? "" : tmp.toString())) throw new IOException("Temporary disk changed");
         if (!in.readBoolean()) return pending ? this::boot : null;
-        instructions = in.readLong();
-        sinceYield = in.readLong();
-        debt = in.readLong();
+        long instructions = in.readLong();
+        long sinceYield = in.readLong();
+        long debt = in.readLong();
+        resultPending = debt != 0;
+        budget.restore(instructions, sinceYield, debt == READY ? 0 : debt);
         waiting = in.readBoolean();
         failure = in.readUTF();
         if (failure.isEmpty()) failure = null;
@@ -170,19 +171,18 @@ final class NativeLua implements Architecture {
         return pending ? this::invoke : null;
     }
 
-    double cpuTime() { return instructions / (20.0 * slice); }
+    double cpuTime() { return budget.cpuTime(); }
 
     private int host(LuaState state) {
         Object result = switch (state.toString(1)) {
             case "count" -> {
-                instructions += 250;
-                debt += 250;
-                sinceYield += 250;
-                if (!checkpointing && debt >= slice) {
-                    debt -= slice;
-                    if (!runner.pause()) yield 2;
-                }
-                yield sinceYield >= deadline + 10L * slice ? 2 : sinceYield == deadline ? 1 : 0;
+                var status = budget.charge(250);
+                if (!checkpointing && budget.takeSlice() && !runner.pause()) yield 2;
+                yield switch (status) {
+                    case OK -> 0;
+                    case TIMEOUT -> 1;
+                    case ABORT -> 2;
+                };
             }
             case "sliceDue" -> checkpointing;
             case "totalMemory" -> limit;
@@ -307,7 +307,6 @@ final class NativeLua implements Architecture {
             lua.pushBoolean(false);
             push(e.getMessage() == null ? "component call failed" : e.getMessage());
         }
-        if (context.pauseTicks() > 0) releaseWorker();
         return true;
     }
 
@@ -321,7 +320,7 @@ final class NativeLua implements Architecture {
 
     @Override public ExecutionResult resume() {
         if (lua == null) return (ExecutionResult.HostCall) this::boot;
-        boolean run = debt == 0 || (runner != null && runner.paused());
+        boolean run = !resultPending;
         if (waiting) {
             waiting = false;
             var signal = context.pollSignal();
@@ -338,12 +337,9 @@ final class NativeLua implements Architecture {
                 if (runner.paused()) return new ExecutionResult.Sleep(0);
             }
             // Only restored or checkpointed workloads can still have work charged in advance.
-            if (debt >= slice) {
-                debt = Math.max(READY, debt - slice);
-                return new ExecutionResult.Sleep(0);
-            }
-            if (debt == READY) debt = 0;
-            if (sinceYield >= deadline + 10L * slice) throw new IllegalStateException("too long without yielding");
+            if (budget.takeSlice()) return new ExecutionResult.Sleep(0);
+            resultPending = false;
+            if (budget.expired()) throw new IllegalStateException("too long without yielding");
             if (failure != null) throw new IllegalStateException(failure);
             if (lua.status(1) != LuaState.YIELD) {
                 if (!lua.toBoolean(2)) throw new IllegalStateException(lua.isString(3) ? text(3) : "Lua execution failed");
@@ -360,17 +356,13 @@ final class NativeLua implements Architecture {
                     lua.setTop(1);
                     waiting = true;
                     if (seconds > 0) releaseWorker();
-                    sinceYield = debt = 0;
+                    budget.yielded();
                     return new ExecutionResult.Sleep((int) Math.ceil(seconds * 20));
                 }
                 case "invoke" -> {
                     if (!invoke()) {
-                        sinceYield = debt = 0;
+                        budget.yielded();
                         return (ExecutionResult.HostCall) this::invoke;
-                    }
-                    if (context.pauseTicks() > 0) {
-                        sinceYield = debt = 0;
-                        return new ExecutionResult.Sleep(0);
                     }
                     run = true;
                 }
