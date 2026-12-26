@@ -43,7 +43,10 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     public ComponentNetwork.Node node() { return node; }
-    public State state() { return state; }
+    public State state() {
+        var current = context;
+        return state == State.RUNNING && current != null && current.pauseTicks() > 0 ? State.SLEEPING : state;
+    }
     public Exception lastError() { return lastError; }
 
     @Override
@@ -60,6 +63,11 @@ public final class Machine implements CallContext, AutoCloseable {
     public boolean signal(String name, Object... args) {
         var current = context;
         return current != null && current.signal(name, args);
+    }
+
+    @Override
+    public void pause(int ticks) {
+        if (context != null) context.pause(ticks);
     }
 
     @Override
@@ -112,6 +120,7 @@ public final class Machine implements CallContext, AutoCloseable {
             context.advanceClock();
             if (state == State.SLEEPING && --delay > 0 && !context.hasSignals()) return;
             state = State.RUNNING;
+            if (context.pauseTicks() > 0) return;
             context.beginTick(pending != null);
             if (pending != null) {
                 var call = pending;
@@ -140,11 +149,13 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     private static final int FORMAT = 0x4f434d01;
+    private static final int PAUSED = 0x4f434d02;
 
     /** Capture live execution between ticks. The host saves device state alongside this image. */
     public byte[] snapshot() throws IOException {
         if (busy || engine == null) throw new IOException("Expected a running machine between ticks");
-        return DeviceImage.encode(FORMAT, out -> {
+        int pause = context.pauseTicks();
+        return DeviceImage.encode(pause > 0 ? PAUSED : FORMAT, out -> {
             out.writeUTF(name);
             out.writeUTF(node.address().toString());
             out.writeUTF(hardware.cpu().name());
@@ -153,6 +164,7 @@ public final class Machine implements CallContext, AutoCloseable {
             out.writeInt(config.yieldTimeoutTicks());
             out.writeLong(context.uptimeTicks());
             out.writeInt(state == State.SLEEPING ? delay : 0);
+            if (pause > 0) out.writeInt(pause);
             out.writeBoolean(pending != null);
             // Finishing a non-yieldable library call for Eris can enqueue a signal.
             byte[] continuation = engine.snapshot();
@@ -166,13 +178,16 @@ public final class Machine implements CallContext, AutoCloseable {
     /** Restore a trusted image into a stopped machine with the same identity and hardware. */
     public void restore(byte[] image) throws IOException {
         if (busy || engine != null || state == State.CLOSED) throw new IOException("Expected a stopped machine");
-        var in = DeviceImage.open(FORMAT, image);
+        boolean paused = image.length >= 4 && java.nio.ByteBuffer.wrap(image).getInt() == PAUSED;
+        var in = DeviceImage.open(paused ? PAUSED : FORMAT, image);
         if (!name.equals(in.readUTF()) || !node.address().toString().equals(in.readUTF())
                 || !hardware.cpu().name().equals(in.readUTF()) || hardware.memoryBytes() != in.readInt()
                 || hardware.callBudget() != in.readDouble() || config.yieldTimeoutTicks() != in.readInt())
             throw new IOException("Machine identity or hardware changed");
         long uptime = in.readLong();
         int sleep = in.readInt();
+        int pause = paused ? in.readInt() : 0;
+        if (paused && pause < 1) throw new IOException("Invalid device pause");
         boolean deferred = in.readBoolean();
         int count = in.readInt();
         if (uptime < 0 || sleep < 0 || (deferred && sleep > 0) || count < 0 || count > config.maxSignalQueueSize())
@@ -182,6 +197,7 @@ public final class Machine implements CallContext, AutoCloseable {
         if (!start()) throw new IOException("Cannot start machine", lastError);
         try {
             context.restore(uptime, signals);
+            if (paused) context.pause(pause);
             delay = sleep;
             state = sleep > 0 ? State.SLEEPING : State.RUNNING;
             pending = engine.restore(in.readAllBytes(), deferred);

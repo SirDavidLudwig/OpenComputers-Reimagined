@@ -31,6 +31,7 @@ public final class ExecutionContext implements CallContext {
     private boolean hostCall;
     private double budget;
     private long uptimeTicks;
+    private int pauseTicks;
     private final int signalLimit;
     private long queuedBytes;
 
@@ -56,7 +57,20 @@ public final class ExecutionContext implements CallContext {
     public UUID address() { return computer; }
     public long uptimeTicks() { return uptimeTicks; }
 
-    void advanceClock() { uptimeTicks++; }
+    void advanceClock() {
+        uptimeTicks++;
+        if (pauseTicks > 0) pauseTicks--;
+    }
+
+    @Override
+    public void pause(int ticks) {
+        checkOpen();
+        if (ticks < 1) throw new IllegalArgumentException("Pause must be positive");
+        pauseTicks = Math.max(pauseTicks, ticks);
+    }
+
+    /** Engines must yield with the completed result when a device requests a pause. */
+    public int pauseTicks() { return pauseTicks; }
 
     public long worldTime() {
         checkOpen();

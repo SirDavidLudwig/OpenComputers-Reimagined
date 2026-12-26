@@ -307,6 +307,7 @@ final class NativeLua implements Architecture {
             lua.pushBoolean(false);
             push(e.getMessage() == null ? "component call failed" : e.getMessage());
         }
+        if (context.pauseTicks() > 0) releaseWorker();
         return true;
     }
 
@@ -366,6 +367,10 @@ final class NativeLua implements Architecture {
                     if (!invoke()) {
                         sinceYield = debt = 0;
                         return (ExecutionResult.HostCall) this::invoke;
+                    }
+                    if (context.pauseTicks() > 0) {
+                        sinceYield = debt = 0;
+                        return new ExecutionResult.Sleep(0);
                     }
                     run = true;
                 }

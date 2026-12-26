@@ -127,6 +127,69 @@ class MachineTest {
     }
 
     @Test
+    void deviceDelayBlocksSignalsButDoesNotSurvivePowerOff() {
+        var runtime = runtime(context -> () -> {
+            steps++;
+            context.pause(3);
+            return new Sleep(0);
+        });
+        try (var machine = runtime.createMachine("test", id)) {
+            assertTrue(machine.start());
+            machine.tick();
+            assertTrue(machine.signal("queued"));
+            machine.tick();
+            machine.tick();
+            assertEquals(1, steps);
+            assertEquals(SLEEPING, machine.state());
+            machine.tick();
+            assertEquals(2, steps);
+            assertEquals(4, boots.getFirst().uptimeTicks());
+            assertEquals("queued", boots.getFirst().pollSignal().name());
+            machine.stop();
+            assertTrue(machine.start());
+            machine.tick();
+            assertEquals(3, steps);
+        }
+    }
+
+    @Test
+    void checkpointSurvivesADeviceDelayLongerThanGuestSleep() throws Exception {
+        var runtime = runtime(context -> new Architecture() {
+            public ExecutionResult resume() {
+                steps++;
+                context.pause(4);
+                return new Sleep(1);
+            }
+            public byte[] snapshot() { return new byte[0]; }
+            public HostCall restore(byte[] data, boolean pending) { return null; }
+        });
+        try (var machine = runtime.createMachine("test", id)) {
+            assertTrue(machine.start());
+            assertThrows(IllegalArgumentException.class, () -> machine.pause(0));
+            machine.tick();
+            machine.tick();
+            machine.tick();
+            var image = machine.snapshot();
+            machine.stop();
+            machine.restore(image);
+            machine.tick();
+            assertEquals(1, steps);
+            machine.tick();
+            assertEquals(2, steps);
+        }
+    }
+
+    @Test
+    void cleanupCanReadStateAfterTheExecutionContextIsReleased() {
+        try (var machine = runtime(context -> () -> new Shutdown(false)).createMachine("test", id)) {
+            assertTrue(machine.start());
+            machine.onShutdown(c -> assertNotNull(machine.state()));
+            machine.tick();
+            assertEquals(STOPPED, machine.state(), () -> String.valueOf(machine.lastError()));
+        }
+    }
+
+    @Test
     void signalsWakeSleepAndSnapshotBinaryAndTableDataInFifoOrder() throws Exception {
         var machine = runtime(context -> () -> { steps++; return new Sleep(100); }).createMachine("test", id);
         machine.start();

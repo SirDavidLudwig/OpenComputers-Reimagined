@@ -193,6 +193,10 @@ final class CobaltArchitecture implements Architecture {
                         sinceYield = 0;
                         return (ExecutionResult.HostCall) () -> invoke(output);
                     }
+                    if (context.pauseTicks() > 0) {
+                        sinceYield = 0;
+                        return new ExecutionResult.Sleep(0);
+                    }
                 }
                 default -> throw new LuaError("unexpected firmware yield");
             }

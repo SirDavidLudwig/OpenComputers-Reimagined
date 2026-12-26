@@ -424,6 +424,44 @@ class LuaLimitsTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "false,4,false", "false,0,false", "true,4,false", "true,0,false", "true,4,true", "true,0,true"})
+    void deviceLatencySuspendsTheGuestAndReturnsTheResultOnce(boolean nativeEngine, int limit, boolean restore)
+            throws Exception {
+        this.nativeEngine = nativeEngine;
+        try (var pc = boot(MachineHardware.DEFAULT, """
+                local card = component.proxy(component.list("card")())
+                local text, count = card.read()
+                assert(text == "payload" and count == 1)
+                """)) {
+            var reads = new int[1];
+            var type = new ComponentType<int[]>("card", Map.of("read",
+                    new Callback<>("Read", limit, Callback.Access.METHOD, (d, c, a) -> {
+                        c.pause(3);
+                        return new Object[]{"payload", ++d[0]};
+                    })));
+            var node = runtime.network().addNode(Visibility.NETWORK);
+            node.attach(new Component<>(type, reads), Visibility.NEIGHBORS);
+            pc.node().connect(node);
+            for (int i = 0; i < 10 && reads[0] == 0; i++) pc.tick();
+            assertEquals(1, reads[0]);
+            assertEquals(SLEEPING, pc.state());
+            assertTrue(pc.signal("wake"));
+            pc.tick();
+            if (restore) {
+                var snapshot = pc.snapshot();
+                pc.stop();
+                pc.restore(snapshot);
+            }
+            pc.tick();
+            assertEquals(SLEEPING, pc.state());
+            pc.tick();
+            assertEquals(STOPPED, pc.state(), () -> String.valueOf(pc.lastError()));
+            assertEquals(1, reads[0]);
+        }
+    }
+
     @Test
     void sleepingMachinesReleaseTheirNativeWorkerAndWakeOnInput() throws Exception {
         nativeEngine = true;
