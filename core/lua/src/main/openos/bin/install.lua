@@ -88,8 +88,13 @@ local function installDisk(index)
     end
   end
   -- The EEPROM must not boot an interrupted copy.
-  copy("/init.lua", "/.init.tmp")
-  assert(target.rename("/.init.tmp", "/init.lua"))
+  local staging, suffix = "/.init.tmp", 0
+  while target.exists(staging) do
+    suffix = suffix + 1
+    staging = "/.init.tmp" .. suffix
+  end
+  copy("/init.lua", staging)
+  assert(target.rename(staging, "/init.lua"))
   assert(computer.setBootAddress(address), "could not set boot address")
   print("Installation complete! Run reboot to boot from the hard drive.")
 end

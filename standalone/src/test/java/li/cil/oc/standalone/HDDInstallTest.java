@@ -122,4 +122,25 @@ class HDDInstallTest {
             expect(pc, "fdisk", "No partition table");
         }
     }
+
+    @Test
+    void copyingACustomizedInstallationPreservesFilesNamedLikeTheBootStagingFile() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            awaitBoot(pc);
+            expect(pc, "fdisk init", "Initialized");
+            expect(pc, "fdisk add 1090", "Added partition 1");
+            expect(pc, "fdisk add 957", "Added partition 2");
+            expect(pc, "install 1", "Installation complete!");
+            pc.power("restart");
+            awaitBoot(pc);
+            // Make the customized distribution small enough for the second partition.
+            expect(pc, "rm -r /usr/man", "/home #");
+            expect(pc, "echo marker > /.init.tmp", "/home #");
+            expect(pc, "install 2", "Installation complete!");
+            expect(pc, "echo changed > /.init.tmp", "/home #");
+            pc.power("restart");
+            awaitBoot(pc);
+            expect(pc, "cat /.init.tmp", "marker\n");
+        }
+    }
 }
