@@ -64,9 +64,10 @@ public final class ExecutionBudget {
         started = true;
         lastSample = now;
         frozen = paused;
-        limit = (int) (credit / PERIOD);
-        // Batch at least 1 ms so frequent wakes cannot outrun a bulk instruction hook.
-        return !paused && limit >= slice / 50 && limit > 0;
+        // Whole milliseconds keep every CPU tier aligned to bulk instruction hooks.
+        int perMillis = slice / 50;
+        limit = perMillis == 0 ? 0 : (int) (credit / PERIOD / perMillis) * perMillis;
+        return !paused && limit > 0;
     }
 
     long credit() { return credit; }

@@ -187,7 +187,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     @Override public long nanoTime() { return clock.getAsLong(); }
     @Override public boolean paused() {
         var server = level.getServer();
-        return server.isPaused() || server.tickRateManager().isFrozen();
+        return server.isPaused() || server.tickRateManager().isFrozen() || !level.shouldTickBlocksAt(worldPosition);
     }
 
     @Override public long worldTime() { return level.getGameTime(); }

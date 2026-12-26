@@ -1,5 +1,6 @@
 package li.cil.oc.core.runtime;
 
+import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.device.Eeprom;
@@ -11,6 +12,9 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static li.cil.oc.core.runtime.Machine.State.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -178,6 +182,40 @@ class MachineEnergyTest {
             pc.tick();
             assertEquals(10, steps);
             assertEquals(5, pc.energy());
+        }
+    }
+
+    @Test
+    void busyTicksRenewDirectCallsAndSettleEachDisplayBillAfterTheWorkerReturns() throws Exception {
+        var ready = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var screen = UUID.randomUUID();
+        var runtime = runtime(ctx -> () -> {
+            assertNotNull(ctx.tryInvoke(screen, "touch"));
+            assertNull(ctx.tryInvoke(screen, "touch"));
+            ready.countDown();
+            assertTrue(release.await(3, TimeUnit.SECONDS));
+            assertNotNull(ctx.tryInvoke(screen, "touch"));
+            return new Sleep(20);
+        });
+        var panel = runtime.network().addNode(screen, Visibility.NETWORK);
+        Component.PowerConsumer display = caller -> assertTrue(caller.consumeEnergy(0.25));
+        var touch = new Callback<Component.PowerConsumer>("", 1, Callback.Access.METHOD, (d, c, a) -> new Object[0]);
+        panel.attach(new Component<>(new ComponentType<>("screen", Map.of("touch", touch)), display), Visibility.NEIGHBORS);
+        try (var workers = Executors.newSingleThreadExecutor();
+             var pc = runtime.createMachine("test", id)) {
+            pc.node().connect(panel);
+            pc.power().configure(20, 20, false);
+            pc.runAsync(workers, ignored -> {}, () -> {});
+            assertTrue(pc.start());
+            pc.tick();
+            assertTrue(ready.await(2, TimeUnit.SECONDS));
+            advance(pc, 19);
+            assertEquals(10, pc.energy());
+            release.countDown();
+            pc.awaitExecution();
+            assertNull(pc.lastError());
+            assertEquals(9.5, pc.energy());
         }
     }
 

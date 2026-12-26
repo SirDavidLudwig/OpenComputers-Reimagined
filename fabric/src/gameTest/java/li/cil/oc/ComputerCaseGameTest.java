@@ -305,6 +305,10 @@ public class ComputerCaseGameTest {
     @GameTest
     public void idleTerminalWakesBetweenServerTicks(GameTestHelper test) {
         var pc = place(test, POS, "computer_case_3");
+        var inactive = new ComputerCaseEntity(pc.getBlockPos().offset(100000, 0, 0), pc.getBlockState());
+        inactive.setLevel(test.getLevel());
+        test.assertTrue(inactive.paused(), "Worker runs outside ticking chunks");
+        test.assertFalse(pc.paused(), "Loaded case cannot run");
         var player = near(test);
         equip(menu(pc, player));
         var terminal = (TerminalMenu) terminal(test, POS.above(), player, 2);

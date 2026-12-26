@@ -102,6 +102,26 @@ class ExecutionBudgetTest {
     }
 
     @Test
+    void fractionalRefillsPreserveWholeHooksAndCannotCollideWithSnapshotMarkers() {
+        var host = new ComputerRuntimeTest.Host() {
+            long now;
+            @Override public long nanoTime() { return now; }
+        };
+        var meter = budget(TWO);
+        assertTrue(meter.beginSlice(host));
+        meter.charge(50_000);
+        assertTrue(meter.takeSlice());
+        host.now += 1_499_000;
+        assertTrue(meter.beginSlice(host));
+        do { meter.charge(250); } while (!meter.takeSlice());
+        assertEquals(0, meter.debt());
+        host.now += 501_000;
+        assertTrue(meter.beginSlice(host));
+        do { meter.charge(250); } while (!meter.takeSlice());
+        assertEquals(52_000, meter.instructions());
+    }
+
+    @Test
     void missingProcessorCannotSpendAnySlices() {
         var clock = budget(NONE);
         assertEquals(0, clock.cpuTime());
