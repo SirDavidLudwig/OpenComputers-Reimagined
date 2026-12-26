@@ -49,7 +49,7 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
             entry("setResolution", direct("Resize", (g,c,a) -> g.resize(c, a, false))),
             entry("maxDepth", operation("Maximum color depth", (g,s,c,a) -> new Object[]{g.depth(s)})),
             entry("getDepth", operation("Current color depth", (g,s,c,a) -> new Object[]{s.depth()})),
-            entry("setDepth", operation("Change color depth", (g,s,c,a) -> {
+            entry("setDepth", operation(16, 16, 16, "Change color depth", (g,s,c,a) -> {
                 int depth = a.checkInteger(0);
                 if (depth > g.depth(s)) throw new IllegalArgumentException("unsupported depth");
                 return new Object[]{s.setDepth(depth)};

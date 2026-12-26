@@ -29,6 +29,13 @@ class DisplayTierTest {
     }
 
     @Test
+    void fastQueriesDoNotRemoveTheColorDepthChangeLimit() {
+        var methods = GraphicsCard.TYPE.methods();
+        assertEquals(Integer.MAX_VALUE, methods.get("getDepth").directLimit());
+        assertEquals(16, methods.get("setDepth").directLimit());
+    }
+
+    @Test
     void allNinePairsUseTheLowerTierAndRejectUnsupportedModesAtomically() throws Exception {
         for (var monitor : DisplayTier.values()) {
             for (var card : DisplayTier.values()) {
