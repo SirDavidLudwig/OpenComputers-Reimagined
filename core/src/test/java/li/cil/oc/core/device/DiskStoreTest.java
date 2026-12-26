@@ -1,4 +1,4 @@
-package li.cil.oc.standalone;
+package li.cil.oc.core.device;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;

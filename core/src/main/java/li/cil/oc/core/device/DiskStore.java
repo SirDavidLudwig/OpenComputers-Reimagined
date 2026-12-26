@@ -1,4 +1,4 @@
-package li.cil.oc.standalone;
+package li.cil.oc.core.device;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -20,8 +20,8 @@ import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static java.nio.file.StandardOpenOption.*;
 import static li.cil.oc.core.device.Drive.SECTOR;
 
-/** The computer's folder lock covers the entire load, stage, checkpoint and commit sequence. */
-final class DiskStore implements AutoCloseable {
+/** The host must hold an exclusive lock throughout the entire load, stage, checkpoint and commit sequence. */
+public final class DiskStore implements AutoCloseable {
     private static final int PACKED = 0x4f435301; // OCS v1
     private static final int HEADER = 3 * Integer.BYTES;
     private static final byte[] ZERO = new byte[SECTOR];
@@ -34,17 +34,17 @@ final class DiskStore implements AutoCloseable {
     private boolean committing;
     private boolean compact;
 
-    DiskStore(Path folder, int capacity) {
+    public DiskStore(Path folder, int capacity) {
         this(folder, capacity, "drive.ocdisk");
     }
 
-    DiskStore(Path folder, int capacity, String name) {
+    public DiskStore(Path folder, int capacity, String name) {
         if (capacity <= 0 || capacity % SECTOR != 0) throw new IllegalArgumentException("Invalid drive capacity");
         disk = folder.resolve(name);
         this.capacity = capacity;
     }
 
-    static int checksum(ByteBuffer image) {
+    public static int checksum(ByteBuffer image) {
         var crc = new CRC32();
         crc.update(image.duplicate().clear());
         return (int) crc.getValue();
@@ -55,7 +55,7 @@ final class DiskStore implements AutoCloseable {
         return disk.resolveSibling(disk.getFileName() + ".pending-" + (current == null ? "new" : Integer.toHexString(current)));
     }
 
-    ByteBuffer load(Integer expectedCrc) throws IOException {
+    public ByteBuffer load(Integer expectedCrc) throws IOException {
         if (loaded || !working.scope().isAlive()) throw new IllegalStateException("Drive already loaded or closed");
         loaded = true;
         // Only the working map lives through checkpoint replacement. Its file is never published.
@@ -88,9 +88,9 @@ final class DiskStore implements AutoCloseable {
         if (!loaded || !working.scope().isAlive()) throw new IllegalStateException("Drive is not open");
     }
 
-    boolean needsCompaction() { return compact; }
+    public boolean needsCompaction() { return compact; }
 
-    void stage(ByteBuffer image) throws IOException {
+    public void stage(ByteBuffer image) throws IOException {
         requireOpen();
         if (image.capacity() != capacity) throw new IOException("Invalid drive image length");
         image = image.duplicate().clear();
@@ -124,7 +124,7 @@ final class DiskStore implements AutoCloseable {
         }
     }
 
-    void commit() throws IOException {
+    public void commit() throws IOException {
         requireOpen();
         if (staged == null) return;
         committing = true;

@@ -1,5 +1,7 @@
 package li.cil.oc.standalone;
 
+import li.cil.oc.core.device.DiskStore;
+
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.device.BlockDevice;
 import li.cil.oc.core.device.Drive;

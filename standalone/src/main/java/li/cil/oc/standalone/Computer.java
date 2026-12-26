@@ -1,5 +1,7 @@
 package li.cil.oc.standalone;
 
+import li.cil.oc.core.device.DiskStore;
+
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;

@@ -1,5 +1,7 @@
 package li.cil.oc.standalone;
 
+import li.cil.oc.core.device.DiskStore;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
