@@ -37,6 +37,15 @@ public final class TextScreen implements Component.PowerConsumer {
     private double energyPerInterval;
     // VRAM pages stay dirty until uploaded, physical screens until the lit area is measured.
     boolean dirty = true;
+    private long revision;
+
+    private void changed() {
+        dirty = true;
+        revision++;
+    }
+
+    /** Compare on the same screen to skip unchanged frames. Zero denotes a dark panel. */
+    public long revision() { return isOn() ? revision : 0; }
 
     public TextScreen(DisplayTier tier) {
         this(tier.width, tier.height, tier.depth);
@@ -134,13 +143,13 @@ public final class TextScreen implements Component.PowerConsumer {
         foreground = colors.rgb(foreground);
         background = colors.rgb(background);
         colors = next;
-        dirty = true;
+        changed();
         return previous;
     }
 
     int setPalette(int index, int rgb) {
         int previous = colors.setPalette(index, rgb);
-        dirty = true;
+        changed();
         return previous;
     }
 
@@ -153,7 +162,7 @@ public final class TextScreen implements Component.PowerConsumer {
         if (w == viewportWidth && h == viewportHeight) return false;
         viewportWidth = w;
         viewportHeight = h;
-        dirty = true;
+        changed();
         return true;
     }
 
@@ -169,13 +178,13 @@ public final class TextScreen implements Component.PowerConsumer {
         width = w;
         height = h;
         cells = next;
-        dirty = true;
+        changed();
         viewport(w, h);
         return true;
     }
 
     void set(long x, long y, String text, boolean vertical) {
-        dirty = true;
+        changed();
         int fg = colors.encode(foreground);
         int bg = colors.encode(background);
         for (int i = 0; i < text.length() && x <= width && y <= height;) {
@@ -203,7 +212,7 @@ public final class TextScreen implements Component.PowerConsumer {
     }
 
     void fill(Area area, int codePoint) {
-        dirty = true;
+        changed();
         var cell = paint(codePoint);
         for (long row = area.top; row <= area.bottom; row++) {
             Arrays.fill(cells, index((int) area.left, (int) row), index((int) area.right, (int) row) + 1, cell);
@@ -225,7 +234,7 @@ public final class TextScreen implements Component.PowerConsumer {
                 cells[index((int) (sx + dx), (int) (sy + dy))] = cell;
             }
         }
-        dirty = true;
+        changed();
     }
 
     public void write(java.io.DataOutputStream out) throws java.io.IOException {
@@ -287,7 +296,7 @@ public final class TextScreen implements Component.PowerConsumer {
             colors = new ScreenColors(depth);
             on = state != 0;
             powered = state != 2;
-            dirty = true;
+            changed();
             if (depth == 4 || depth == 8) for (int i = 0; i < 16; i++) colors.setPalette(i, in.readInt());
             foreground = readColor(in);
             background = readColor(in);

@@ -316,6 +316,9 @@ public class ComputerCaseGameTest {
         long start = pc.uptime();
         while (pc.uptime() - start < 80 && pc.powered() && !text(pc).contains(input)) pc.tick();
         long typing = pc.uptime() - start;
+        var packet = terminal.screen.getUpdateTag(test.getLevel().registryAccess());
+        test.assertTrue(java.util.Arrays.equals(CaseFrame.encode(pc.screen()), packet.getByteArray("display").orElseThrow()),
+                "Screen update lagged behind the machine");
         terminal.clickMenuButton(player, 269);
         start = pc.uptime();
         while (pc.uptime() - start < 100 && pc.powered() && !text(pc).endsWith("/home #")) pc.tick();

@@ -35,6 +35,7 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
     private final Map<BlockPos, Keyboard> keyboards = new LinkedHashMap<>();
     private CaseComputer session;
     private Node panel;
+    private long revision;
     private byte[] frame = new byte[0];
     TextScreen display;
 
@@ -100,7 +101,6 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
                 if (removed != null) removed.node().remove();
             }
         }
-        sync();
     }
 
     boolean hasKeyboard() {
@@ -116,8 +116,10 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
         return null;
     }
 
-    private void sync() {
-        if (isRemoved()) return;
+    void sync() {
+        long current = display == null ? 0 : display.revision();
+        if (isRemoved() || current == revision) return;
+        revision = current;
         var next = CaseFrame.encode(display);
         if (Arrays.equals(frame, next)) return;
         frame = next;

@@ -71,6 +71,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
                 session.boot(level.getServer().getWorldPath(LevelResource.ROOT).resolve("opencomputers"));
             } else if (uptime % 4 == 0) session.refreshDisplays();
             session.machine.tick();
+            for (var screen : session.screens) screen.sync();
             if (++uptime % 100 == 1) session.save();
             if (session.machine.lastError() != null) throw session.machine.lastError();
             if (session.machine.state() != Machine.State.STOPPED) return;
