@@ -316,6 +316,7 @@ final class NativeLua implements Architecture {
     }
 
     private boolean invoke() {
+        if (runner != null) runner.checkRunning();
         try {
             var result = context.tryInvoke(UUID.fromString(text(3)), text(4), arguments(5));
             if (result == null) return false;

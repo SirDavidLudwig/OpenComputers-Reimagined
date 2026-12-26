@@ -21,9 +21,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 import static li.cil.oc.core.runtime.Machine.State.*;
@@ -650,38 +648,30 @@ class LuaLimitsTest {
     void stalledNativeSerializationCannotTrapTheHostOrRaceDisposal() throws Exception {
         nativeEngine = true;
         assertTrue(NativeLua.available());
-        var entered = new CountDownLatch(1);
-        var release = new Semaphore(0);
-        var disposed = new CountDownLatch(1);
+        var existing = Thread.getAllStackTraces().keySet();
         try (var pool = Executors.newSingleThreadExecutor();
-             var pc = boot(MachineHardware.DEFAULT, "computer.pullSignal(60)")) {
-            // Stand in for a blocked JNI call holding the real LuaState monitor.
+             var pc = boot(MachineHardware.DEFAULT, "component.invoke(..., 'setData', 'pending')")) {
+            run(pc, 2); // The EEPROM write is queued on the host.
+            assertEquals(RUNNING, pc.state());
+            var worker = Thread.getAllStackTraces().keySet().stream()
+                    .filter(t -> t.getName().equals("OpenComputers Lua") && !existing.contains(t))
+                    .findFirst().orElseThrow();
             var field = NativeLua.class.getDeclaredField("lua");
             field.setAccessible(true);
-            field.set(nativeCpu, new li.cil.repack.com.naef.jnlua.LuaStateFiveThree(Integer.MAX_VALUE) {
-                @Override public synchronized int getTop() {
-                    entered.countDown();
-                    release.acquireUninterruptibly();
-                    throw new IllegalStateException("late return");
-                }
-                @Override public synchronized void close() {
-                    super.close();
-                    disposed.countDown();
-                }
-            });
-            try {
-                var task = pool.submit(() -> {
+            var lua = (li.cil.repack.com.naef.jnlua.LuaState) field.get(nativeCpu);
+            // Model a blocked JNI call by holding the same monitor as JNLua.
+            synchronized (lua) {
+                pool.submit(() -> {
                     assertThrows(java.io.IOException.class, pc::snapshot);
                     assertThrows(java.io.IOException.class, pc::snapshot);
-                    pc.stop();
-                });
-                assertTrue(entered.await(2, TimeUnit.SECONDS));
-                task.get(7, TimeUnit.SECONDS);
-                assertEquals(1, disposed.getCount());
-            } finally {
-                release.release();
+                    pc.tick();
+                    assertEquals(CRASHED, pc.state());
+                    assertEquals("Native Lua worker stopped", pc.lastError().getMessage());
+                }).get(7, TimeUnit.SECONDS);
+                assertTrue(lua.isOpen());
             }
-            assertTrue(disposed.await(2, TimeUnit.SECONDS));
+            assertTrue(worker.join(java.time.Duration.ofSeconds(2)));
+            assertFalse(lua.isOpen());
         }
     }
 
