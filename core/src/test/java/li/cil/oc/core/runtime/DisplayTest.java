@@ -95,4 +95,35 @@ class DisplayTest {
         assertEquals(java.util.List.of(), call("buffers")[0]);
         machine.close();
     }
+
+    @Test
+    void resizeNotifiesAllComputersWatchingTheScreenOnlyWhenChanged() throws Exception {
+        var events = new java.util.ArrayList<Signal>();
+        var rt = ComputerRuntime.builder(new ComputerRuntimeTest.Host())
+                .architecture("monitor", ctx -> () -> {
+                    for (Signal signal; (signal = ctx.pollSignal()) != null;) events.add(signal);
+                    return new ExecutionResult.Sleep(0);
+                }).build();
+        try (var first = rt.createMachine("monitor",UUID.randomUUID());
+             var second = rt.createMachine("monitor",UUID.randomUUID())) {
+            var node = rt.network().addNode(id,Visibility.NETWORK);
+            node.attach(display,Visibility.NETWORK);
+            first.node().connect(node);
+            second.node().connect(node);
+            assertTrue(first.start());
+            assertTrue(second.start());
+            card.invoke("bind",first,id.toString());
+            card.invoke("setViewport",first,4,2);
+            card.invoke("setViewport",first,4,2);
+            first.tick();
+            second.tick();
+            assertEquals(2,events.size());
+            for (var signal : events) {
+                assertEquals("screen_resized",signal.name());
+                assertEquals(id.toString(),signal.arguments().checkString(0));
+                assertEquals(4,signal.arguments().checkInteger(1));
+                assertEquals(2,signal.arguments().checkInteger(2));
+            }
+        }
+    }
 }

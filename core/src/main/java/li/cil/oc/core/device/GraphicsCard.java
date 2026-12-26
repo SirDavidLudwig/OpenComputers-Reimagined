@@ -41,9 +41,10 @@ public final class GraphicsCard {
                     d.screen(c) == null ? unbound() : new Object[]{d.address.toString()})),
             entry("maxResolution", operation("Maximum dimensions", (g,s,a) -> g.active == 0 ? new Object[]{g.width(s), g.height(s)} : new Object[]{s.width, s.height})),
             entry("getResolution", RESOLUTION),
-            entry("getViewport", RESOLUTION),
-            entry("setResolution", operation("Resize", (g,s,a) ->
-                    new Object[]{g.active == 0 && g.resize(s, a.checkInteger(0), a.checkInteger(1))})),
+            entry("getViewport", operation("Visible dimensions", (g,s,a) ->
+                    new Object[]{s.viewportWidth(), s.viewportHeight()})),
+            entry("setViewport", direct("Crop the visible area", (g,c,a) -> g.resize(c, a, true))),
+            entry("setResolution", direct("Resize", (g,c,a) -> g.resize(c, a, false))),
             entry("maxDepth", operation("Maximum color depth", (g,s,a) -> new Object[]{g.depth(s)})),
             entry("getDepth", operation("Current color depth", (g,s,a) -> new Object[]{s.depth()})),
             entry("setDepth", operation("Change color depth", (g,s,a) -> {
@@ -173,28 +174,40 @@ public final class GraphicsCard {
     private int height(TextScreen s) { return tier == null ? s.maxHeight : Math.min(s.maxHeight, tier.height); }
     private int depth(TextScreen s) { return tier == null ? s.maxDepth : Math.min(s.maxDepth, tier.depth); }
 
-    private boolean resize(TextScreen s, int width, int height) {
-        if (width > width(s) || height > height(s)) throw new IllegalArgumentException("unsupported resolution");
-        return s.resize(width, height);
+    private boolean supports(int w, int h) {
+        return tier == null || (w <= tier.width && h <= tier.width && (long) w * h <= tier.width * tier.height);
+    }
+
+    private Object[] resize(CallContext caller, Arguments args, boolean viewport) {
+        int w = args.checkInteger(0);
+        int h = args.checkInteger(1);
+        if (active != 0) return new Object[]{false};
+        var s = screen(caller);
+        if (s == null) return unbound();
+        if (!supports(w, h)) throw new IllegalArgumentException("unsupported resolution");
+        boolean changed = viewport ? s.viewport(w, h) : s.resize(w, h);
+        if (changed) caller.emitFrom(address, "screen_resized", w, h);
+        return new Object[]{changed};
     }
 
     private Object[] bind(CallContext caller, String id, boolean reset) {
         var target = UUID.fromString(id);
         if (!(caller.device(target) instanceof TextScreen s)) return new Object[]{null, "no such screen"};
-        if (reset || s.width > width(s) || s.height > height(s)) s.resize(width(s), height(s));
+        boolean resized = (reset || !supports(s.width, s.height)) && s.resize(width(s), height(s));
         if (reset || s.depth() > depth(s)) s.setDepth(depth(s));
         if (reset) {
             s.foreground = 0xffffff;
             s.background = 0;
         }
         address = target;
+        if (resized) caller.emitFrom(address, "screen_resized", s.width, s.height);
         return new Object[]{true};
     }
 
     private TextScreen screen(CallContext caller) {
         if (address == null || !(caller.device(address) instanceof TextScreen s)) return null;
         // A different card can switch this screen to a mode the bound card cannot drive.
-        if (s.width > width(s) || s.height > height(s) || s.depth() > depth(s)) return null;
+        if (!supports(s.width, s.height) || s.depth() > depth(s)) return null;
         return s;
     }
 

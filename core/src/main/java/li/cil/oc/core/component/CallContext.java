@@ -9,5 +9,8 @@ public interface CallContext {
     /** Host-only lookup, or null if the device is not visible to this computer. */
     default Object device(java.util.UUID address) { return null; }
 
+    /** Broadcast a visible device's event to its observers on the host network. */
+    default void emitFrom(java.util.UUID address, String name, Object... args) {}
+
     boolean signal(String name, Object... args);
 }

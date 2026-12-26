@@ -248,4 +248,50 @@ class DisplayTierTest {
         call("bitblt",0,1,1,2,1,1);
         assertEquals(new TextScreen.Cell('B',0xffffff,0),screen.cell(2,1));
     }
+
+    @Test
+    void viewportCropsWithoutErasingAndResolutionOrResetRestoresFullSize() throws Exception {
+        bind(TWO,TWO);
+        call("set",80,25,"Z");
+        assertEquals(true,call("setViewport",20,10)[0]);
+        assertEquals(false,call("setViewport",20,10)[0]);
+        call("bind",id.toString(),false);
+        assertArrayEquals(new Object[]{80,25},call("getResolution"));
+        assertThrows(IllegalArgumentException.class,()->call("setViewport",0,2));
+        assertThrows(IllegalArgumentException.class,()->call("setViewport",80,26));
+        assertArrayEquals(new Object[]{20,10},call("getViewport"));
+        assertEquals("Z",call("get",80,25)[0]);
+        assertEquals(true,call("setResolution",80,25)[0]);
+        assertArrayEquals(new Object[]{80,25},call("getViewport"));
+        assertEquals(false,call("setResolution",80,25)[0]);
+        call("setViewport",30,10);
+        call("bind",id.toString());
+        assertArrayEquals(new Object[]{80,25},call("getViewport"));
+        call("allocateBuffer",20,10);
+        call("setActiveBuffer",1);
+        assertEquals(false,call("setViewport",5,3)[0]);
+        assertArrayEquals(new Object[]{20,10},call("getViewport"));
+    }
+
+    @Test
+    void tieredPortraitResolutionsRespectTheCellAndLongestSideLimits() throws Exception {
+        bind(THREE,ONE);
+        assertEquals(true,call("setResolution",16,50)[0]);
+        call("bind",id.toString(),false);
+        assertArrayEquals(new Object[]{16,50},call("getViewport"));
+        assertThrows(IllegalArgumentException.class,()->call("setResolution",17,50));
+        assertThrows(IllegalArgumentException.class,()->call("setResolution",1,51));
+        assertEquals(true,call("set",16,50,"!")[0]);
+        assertEquals('!',screen.cell(16,50).codePoint());
+    }
+
+    @Test
+    void offscreenDimensionsAreLimitedByMemoryRatherThanScreenShape() throws Exception {
+        bind(ONE,ONE);
+        assertEquals(1, call("allocateBuffer",1,800)[0]);
+        call("setActiveBuffer",1);
+        call("set",1,800,"Z");
+        call("bitblt",0,1,1,1,1,1,1,800);
+        assertEquals('Z', screen.cell(1,1).codePoint());
+    }
 }

@@ -180,7 +180,7 @@ final class ConsoleServer implements AutoCloseable {
                 var screen = pc.screen(slot);
                 boolean on = pc.running() && screen.isOn();
                 return new View(pc.address(), pc.state(), pc.uptime(), pc.error(), pc.devices(),
-                        screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.width(), screen.height(), screen.depth(), on, on ? rows(screen) : List.of(),
+                        screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.viewportWidth(), screen.viewportHeight(), screen.depth(), on, on ? rows(screen) : List.of(),
                         pc.openOS, pc.diskAddress);
             }
             default -> throw new IllegalArgumentException();
@@ -190,12 +190,12 @@ final class ConsoleServer implements AutoCloseable {
 
     private static List<List<Run>> rows(TextScreen screen) {
         var rows = new ArrayList<List<Run>>();
-        for (int y = 1; y <= screen.height(); y++) {
+        for (int y = 1; y <= screen.viewportHeight(); y++) {
             var row = new ArrayList<Run>();
-            for (int x = 1; x <= screen.width();) {
+            for (int x = 1; x <= screen.viewportWidth();) {
                 var cell = screen.cell(x, y);
                 var text = new StringBuilder();
-                while (x <= screen.width()) {
+                while (x <= screen.viewportWidth()) {
                     var next = screen.cell(x, y);
                     if (cell.foreground() != next.foreground() || cell.background() != next.background()) break;
                     text.appendCodePoint(next.codePoint());

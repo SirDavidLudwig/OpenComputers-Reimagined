@@ -54,6 +54,25 @@ class ConsoleServerTest {
                 assertTrue(System.nanoTime() < deadline, response.body());
                 Thread.sleep(100);
             }
+            assertEquals(204, request(client, home.resolve("paste"), token, "gpu.setViewport(15, 4)").statusCode());
+            assertEquals(204, request(client, home.resolve("down"), token, "13 28").statusCode());
+            assertEquals(204, request(client, home.resolve("up"), token, "13 28").statusCode());
+            deadline = System.nanoTime() + 5_000_000_000L;
+            while (true) {
+                var view = JsonParser.parseString(request(client, state, token, null).body()).getAsJsonObject();
+                if (view.get("width").getAsInt() == 15) {
+                    assertEquals(4, view.get("height").getAsInt());
+                    assertEquals(4, view.getAsJsonArray("rows").size());
+                    for (var row : view.getAsJsonArray("rows")) {
+                        var line = new StringBuilder();
+                        for (var run : row.getAsJsonArray()) line.append(run.getAsJsonObject().get("text").getAsString());
+                        assertEquals(15, line.codePointCount(0, line.length()));
+                    }
+                    break;
+                }
+                assertTrue(System.nanoTime() < deadline, "Viewport still " + view.get("width"));
+                Thread.sleep(100);
+            }
             var display = home.resolve("display");
             assertEquals(403, request(client, display, null, "1 3").statusCode());
             assertEquals(400, request(client, display, token, "0 2").statusCode());

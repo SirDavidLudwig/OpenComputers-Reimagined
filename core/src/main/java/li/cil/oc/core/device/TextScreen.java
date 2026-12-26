@@ -24,6 +24,8 @@ public final class TextScreen {
     ScreenColors colors;
     int width;
     int height;
+    private int viewportWidth;
+    private int viewportHeight;
     int foreground = 0xffffff;
     int background;
     private Cell[] cells;
@@ -52,6 +54,8 @@ public final class TextScreen {
     public int width() { return width; }
     public int depth() { return colors.depth; }
     public int height() { return height; }
+    public int viewportWidth() { return viewportWidth; }
+    public int viewportHeight() { return viewportHeight; }
     public boolean isOn() { return on; }
 
     private boolean power(boolean value) {
@@ -99,9 +103,18 @@ public final class TextScreen {
         return new Cell(codePoint, colors.encode(foreground), colors.encode(background));
     }
 
+    boolean viewport(int w, int h) {
+        if (w < 1 || h < 1 || w > width || h > height) throw new IllegalArgumentException("unsupported viewport size");
+        if (w == viewportWidth && h == viewportHeight) return false;
+        viewportWidth = w;
+        viewportHeight = h;
+        return true;
+    }
+
     boolean resize(int w, int h) {
-        if (w < 1 || h < 1 || w > maxWidth || h > maxHeight) throw new IllegalArgumentException("invalid resolution");
-        if (w == width && h == height) return false;
+        if (w < 1 || h < 1 || w > maxWidth || h > (maxDepth == 24 ? maxHeight : Math.max(maxWidth, maxHeight))
+                || (long) w * h > (long) maxWidth * maxHeight) throw new IllegalArgumentException("invalid resolution");
+        if (w == width && h == height) return viewport(w, h);
         var next = new Cell[w * h];
         Arrays.fill(next, paint(' '));
         for (int y = 0; y < Math.min(height, h); y++) {
@@ -110,6 +123,7 @@ public final class TextScreen {
         width = w;
         height = h;
         cells = next;
+        viewport(w, h);
         return true;
     }
 

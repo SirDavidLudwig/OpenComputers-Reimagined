@@ -52,6 +52,11 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     @Override
+    public void emitFrom(UUID address, String name, Object... args) {
+        node.emitFrom(address, name, args);
+    }
+
+    @Override
     public boolean signal(String name, Object... args) {
         var current = context;
         return current != null && current.signal(name, args);

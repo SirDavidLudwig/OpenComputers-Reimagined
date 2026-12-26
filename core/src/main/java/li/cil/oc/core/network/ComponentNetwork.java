@@ -241,6 +241,11 @@ public final class ComponentNetwork {
             return components().containsKey(address) ? nodes.get(address).component.device() : null;
         }
 
+        public void emitFrom(UUID source, String name, Object... args) {
+            resolve(source);
+            nodes.get(source).emit(name, args);
+        }
+
         /** Deliver an event with this device's address prepended to its arguments. */
         public void emit(String name, Object... args) {
             checkActive();
