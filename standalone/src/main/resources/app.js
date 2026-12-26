@@ -409,7 +409,8 @@ async function poll() {
     el("status").classList.remove("active");
     el("status").lastElementChild.textContent = "Offline";
   }
-  setTimeout(poll, document.hidden || el("power").disabled ? 1200 : 100);
+  const interval = active && document.activeElement === input ? 50 : 100;
+  setTimeout(poll, document.hidden || el("power").disabled ? 1200 : interval);
 }
 
 el("power").onclick = () => send("power", active ? "stop" : "start");

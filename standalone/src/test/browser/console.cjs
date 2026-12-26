@@ -50,6 +50,19 @@ async function test() {
     await open(page);
     assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
     await screen.click();
+    // Check the requested refresh interval independently of browser timer throttling.
+    await page.evaluate(() => {
+      const schedule = window.setTimeout;
+      window.setTimeout = (callback, delay, ...args) => {
+        if (callback.name === "poll") {
+          window.setTimeout = schedule;
+          window.pollDelay = delay;
+        }
+        return schedule(callback, delay, ...args);
+      };
+    });
+    const interval = await (await page.waitForFunction(() => window.pollDelay)).jsonValue();
+    assert(interval <= 50, `Active terminal waits ${interval}ms between frames`);
     await page.keyboard.insertText("12+54x");
     for (const inputType of ["deleteContentBackward","insertLineBreak"]) {
       await page.locator("#input").evaluate((el, inputType) => el.dispatchEvent(
