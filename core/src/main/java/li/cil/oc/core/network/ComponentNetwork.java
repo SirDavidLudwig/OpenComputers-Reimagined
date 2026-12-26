@@ -112,7 +112,7 @@ public final class ComponentNetwork {
         }
 
         /** Validate all sockets before unplugging anything. Update discovery once for the whole edit. */
-        public void replaceParts(List<Node> old, List<Node> next) {
+        public void replaceParts(List<Node> old, List<Node> next, Runnable commit) {
             checkActive();
             for (var part : next) {
                 checkPeer(part);
@@ -131,6 +131,8 @@ public final class ComponentNetwork {
                 neighbors.add(part);
                 part.neighbors.add(this);
             }
+            // Discovery may call back into the machine or throw. The graph is committed either way.
+            commit.run();
             var affected = new ArrayList<Node>();
             affected.add(this);
             for (var part : old) if (nodes.get(part.address) == part) affected.add(part);

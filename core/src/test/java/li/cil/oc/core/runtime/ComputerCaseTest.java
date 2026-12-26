@@ -74,6 +74,40 @@ class ComputerCaseTest {
         }
     }
 
+    @Test void disconnectedChipCannotAuthorizeBoot() {
+        try (var pc = computer()) {
+            var chip = new Part(Kind.EEPROM, 1, device(Eeprom.TYPE, new Eeprom()));
+            pc.install(new ComputerCase(1, Cpu.ONE, Ram.K256, null, Map.of(EEPROM, chip)));
+            chip.node().remove();
+            assertFalse(pc.start());
+            assertEquals("no EEPROM", pc.lastError().getMessage());
+        }
+    }
+
+    @Test void notificationFailureKeepsTheCommittedHardwareAndCannotBootMidEdit() {
+        try (var pc = computer()) {
+            var observer = runtime.network().addComputer(UUID.randomUUID(), (name, args) -> {
+                if (name.equals("component_added")) {
+                    assertFalse(pc.start());
+                    throw new IllegalStateException("listener");
+                }
+                return false;
+            });
+            pc.node().connect(observer);
+            var chip = new Part(Kind.EEPROM, 1, device(Eeprom.TYPE, new Eeprom()));
+            var visible = device(new ComponentType<>("expansion", Map.of()), new Object());
+            visible.setVisibility(NETWORK);
+            var card = new Part(Kind.CARD, 2, visible);
+            var next = new ComputerCase(2, Cpu.ONE, Ram.K384, null, Map.of(CARD1, card, EEPROM, chip));
+            assertEquals("listener", assertThrows(IllegalStateException.class, () -> pc.install(next)).getMessage());
+            assertTrue(pc.start());
+            assertEquals(Cpu.ONE, actual.cpu());
+            pc.stop();
+            pc.install(new ComputerCase(1, Cpu.NONE, null, null, Map.of()));
+            assertNull(pc.device(visible.address()));
+        }
+    }
+
     @Test void partsMoveBetweenComputersWithIdentityAndContentsAndCannotBeDoubleInstalled() throws Exception {
         var drive = device(Drive.TYPE, new Drive(8));
         var chip = device(Eeprom.TYPE, new Eeprom());

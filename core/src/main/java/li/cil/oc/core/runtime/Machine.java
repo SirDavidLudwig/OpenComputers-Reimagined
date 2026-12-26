@@ -53,11 +53,18 @@ public final class Machine implements CallContext, AutoCloseable {
     public void install(ComputerCase next) {
         if (busy || engine != null || state == State.CLOSED)
             throw new IllegalStateException("Power off before changing hardware");
-        node.replaceParts(inventory == null ? java.util.List.of() : inventory.nodes(), next.nodes());
-        inventory = next;
-        hardware = next.hardware();
-        state = State.STOPPED;
-        lastError = null;
+        busy = true;
+        try {
+            var previous = inventory == null ? java.util.List.<ComponentNetwork.Node>of() : inventory.nodes();
+            node.replaceParts(previous, next.nodes(), () -> {
+                inventory = next;
+                hardware = next.hardware();
+                state = State.STOPPED;
+                lastError = null;
+            });
+        } finally {
+            busy = false;
+        }
     }
 
     public ComponentNetwork.Node node() { return node; }
@@ -126,8 +133,11 @@ public final class Machine implements CallContext, AutoCloseable {
             if (hardware.cpu() == MachineHardware.Cpu.NONE) throw new IllegalStateException("no CPU");
             checkComponents();
             if (hardware.memory().isEmpty()) throw new IllegalStateException("no RAM");
-            if (inventory != null && !inventory.parts().containsKey(ComputerCase.Slot.EEPROM))
-                throw new IllegalStateException("no EEPROM");
+            if (inventory != null) {
+                var chip = inventory.parts().get(ComputerCase.Slot.EEPROM);
+                if (chip == null || !"eeprom".equals(node.components().get(chip.node().address())))
+                    throw new IllegalStateException("no EEPROM");
+            }
             if (!restoring && energy() < RUN_COST) throw new IllegalStateException("not enough energy");
             engine = Objects.requireNonNull(factory.open(context), "Architecture factory returned null");
             state = State.RUNNING;
