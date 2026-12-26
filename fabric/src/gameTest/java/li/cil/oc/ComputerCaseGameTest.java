@@ -342,6 +342,28 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void copiedBlockCannotReplaceRunningCheckpoint(GameTestHelper test) throws IOException {
+        var player = near(test);
+        var pc = place(test, POS, "computer_case_3");
+        var menu = menu(pc, player);
+        equip(menu);
+        menu.getSlot(6).set(ItemStack.EMPTY); // No disk lock to protect the original.
+        pc.toggle();
+        pc.tick();
+        var registries = test.getLevel().registryAccess();
+        var tag = pc.saveWithFullMetadata(registries);
+        var copy = place(test, POS.east(), "computer_case_3");
+        copy.toggle();
+        copy.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, tag));
+        copy.tick();
+        test.assertFalse(copy.powered(), "A copied case has control of the original checkpoint");
+        test.assertTrue(pc.load(pc.address(), "lua").isPresent(), "Original lost its checkpoint");
+        pc.toggle();
+        test.assertTrue(pc.load(pc.address(), "lua").isEmpty(), "Stale state after shutdown");
+        test.succeed();
+    }
+
+    @GameTest
     public void damagedCheckpoint(GameTestHelper test) throws IOException {
         var pc = place(test, POS, "computer_case_3");
         equip(menu(pc, near(test)));

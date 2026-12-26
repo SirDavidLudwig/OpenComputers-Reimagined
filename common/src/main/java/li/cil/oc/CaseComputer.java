@@ -177,6 +177,8 @@ final class CaseComputer implements AutoCloseable {
         save();
         if (!LuaArchitecture.supportsSnapshots()) return;
         owner.save(owner.address(), "lua", DeviceImage.encode(FORMAT, out -> {
+            out.writeUTF(owner.getLevel().dimension().identifier().toString());
+            out.writeLong(owner.getBlockPos().asLong());
             out.writeLong(uptime);
             out.writeInt(devices.size());
             for (var id : devices) out.writeUTF(id.toString());
@@ -223,6 +225,9 @@ final class CaseComputer implements AutoCloseable {
 
     private long restore(byte[] image) throws Exception {
         var in = DeviceImage.open(FORMAT, image);
+        if (!owner.getLevel().dimension().identifier().toString().equals(in.readUTF())
+                || owner.getBlockPos().asLong() != in.readLong())
+            throw new IOException("Checkpoint belongs to a different case location");
         long uptime = in.readLong();
         if (uptime < 0 || in.readInt() != devices.size()) throw new IOException("Invalid case state");
         for (var id : devices)
