@@ -5,6 +5,9 @@ import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.ComponentType;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -168,6 +171,37 @@ public final class GraphicsCard {
         next = 1;
         active = used = 0;
         return count;
+    }
+
+    public void writePages(DataOutputStream out) throws IOException {
+        out.writeInt(active);
+        out.writeInt(pages.size());
+        for (var entry : pages.entrySet()) {
+            out.writeInt(entry.getKey());
+            entry.getValue().write(out);
+        }
+    }
+
+    public void readPages(CallContext caller, DataInputStream in) throws IOException {
+        int selected = in.readInt();
+        int count = in.readInt();
+        if (count < 0 || count > capacity()) throw new IOException("Invalid page count");
+        var restored = new TreeMap<Integer, TextScreen>();
+        int cells = 0;
+        for (int i = 0; i < count; i++) {
+            int index = in.readInt();
+            if (index < 1 || index > capacity() || restored.containsKey(index)) throw new IOException("Invalid page index");
+            var page = TextScreen.readPage(in, capacity() - cells, tier == null ? 24 : tier.depth);
+            restored.put(index, page);
+            cells += page.width * page.height;
+        }
+        if (selected != 0 && !restored.containsKey(selected)) throw new IOException("Invalid active page");
+        if (!restored.isEmpty()) caller.onShutdown(release);
+        clear();
+        pages.putAll(restored);
+        active = selected;
+        used = cells;
+        while (pages.containsKey(next)) next++;
     }
 
     private int width(TextScreen s) { return tier == null ? s.maxWidth : Math.min(s.maxWidth, tier.width); }

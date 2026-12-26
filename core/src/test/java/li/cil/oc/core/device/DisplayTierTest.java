@@ -294,4 +294,22 @@ class DisplayTierTest {
         call("bitblt",0,1,1,1,1,1,1,800);
         assertEquals('Z', screen.cell(1,1).codePoint());
     }
+
+    @Test
+    void invalidPageImagesLeaveTheExistingVideoRamIntact() throws Exception {
+        bind(ONE,ONE);
+        call("allocateBuffer",3,1);
+        call("setActiveBuffer",1);
+        call("set",1,1,"xyz");
+        for (int[] data : new int[][]{{1,0}, {0,-1}, {0,801}, {0,1,0}, {0,1,801},
+                {1,1,1,Integer.MAX_VALUE,Integer.MAX_VALUE}, {1,1,1,1,1,8}, {1,1,1,1,1,1}}) {
+            var bytes = java.nio.ByteBuffer.allocate(4*data.length);
+            for (int i : data) bytes.putInt(i);
+            var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes.array()));
+            assertThrows(java.io.IOException.class, () -> gpu.device().readPages(caller, in));
+            assertEquals(1,call("getActiveBuffer")[0]);
+            assertEquals(797,call("freeMemory")[0]);
+            assertEquals("z",call("get",3,1)[0]);
+        }
+    }
 }

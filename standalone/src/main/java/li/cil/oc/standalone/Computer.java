@@ -54,6 +54,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int OPEN_OS = 0x4f435304;
     private static final int LIVE = 0x4f435305;
     private static final int LIVE_OS = 0x4f435306;
+    private static final int LIVE_GPU = 0x4f435307;
+    private static final int LIVE_GPU_OS = 0x4f435308;
     private static final int MAX_IMAGE = 24 * CAPACITY;
     private MemoryFileSystem temporary;
     private final ComponentNetwork.Node modemNode;
@@ -104,6 +106,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         this.openOS = openOS;
         this.lock = lock;
         byte[] live = null;
+        boolean hasPages = false;
         var tiers = new TreeMap<Integer, DisplayTier>();
         tiers.put(1, DisplayTier.TWO);
         if (Files.notExists(file)) {
@@ -126,8 +129,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
             }
             try (var in = new DataInputStream(new ByteArrayInputStream(saved, 0, saved.length - Integer.BYTES))) {
                 int version = in.readInt();
-                if (version < LEGACY || version > LIVE_OS) throw new IOException("Unknown computer image");
-                if ((version == OPEN_OS || version == LIVE_OS) != openOS) {
+                if (version < LEGACY || version > LIVE_GPU_OS) throw new IOException("Unknown computer image");
+                hasPages = version >= LIVE_GPU;
+                if ((version == OPEN_OS || version == LIVE_OS || version == LIVE_GPU_OS) != openOS) {
                     throw new IOException("Save belongs to " + (openOS ? "the Lua console" : "OpenOS"));
                 }
                 id = new UUID(in.readLong(), in.readLong());
@@ -174,7 +178,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         modemNode.attach(new Component<>(WiredModem.TYPE, new WiredModem(modemNode)), NEIGHBORS);
         if (live == null) power("start");
         else try {
-            restoreLive(new DataInputStream(new ByteArrayInputStream(live)));
+            restoreLive(new DataInputStream(new ByteArrayInputStream(live)), hasPages);
         } catch (Exception e) {
             machine.close();
             throw new IOException("Cannot restore live computer", e);
@@ -388,9 +392,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var ports = ((WiredModem)machine.device(modemNode.address())).openPorts(machine);
         out.writeInt(ports.length);
         for (int port : ports) out.writeInt(port);
+        ((GraphicsCard)machine.device(gpuNode.address())).writePages(out);
     }
 
-    private void restoreLive(DataInputStream in) throws Exception {
+    private void restoreLive(DataInputStream in, boolean hasPages) throws Exception {
         long elapsed = in.readLong();
         if (elapsed < 0) throw new IOException("Invalid uptime");
         if (openOS) temporary = MemoryFileSystem.restore(256 * 1024, DeviceImage.read(in, in.readInt(), 2 * CAPACITY));
@@ -408,6 +413,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
             if (!Boolean.TRUE.equals(machine.node().invoke(modemNode.address(), "open", in.readInt())[0]))
                 throw new IOException("Invalid modem port");
         }
+        if (hasPages) ((GraphicsCard)machine.device(gpuNode.address())).readPages(machine, in);
         if (in.available() != 0) throw new IOException("Trailing computer data");
     }
 
@@ -416,7 +422,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var crc = new CRC32();
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
         boolean live = running() && LuaArchitecture.supportsSnapshots();
-        out.writeInt(live ? (openOS ? LIVE_OS : LIVE) : (openOS ? OPEN_OS : FORMAT));
+        out.writeInt(live ? (openOS ? LIVE_GPU_OS : LIVE_GPU) : (openOS ? OPEN_OS : FORMAT));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
         out.writeByte(screenTier());

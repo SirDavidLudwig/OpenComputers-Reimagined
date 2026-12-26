@@ -165,4 +165,28 @@ class ComputerTest {
             assertTrue(text(pc).contains("saved/"));
         }
     }
+
+    @Test
+    void restoresVideoPagesAndViewportAcrossAConsoleRestart() throws Exception {
+        try (var pc = Computer.open(folder)) {
+            settle(pc);
+            enter(pc, "gpu.setViewport(60,20); gpu.allocateBuffer(1,1); gpu.allocateBuffer(12,10); gpu.freeBuffer(1)");
+            enter(pc, "gpu.setActiveBuffer(2); gpu.setPaletteColor(4,0x112233); gpu.setForeground(4,true); gpu.set(1,1,'saved')");
+        }
+        try (var pc = Computer.open(folder)) {
+            settle(pc);
+            enter(pc, "local n=gpu.setActiveBuffer(0); print('active',n,gpu.freeMemory(),gpu.buffers()[1])");
+            assertTrue(text(pc).contains("active 2 3880 2"),text(pc));
+            enter(pc, "print('view',gpu.getViewport()); assert(gpu.bitblt(0,1,1,5,1,2))");
+            assertTrue(text(pc).contains("view 60 20"),text(pc));
+            assertTrue(pc.screen().line(1).startsWith("saved"));
+            assertEquals(0xffff33, pc.screen().cell(1,1).foreground());
+            enter(pc, "gpu.setActiveBuffer(2); local p=gpu.getPaletteColor(4); gpu.setActiveBuffer(0); print('palette',p)");
+            assertTrue(text(pc).contains("palette 1122867"),text(pc));
+            pc.power("restart");
+            settle(pc);
+            enter(pc,"print('empty',#gpu.buffers(),gpu.freeMemory())");
+            assertTrue(text(pc).contains("empty 0 4000"),text(pc));
+        }
+    }
 }

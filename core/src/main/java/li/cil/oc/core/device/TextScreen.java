@@ -173,6 +173,12 @@ public final class TextScreen {
     }
 
     public void write(java.io.DataOutputStream out) throws java.io.IOException {
+        // Older images start with a positive width and always show the whole screen.
+        if (viewportWidth != width || viewportHeight != height) {
+            out.writeInt(-1);
+            out.writeInt(viewportWidth);
+            out.writeInt(viewportHeight);
+        }
         out.writeInt(width);
         out.writeInt(height);
         out.writeInt(depth());
@@ -194,7 +200,30 @@ public final class TextScreen {
 
     public void read(java.io.DataInputStream in) throws java.io.IOException {
         try {
-            resize(in.readInt(), in.readInt());
+            int w = in.readInt();
+            if (w == -1) {
+                int vw = in.readInt();
+                int vh = in.readInt();
+                resize(in.readInt(), in.readInt());
+                viewport(vw, vh);
+            } else resize(w, in.readInt());
+            readCells(in);
+        } catch (IllegalArgumentException e) {
+            throw new java.io.IOException("Invalid saved display", e);
+        }
+    }
+
+    static TextScreen readPage(java.io.DataInputStream in, int remaining, int depth) throws java.io.IOException {
+        int w = in.readInt();
+        int h = in.readInt();
+        if (w < 1 || h < 1 || (long) w * h > remaining) throw new java.io.IOException("Invalid video RAM size");
+        var page = new TextScreen(w, h, depth);
+        page.readCells(in);
+        return page;
+    }
+
+    private void readCells(java.io.DataInputStream in) throws java.io.IOException {
+        try {
             int depth = in.readInt();
             if (depth > maxDepth) throw new java.io.IOException("Invalid screen depth");
             colors = new ScreenColors(depth);
