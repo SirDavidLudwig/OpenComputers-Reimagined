@@ -22,8 +22,6 @@ final class TerminalMenu extends AbstractContainerMenu {
 
     @Override public boolean clickMenuButton(Player player, int id) {
         if (!stillValid(player)) return false;
-        var keyboard = screen.keyboard();
-        if (keyboard == null) return false;
         int character = id >= 256 ? id - 256 : 0;
         if (!Character.isValidCodePoint(character) || character >= 0xd800 && character <= 0xdfff) return false;
         boolean control = id >= 65 && id <= 90;
@@ -40,11 +38,6 @@ final class TerminalMenu extends AbstractContainerMenu {
             }
         };
         if (code < 0) return false;
-        if (control) keyboard.keyDown(0, 29);
-        keyboard.keyDown(character, code);
-        keyboard.keyUp(character, code);
-        if (control) keyboard.keyUp(0, 29);
-        screen.wake();
-        return true;
+        return screen.key(character, code, control);
     }
 }

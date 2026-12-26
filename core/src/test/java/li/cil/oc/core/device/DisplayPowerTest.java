@@ -40,6 +40,32 @@ class DisplayPowerTest {
         assertEquals(true, call("bind", id.toString())[0]);
     }
 
+    @Test void restoredBindingWaitsForItsOwnScreenWithoutGrantingAccess() throws Exception {
+        var card = gpu.device();
+        var hidden = UUID.randomUUID();
+        card.restoreBinding(hidden);
+        assertNull(call("getScreen")[0]);
+        assertNull(call("set", 1, 1, "hidden")[0]);
+        assertEquals(hidden, card.binding());
+        card.restoreBinding(id);
+        assertEquals(id.toString(), call("getScreen")[0]);
+        assertEquals(true, call("set", 1, 1, "visible")[0]);
+        assertTrue(screen.line(1).startsWith("visible"));
+    }
+
+    @Test void aScreenCopyCannotMixTwoIncarnationsOfAReloadedPanel() throws Exception {
+        call("set", 1, 1, "A");
+        var reloading = new CallContext() {
+            int lookups;
+            public Object device(UUID address) {
+                return lookups++ == 0 ? screen : new TextScreen(DisplayTier.TWO);
+            }
+            public boolean signal(String name, Object... args) { return false; }
+        };
+        assertEquals(true, gpu.invoke("bitblt", reloading, 0, 2, 1, 1, 1, 0, 1, 1)[0]);
+        assertEquals("AA", screen.line(1).strip());
+    }
+
     @Test void sharingAPanelSerializesDrawingAndTheEnergyDecisionWithFrameSnapshots() throws Exception {
         var worker = new CallContext() {
             public Object device(UUID address) { return screen; }

@@ -4,6 +4,7 @@ import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.device.Eeprom;
+import li.cil.oc.core.network.ComponentNetwork;
 import li.cil.oc.core.network.Visibility;
 import li.cil.oc.core.runtime.ExecutionResult.HostCall;
 import li.cil.oc.core.runtime.ExecutionResult.Sleep;
@@ -216,6 +217,28 @@ class MachineEnergyTest {
             pc.awaitExecution();
             assertNull(pc.lastError());
             assertEquals(9.5, pc.energy());
+        }
+    }
+
+    @Test
+    void pausedHostLeavesSharedScreenPowerToAnActiveNeighbor() {
+        var active = runtime(ctx -> () -> new Sleep(20));
+        var paused = ComputerRuntime.builder(new ComputerRuntimeTest.Host() {
+            @Override public boolean paused() { return true; }
+            @Override public ComponentNetwork componentNetwork() { return active.network(); }
+        }).architecture("test", ctx -> () -> new Sleep(20)).build();
+        var panel = active.network().addNode(Visibility.NETWORK);
+        Component.PowerConsumer display = caller -> assertTrue(caller.consumeEnergy(0.25));
+        panel.attach(new Component<>(new ComponentType<>("screen", Map.of()), display), Visibility.NETWORK);
+        try (var a = paused.createMachine("test", new UUID(0, 1));
+             var b = active.createMachine("test", new UUID(0, 2))) {
+            a.node().connect(panel);
+            b.node().connect(panel);
+            b.power().configure(10, 10, false);
+            assertTrue(a.start());
+            assertTrue(b.start());
+            advance(b, 10);
+            assertEquals(9.25, b.energy());
         }
     }
 

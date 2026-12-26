@@ -5,7 +5,6 @@ import dev.architectury.registry.menu.ExtendedMenuDataProvider;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
-import li.cil.oc.core.device.Keyboard;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.network.ComponentNetwork.Node;
 import li.cil.oc.core.runtime.Machine;
@@ -21,7 +20,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -29,13 +27,10 @@ import net.minecraft.world.level.storage.ValueOutput;
 import java.nio.ByteBuffer;
 import java.util.*;
 
-import static li.cil.oc.core.network.Visibility.NEIGHBORS;
+import static li.cil.oc.core.network.Visibility.NETWORK;
 
-final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider<BlockPos> {
+final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider<BlockPos> {
     private UUID address = UUID.randomUUID();
-    private final Map<BlockPos, Keyboard> keyboards = new LinkedHashMap<>();
-    private CaseComputer session;
-    private Node panel;
     private long revision;
     private byte[] frame = new byte[0];
     TextScreen display;
@@ -46,69 +41,46 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
 
     UUID address() { return address; }
 
-    ComputerCaseEntity computer() {
-        ComputerCaseEntity owner = null;
-        for (var direction : Direction.values()) {
-            if (direction == getBlockState().getValue(ScreenBlock.FACING)) continue;
-            var pos = worldPosition.relative(direction);
-            if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof ComputerCaseEntity computer) {
-                // A physical screen cannot bridge two private runtimes.
-                if (owner != null) return null;
-                owner = computer;
-            }
-        }
-        return owner;
-    }
-
-    void connect(CaseComputer computer) {
-        if (session != null) disconnect(session);
-        // Structure copies can carry the address of an already connected screen.
-        if (computer.machine.node().canReach(address)) {
+    @Override Node createPort() {
+        if (grid.network.contains(address)) {
             address = UUID.randomUUID();
             display = null;
             setChanged();
         }
-        panel = computer.neighbor(address);
-        session = computer;
-        revision = -1;
-        if (display == null || display.showingError())
-            display = new TextScreen(((ScreenBlock) getBlockState().getBlock()).tier);
+        grid.screens.put(address, this);
+        var node = grid.network.addNode(address, NETWORK);
+        var buffer = display == null || display.showingError()
+                ? new TextScreen(((ScreenBlock) getBlockState().getBlock()).tier) : display;
         var methods = new HashMap<>(TextScreen.TYPE.methods());
-        methods.put("getKeyboards", new Callback<>("Attached keyboard addresses", 16, Callback.Access.METHOD,
-                (device, caller, args) -> new Object[]{keyboards.values().stream()
-                        .map(key -> key.node().address().toString()).toList()}));
-        panel.attach(new Component<>(new ComponentType<>(TextScreen.TYPE.name(), methods), display), NEIGHBORS);
+        methods.put("getKeyboards", new Callback<>("Attached keyboard addresses",
+                (device, caller, args) -> new Object[]{keyboards().stream()
+                        .map(key -> key.port.address().toString()).toList()}));
+        node.attach(new Component<>(new ComponentType<>(TextScreen.TYPE.name(), methods), buffer), NETWORK);
+        revision = -1;
+        return node;
     }
 
-    void disconnect(CaseComputer computer) {
-        if (session != computer) return;
-        session.machine.awaitExecution();
-        if (session != computer) return;
-        keyboards.values().forEach(key -> key.node().remove());
-        keyboards.clear();
-        panel.remove();
-        panel = null;
-        session = null;
-        // A network disconnect leaves the physical screen intact. Shutdown clears it unless it crashed.
-        if (computer.machine.state() == Machine.State.CLOSED && !display.showingError()) display = null;
-        if (!isRemoved()) level.blockEntityChanged(worldPosition);
+    void shutdown() {
+        if (isRemoved() || port == null || !port.observers().isEmpty()) return;
+        if (!display.showingError()) display = null;
         sync();
+        // The last case released its device. Start the next session with a fresh buffer.
+        leave();
+        clearRemoved();
     }
 
-    void refresh() {
-        for (var direction : Direction.values()) {
-            var pos = worldPosition.relative(direction);
-            if (worldPosition.equals(KeyboardBlock.screen(level, pos))) {
-                keyboards.computeIfAbsent(pos, key -> {
-                    var keyboard = new Keyboard(session.neighbor(address, direction.getName()), session.machine);
-                    keyboard.node().attach(new Component<>(Keyboard.TYPE, keyboard), NEIGHBORS);
-                    return keyboard;
-                });
-            } else {
-                var removed = keyboards.remove(pos);
-                if (removed != null) removed.node().remove();
-            }
+    private List<WiredEntity> keyboards() {
+        var keys = new ArrayList<WiredEntity>();
+        for (var side : Direction.values()) {
+            var pos = worldPosition.relative(side);
+            var key = grid.blocks.get(pos);
+            // Saves from before cables have keyboard blocks without block entities. Minecraft creates them on lookup.
+            if (key == null && level.isLoaded(pos) && level.getBlockState(pos).getBlock() instanceof KeyboardBlock
+                    && level.getBlockEntity(pos) instanceof WiredEntity loaded) key = loaded;
+            if (key != null && key.keyboard != null && worldPosition.equals(KeyboardBlock.screen(level, key.getBlockPos()))
+                    && CableBlock.connects(getBlockState(), side, key.getBlockState())) keys.add(key);
         }
+        return keys;
     }
 
     boolean hasKeyboard() {
@@ -117,14 +89,19 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
         return false;
     }
 
-    Keyboard keyboard() {
-        if (session == null || computer() != session.owner || !session.owner.powered()) return null;
-        for (var entry : keyboards.entrySet())
-            if (worldPosition.equals(KeyboardBlock.screen(level, entry.getKey()))) return entry.getValue();
-        return null;
+    boolean key(int character, int code, boolean control) {
+        if (port == null) return false;
+        var keys = keyboards();
+        var listeners = port.observers();
+        if (keys.isEmpty() || listeners.isEmpty()) return false;
+        var input = keys.getFirst().keyboard;
+        if (control) input.keyDown(0, 29);
+        input.keyDown(character, code);
+        input.keyUp(character, code);
+        if (control) input.keyUp(0, 29);
+        for (var listener : listeners) if (listener instanceof Machine machine) machine.wake();
+        return true;
     }
-
-    void wake() { session.machine.wake(); }
 
     void sync() {
         long current = display == null ? 0 : display.revision();
@@ -150,7 +127,7 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
     @Override protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
         // Reloading block data must not replace the buffer or address attached to a live GPU.
-        if (session != null) return;
+        if (port != null) return;
         address = input.read("address", UUIDUtil.CODEC).orElse(address);
         input.read("display", Codec.BYTE_BUFFER).ifPresent(this::receive);
     }
@@ -166,7 +143,6 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
         super.saveAdditional(output);
         output.store("address", UUIDUtil.CODEC, address);
         // The panel can unload independently of its case, even with the switch off.
-        if (session != null) session.machine.awaitExecution();
         if (display != null && !display.showingError())
             output.store("display", Codec.BYTE_BUFFER, ByteBuffer.wrap(CaseFrame.snapshot(display)));
     }

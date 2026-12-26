@@ -45,6 +45,9 @@ public final class OpenComputers {
                     OCConfig.COMPUTER_THREADS.getAsInt(),
                     Thread.ofPlatform().name("OpenComputers worker ", 1).daemon().factory()));
 
+    static final AttachmentType<WiredEntity.Grid> WIRING = AttachmentRegistry.registerDefaulted(
+            Identifier.fromNamespaceAndPath(MOD_ID, "wiring"), WiredEntity.Grid::new);
+
     private static final Identifier CASE_ID = Identifier.fromNamespaceAndPath(MOD_ID, "computer_case");
     private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(MOD_ID, Registries.BLOCK);
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(MOD_ID, Registries.ITEM);
@@ -97,13 +100,19 @@ public final class OpenComputers {
                     inventory.player.level().getBlockEntity(pos) instanceof ScreenEntity screen ? screen : null),
                     BlockPos.STREAM_CODEC));
 
+    private static final RegistrySupplier<CableBlock> CABLE = BLOCKS.register("cable", () -> new CableBlock(wire("cable")));
+    private static final RegistrySupplier<KeyboardBlock> KEYBOARD = BLOCKS.register("keyboard", () -> new KeyboardBlock(wire("keyboard")));
+    static final RegistrySupplier<BlockEntityType<WiredEntity>> WIRE_ENTITY = ENTITIES.register("wire",
+            () -> new BlockEntityType<>(WiredEntity::new, Set.of(CABLE.get(), KEYBOARD.get())));
+
+    private static BlockBehaviour.Properties wire(String name) {
+        return BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK,
+                Identifier.fromNamespaceAndPath(MOD_ID, name))).strength(0.5f).noOcclusion().sound(BlockSoundSets.METAL);
+    }
+
     private static void registerHardware() {
-        var cable = Identifier.fromNamespaceAndPath(MOD_ID, "cable");
-        blockItem(BLOCKS.register(cable, () -> new CableBlock(BlockBehaviour.Properties.of()
-                .setId(ResourceKey.create(Registries.BLOCK, cable)).strength(0.5f).noOcclusion().sound(BlockSoundSets.METAL))));
-        var id = Identifier.fromNamespaceAndPath(MOD_ID, "keyboard");
-        blockItem(BLOCKS.register(id, () -> new KeyboardBlock(BlockBehaviour.Properties.of()
-                .setId(ResourceKey.create(Registries.BLOCK, id)).strength(0.5f).noOcclusion().sound(BlockSoundSets.METAL))));
+        blockItem(CABLE);
+        blockItem(KEYBOARD);
         for (int i = 1; i <= 3; i++) {
             part("cpu_" + i, HardwareItem.Type.CPU, i);
             part("graphics_card_" + i, HardwareItem.Type.GPU, i);
@@ -163,6 +172,7 @@ public final class OpenComputers {
 
     public static void init() {
         LifecycleEvent.SERVER_LEVEL_UNLOAD.register(level -> {
+            WIRING.remove((InjectedAttachmentHolderExtension) level);
             var workers = WORKERS.remove((InjectedAttachmentHolderExtension) level);
             if (workers != null) workers.close();
         });

@@ -7,13 +7,18 @@ import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.ScheduledTickAccess;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 
 import static net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING;
 
-final class CableBlock extends PipeBlock {
+final class CableBlock extends PipeBlock implements EntityBlock {
+    @Override public WiredEntity newBlockEntity(BlockPos pos, BlockState state) {
+        return new WiredEntity(pos, state);
+    }
+
     CableBlock(Properties properties) {
         super(4, properties);
         var state = defaultBlockState();

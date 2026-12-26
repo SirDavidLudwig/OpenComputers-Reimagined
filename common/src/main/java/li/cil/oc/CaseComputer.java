@@ -10,7 +10,6 @@ import li.cil.oc.core.network.ComponentNetwork.Node;
 import li.cil.oc.core.runtime.*;
 import li.cil.oc.core.runtime.MachineHardware.Cpu;
 import li.cil.oc.core.runtime.MachineHardware.Ram;
-import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 
@@ -28,8 +27,10 @@ import static net.minecraft.core.component.DataComponents.CUSTOM_DATA;
 final class CaseComputer implements AutoCloseable {
     final ComputerCaseEntity owner;
     private final ComputerRuntime runtime;
+    private final Set<Node> owned = new HashSet<>();
     final Machine machine;
     final List<ScreenEntity> screens = new ArrayList<>();
+    private Map<UUID, String> discovery;
     private static final int FORMAT = 0x4f434301;
     private static final int TMP_SIZE = 256 * 1024;
     private record Installed(ItemStack stack, Node node) {}
@@ -63,21 +64,27 @@ final class CaseComputer implements AutoCloseable {
     }
 
     void refreshDisplays() {
-        var level = owner.getLevel();
-        screens.removeIf(screen -> {
-            if (!screen.isRemoved() && screen.computer() == owner) return false;
-            screen.disconnect(this);
-            return true;
+        var devices = machine.node().components();
+        if (discovery == devices) return;
+        discovery = devices;
+        screens.removeIf(screen -> screen.isRemoved() || !devices.containsKey(screen.address()));
+        devices.forEach((id, kind) -> {
+            if (!kind.equals("screen")) return;
+            var screen = owner.grid.screens.get(id);
+            screen.display = (TextScreen) machine.device(id);
+            if (!screens.contains(screen)) screens.add(screen);
         });
-        for (var direction : Direction.values()) {
-            var pos = owner.getBlockPos().relative(direction);
-            if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof ScreenEntity screen
-                    && !screens.contains(screen) && screen.computer() == owner) {
-                screen.connect(this);
-                screens.add(screen);
-            }
-        }
-        for (var screen : screens) screen.refresh();
+    }
+
+    private Node ownedNode(UUID id) {
+        var node = runtime.network().addNode(id, NETWORK);
+        owned.add(node);
+        return node;
+    }
+
+    private void release(Node node) {
+        owned.remove(node);
+        node.remove();
     }
 
     Node neighbor(UUID parent, String name) {
@@ -85,7 +92,7 @@ final class CaseComputer implements AutoCloseable {
     }
 
     Node neighbor(UUID id) {
-        var node = runtime.network().addNode(id, NETWORK);
+        var node = ownedNode(id);
         machine.node().connect(node);
         return node;
     }
@@ -104,7 +111,7 @@ final class CaseComputer implements AutoCloseable {
         var tmp = neighbor(owner.address(), "tmp");
         tmp.attach(new Component<>(MemoryFileSystem.TYPE, temporary), NEIGHBORS);
         machine.onShutdown(caller -> {
-            tmp.remove();
+            release(tmp);
             temporary = null;
             volumes.values().forEach(VolumeManager::close);
         });
@@ -113,9 +120,15 @@ final class CaseComputer implements AutoCloseable {
 
     long boot(Path folder) throws Exception {
         reconfigure(folder);
-        refreshDisplays();
+        machine.node().connect(owner.port);
         var checkpoint = owner.load(owner.address(), "lua");
-        if (checkpoint.isPresent()) return restore(checkpoint.get());
+        if (checkpoint.isPresent()) {
+            long uptime = restore(checkpoint.get());
+            // OC's 0.25 second settling time. The first tick consumes one count before dispatch.
+            machine.pause(6);
+            return uptime;
+        }
+        refreshDisplays();
         if (!machine.start()) throw machine.lastError();
         return 0;
     }
@@ -153,7 +166,7 @@ final class CaseComputer implements AutoCloseable {
             disk.save();
             if (volumes.containsKey(socket)) {
                 volumes.remove(socket).close();
-                controllers.remove(socket).remove();
+                release(controllers.remove(socket));
             }
             disks.remove(socket).media.close();
         }
@@ -162,14 +175,14 @@ final class CaseComputer implements AutoCloseable {
             lastChip = null;
         }
         if (socket == CaseSocket.FLOPPY) floppy = null;
-        installed.remove(socket).node.remove();
+        release(installed.remove(socket).node);
     }
 
     private Node device(Path folder, CaseSocket socket, ItemStack stack, HardwareItem item) throws Exception {
         var data = stack.getOrDefault(CUSTOM_DATA, CustomData.EMPTY).copyTag();
         boolean fresh = !data.contains("oc_id");
         UUID id = fresh ? UUID.randomUUID() : UUID.fromString(data.getStringOr("oc_id", ""));
-        var node = runtime.network().addNode(id, NETWORK);
+        var node = ownedNode(id);
         switch (item.type) {
             case GPU -> {
                 var card = new GraphicsCard(DisplayTier.values()[item.model - 1]);
@@ -240,22 +253,14 @@ final class CaseComputer implements AutoCloseable {
             temporary.writeHandles(machine, out);
             for (var volume : volumes.values()) volume.writeHandles(machine, out);
             if (floppy != null) out.writeInt(floppy.headPosition());
-            out.writeInt(screens.size());
-            for (var screen : screens) {
-                out.writeUTF(screen.address().toString());
-                screen.display.write(out);
-            }
+            // Legacy checkpoints duplicated screen buffers. Only the physical screen owns them now.
+            out.writeInt(0);
             for (var id : devices) {
                 switch (machine.device(id)) {
                     case MemoryFileSystem fs -> fs.writeHandles(machine, out);
                     case Drive drive -> out.writeInt(drive.headPosition());
                     case GraphicsCard card -> {
-                        try {
-                            var bound = machine.node().invoke(id, "getScreen")[0];
-                            out.writeUTF(bound == null ? "" : bound.toString());
-                        } catch (Exception e) {
-                            throw new IOException("Cannot read GPU binding", e);
-                        }
+                        out.writeUTF(Objects.toString(card.binding(), ""));
                         card.writePages(out);
                     }
                     case WiredModem modem -> {
@@ -300,10 +305,11 @@ final class CaseComputer implements AutoCloseable {
         if (count < 0 || count > 6) throw new IOException("Invalid screen count");
         for (int i = 0; i < count; i++) {
             var id = UUID.fromString(in.readUTF());
-            var screen = screens.stream().filter(s -> s.address().equals(id)).findFirst();
-            // An adjacent panel can be in a chunk that hasn't loaded yet.
-            var display = screen.isPresent() ? screen.get().display : new TextScreen(DisplayTier.THREE);
-            display.read(in);
+            var screen = owner.grid.screens.get(id);
+            // Early saves kept the only copy in the case. Never overwrite a panel's own frame.
+            var buffer = screen != null && screen.display == null && machine.device(id) instanceof TextScreen live
+                    ? live : new TextScreen(DisplayTier.THREE);
+            buffer.read(in);
         }
         for (var id : devices) {
             switch (machine.device(id)) {
@@ -311,8 +317,7 @@ final class CaseComputer implements AutoCloseable {
                 case Drive drive -> drive.restoreHeadPosition(in.readInt());
                 case GraphicsCard card -> {
                     String bound = in.readUTF();
-                    if (!bound.isEmpty() && machine.node().canReach(UUID.fromString(bound)))
-                        machine.node().invoke(id, "bind", bound, false);
+                    if (!bound.isEmpty()) card.restoreBinding(UUID.fromString(bound));
                     card.readPages(machine, in);
                 }
                 case WiredModem ignored -> {
@@ -357,10 +362,17 @@ final class CaseComputer implements AutoCloseable {
 
     @Override public void close() throws IOException {
         try {
+            machine.awaitExecution();
+            // A suspended machine must not send a shutdown frame to a still-loaded screen.
+            if (owner.powered() && owner.hasCheckpoint()) machine.node().disconnect(owner.port);
+            refreshDisplays();
             machine.close();
             save();
         } finally {
-            for (var screen : screens) screen.disconnect(this);
+            // Restore can fail after mounting volumes but before Lua registers its shutdown hook.
+            volumes.values().forEach(VolumeManager::close);
+            for (var node : owned) node.remove();
+            for (var screen : screens) screen.shutdown();
             for (var disk : disks.values()) {
                 try { disk.media.close(); }
                 catch (IOException e) { OpenComputers.LOGGER.warn("Could not release disk", e); }

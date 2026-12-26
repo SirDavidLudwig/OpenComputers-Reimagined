@@ -205,7 +205,8 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     private static boolean canPowerDevices(CallContext caller) {
-        return caller instanceof Machine pc && pc.engine != null && pc.energy() >= pc.tickCost(pc.sleeping());
+        return caller instanceof Machine pc && pc.engine != null && !pc.host.paused()
+                && pc.energy() >= pc.tickCost(pc.sleeping());
     }
 
     /**

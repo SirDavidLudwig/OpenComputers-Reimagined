@@ -109,6 +109,16 @@ public class ComputerCaseGameTest {
             var lines = item(id).getTooltipLines(net.minecraft.world.item.Item.TooltipContext.of(test.getLevel()),
                     player, net.minecraft.world.item.TooltipFlag.NORMAL);
             boolean architecture = lines.stream().anyMatch(line -> line.getString().equals("Architecture: Lua 5.3"));
+            int limit = switch (id) {
+                case "cpu_1" -> 8;
+                case "cpu_2" -> 12;
+                case "cpu_3" -> 16;
+                case "cpu_creative" -> 1024;
+                default -> 0;
+            };
+            var limits = lines.stream().map(line -> line.getString()).filter(line -> line.startsWith("Max components")).toList();
+            test.assertTrue(limits.equals(limit == 0 ? java.util.List.of() : java.util.List.of("Max components: " + limit)),
+                    "Wrong component limit for " + id + ": " + lines);
             test.assertTrue(architecture == id.startsWith("cpu_"), "Wrong architecture tooltip for " + id + ": " + lines);
         }
         test.succeed();
@@ -272,6 +282,13 @@ public class ComputerCaseGameTest {
         keyboard(test, pos.above());
         for (int i = 0; i < 5; i++) step(pc);
         test.assertTrue(terminal.clickMenuButton(player, 321), "Attached keyboard rejected input");
+        // Old worlds have keyboard blocks but no keyboard block entities.
+        test.getLevel().removeBlockEntity(test.absolutePos(pos.above()));
+        test.assertTrue(terminal.clickMenuButton(player, 321), "Legacy keyboard rejected input");
+        var key = test.getBlockEntity(pos.above(), WiredEntity.class);
+        var oldId = UUID.nameUUIDFromBytes((((TerminalMenu) terminal).screen.address() + "/up")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        test.assertTrue(key.port.address().equals(oldId), "Legacy OpenOS cached a different keyboard address");
         test.assertFalse(terminal.clickMenuButton(player, 256 + 0xd800), "Accepted invalid Unicode");
         test.destroyBlock(pos.above());
         test.assertFalse(terminal.clickMenuButton(player, 321), "Removed keyboard accepted input");
@@ -303,12 +320,102 @@ public class ComputerCaseGameTest {
         test.succeed();
     }
 
+    private static void cable(GameTestHelper test, BlockPos pos) {
+        test.setBlock(pos, BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:cable")));
+    }
+
+    @GameTest
+    public void cableLoopAndComponentLimit(GameTestHelper test) {
+        var player = near(test);
+        var pc = place(test, POS, "computer_case_3");
+        var parts = menu(pc, player);
+        equip(parts);
+        parts.getSlot(0).set(item("cpu_1"));
+        cable(test, POS.east());
+        cable(test, POS.south());
+        cable(test, POS.south().east());
+        // GPU, modem and EEPROM plus five adjacent panels. Disk, floppy and tmp total 3/4.
+        for (int x = 2; x <= 6; x++) terminal(test, POS.east(x), player, 2);
+        pc.toggle();
+        await(test, pc, "OpenOS", 500);
+        test.destroyBlock(POS.east());
+        for (int i = 0; i < 8; i++) step(pc);
+        test.assertTrue(pc.screen() == null, "Disconnected panel still visible");
+        cable(test, POS.south().east(2));
+        for (int i = 0; i < 12; i++) step(pc);
+        test.assertTrue(pc.screen() != null, "Missing indirect connection");
+        cable(test, POS.east());
+        test.destroyBlock(POS.south());
+        for (int i = 0; i < 8; i++) step(pc);
+        test.assertTrue(pc.screen() != null, "Cutting one loop path broke discovery");
+        terminal(test, POS.east(7), player, 2);
+        for (int i = 0; i < 8; i++) step(pc);
+        test.assertTrue(!pc.powered() && pc.error().equals("too many components"), "Live CPU limit: " + pc.error());
+        pc.toggle();
+        step(pc);
+        test.assertTrue(!pc.powered() && pc.error().equals("too many components"), "Cold CPU limit");
+        parts.getSlot(0).set(item("cpu_2"));
+        pc.toggle();
+        await(test, pc, "OpenOS", 500);
+        pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void wiredComputers(GameTestHelper test) {
+        var player = near(test);
+        var a = place(test, POS, "computer_case_3");
+        var b = place(test, POS.east(2), "computer_case_3");
+        equip(menu(a, player));
+        equip(menu(b, player));
+        var first = (TerminalMenu) terminal(test, POS.above(), player, 2);
+        var second = (TerminalMenu) terminal(test, POS.above().east(2), player, 2);
+        keyboard(test, POS.above(2));
+        keyboard(test, POS.above(2).east(2));
+        a.toggle();
+        b.toggle();
+        await(test, a, "OpenOS", 400);
+        await(test, b, "OpenOS", 400);
+        command(first, player, "lua");
+        command(second, player, "lua");
+        for (int i = 0; i < 80; i++) { step(a); step(b); }
+        cable(test, POS.east());
+        for (int i = 0; i < 30; i++) { step(a); step(b); }
+        command(second, player, "component.modem.open(42)");
+        for (int i = 0; i < 40; i++) step(b);
+        command(second, player, "=select(6,require('event').pull(4,'modem_message'))");
+        for (int i = 0; i < 30; i++) step(b);
+        command(first, player, "component.modem.broadcast(42,'across')");
+        for (int i = 0; i < 80; i++) step(a);
+        for (int i = 0; i < 80; i++) step(b);
+        test.assertTrue(text(second.screen.display).contains("\n\"across\""), "No modem delivery: " + text(second.screen.display));
+        command(first, player, "n=0; for _ in component.list('gpu') do n=n+1 end; print(n)");
+        for (int i = 0; i < 80; i++) step(a);
+        test.assertTrue(text(first.screen.display).contains("\n1\n"), "Remote hardware leaked: " + text(first.screen.display));
+        var level = test.getLevel();
+        var pos = a.getBlockPos();
+        var saved = a.saveWithFullMetadata(level.registryAccess());
+        level.removeBlockEntity(pos);
+        command(second, player, "=12345+6");
+        for (int i = 0; i < 80; i++) step(b);
+        test.assertTrue(text(second.screen.display).contains("12351"), "Remaining computer lost its terminal");
+        a = (ComputerCaseEntity) BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, level.registryAccess());
+        level.setBlockEntity(a);
+        step(a);
+        test.assertTrue(text(second.screen.display).contains("12351"), "A stale checkpoint rolled back another computer's screen");
+        a.toggle();
+        test.assertTrue(b.powered() && text(second.screen.display).contains("across"), "Closing peer blanked an independent terminal");
+        b.toggle();
+        test.succeed();
+    }
+
     @GameTest
     public void reconnectScreen(GameTestHelper test) {
         var pc = place(test, POS, "computer_case_3");
         var player = near(test);
         equip(menu(pc, player));
-        var pos = POS.above();
+        var pos = POS.above(2);
+        cable(test, POS.above());
         var terminal = (TerminalMenu) terminal(test, pos, player, 2);
         keyboard(test, pos.above());
         pc.toggle();
@@ -321,14 +428,14 @@ public class ComputerCaseGameTest {
         await(test, pc, "\nretained\n", 100);
         var before = text(pc);
 
-        // A second case makes ownership ambiguous without breaking the screen.
-        place(test, pos.east(), "computer_case");
+        // Cut the network without breaking the screen.
+        test.destroyBlock(POS.above());
         for (int i = 0; i < 10; i++) step(pc);
         test.assertTrue(pc.screen() == null && !terminal.clickMenuButton(player, 321), "Detached screen accepted input");
         var frame = terminal.screen.getUpdateTag(test.getLevel().registryAccess()).getByteArray("display").orElseThrow();
         var detached = CaseFrame.decode(frame);
         test.assertTrue(detached != null && text(detached).equals(before), "Disconnect erased the visible frame");
-        test.destroyBlock(pos.east());
+        cable(test, POS.above());
         for (int i = 0; i < 40; i++) step(pc);
         test.assertTrue(text(pc).equals(before), "Reconnecting the same screen erased the terminal");
         command(terminal, player, "echo resumed");
@@ -336,7 +443,7 @@ public class ComputerCaseGameTest {
         test.assertTrue(text(pc).contains("\nretained\n"), "New output overwrote the old terminal");
 
         // The screen's chunk can reload while the computer is still running.
-        place(test, pos.east(), "computer_case");
+        test.destroyBlock(POS.above());
         for (int i = 0; i < 10; i++) step(pc);
         var absolute = terminal.screen.getBlockPos();
         var saved = terminal.screen.saveWithFullMetadata(registries);
@@ -345,7 +452,7 @@ public class ComputerCaseGameTest {
         level.setBlockEntity(panel);
         var restored = CaseFrame.decode(panel.getUpdateTag(registries).getByteArray("display").orElseThrow());
         test.assertTrue(restored != null && text(restored).contains("\nresumed\n"), "Detached screen lost its saved frame");
-        test.destroyBlock(pos.east());
+        cable(test, POS.above());
         for (int i = 0; i < 40; i++) step(pc);
         test.assertTrue(text(pc).contains("\nresumed\n"), "Reattach erased the reloaded screen");
 
@@ -384,9 +491,9 @@ public class ComputerCaseGameTest {
         test.assertTrue(primary.clickMenuButton(player, 321), "Front keyboard rejected");
         test.assertFalse(extra.clickMenuButton(player, 321), "Keyboard leaked to another screen");
         place(test, POS.above(2), "computer_case");
-        test.assertFalse(primary.clickMenuButton(player, 321), "Shared screen routed input to wrong case");
+        test.assertTrue(primary.clickMenuButton(player, 321), "Adjacent unpowered case stole keyboard");
         for (int i = 0; i < 5; i++) step(pc);
-        test.assertTrue(extra.screen.display != null && pc.screen() == extra.screen.display, "Ambiguous screen still connected");
+        test.assertTrue(primary.screen.display != null && extra.screen.display != null, "Adjacent case disconnected a screen");
         test.destroyBlock(POS.above(2));
         for (int i = 0; i < 5; i++) step(pc);
         test.assertTrue(primary.clickMenuButton(player, 321), "Screen did not reconnect");
@@ -425,7 +532,8 @@ public class ComputerCaseGameTest {
         record Station(ComputerCaseEntity pc, Player player, TerminalMenu terminal, String token) {}
         var stations = new java.util.ArrayList<Station>();
         for (int i = 0; i < 64; i++) {
-            var pos = new BlockPos(i % 8, 1, i / 8);
+            // Keep each station on an independent network.
+            var pos = new BlockPos(i % 4 * 2, 1 + i / 16 * 4, i / 4 % 4 * 2);
             var pc = place(test, pos, "computer_case_3");
             var player = test.makeMockPlayer(GameType.SURVIVAL);
             var at = test.absolutePos(pos);
@@ -517,6 +625,70 @@ public class ComputerCaseGameTest {
         level.setBlockEntity(restored);
         step(restored);
         return restored;
+    }
+
+    @GameTest
+    public void suspendedNetworkAndReloadDelay(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var player = near(test);
+        equip(menu(pc, player));
+        cable(test, POS.east());
+        var terminal = (TerminalMenu) terminal(test, POS.east(2), player, 2);
+        keyboard(test, POS.east(2).above());
+        for (int i = 3; i <= 8; i++) terminal(test, POS.east(i), player, 1);
+        pc.toggle();
+        await(test, pc, "OpenOS", 500);
+        command(terminal, player, "echo suspended");
+        await(test, pc, "\nsuspended\n", 100);
+        var level = test.getLevel();
+        var registries = level.registryAccess();
+        var pos = pc.getBlockPos();
+        var saved = pc.saveWithFullMetadata(registries);
+        long ticks = pc.uptime();
+        var graph = pc.componentNetwork();
+        level.removeBlockEntity(pos);
+        test.assertTrue(terminal.screen.display != null && text(terminal.screen.display).contains("suspended"),
+                "Suspending the case erased a loaded screen");
+        test.assertTrue(!graph.contains(pc.address()) && !terminal.clickMenuButton(player, 321),
+                "Unloaded computer remained reachable");
+        var resumed = (ComputerCaseEntity) BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, registries);
+        level.setBlockEntity(resumed);
+        step(resumed);
+        test.assertTrue(resumed.uptime() == ticks + 1 && text(resumed).contains("suspended"), "Lost checkpoint");
+        test.assertTrue(terminal.clickMenuButton(player, 256 + 'e'), "Reloaded network ignored input");
+        for (int i = 0; i < 4; i++) step(resumed);
+        test.assertTrue(text(resumed).endsWith("/home #"), "Guest ran before the network settled: " + text(resumed));
+        command(terminal, player, "cho awake");
+        await(test, resumed, "\nawake\n", 100);
+
+        // Unload only the intervening cable, retaining its block state and both endpoints.
+        var middle = pos.east();
+        var wire = level.getBlockEntity(middle);
+        var image = wire.saveWithFullMetadata(registries);
+        level.removeBlockEntity(middle);
+        step(resumed);
+        test.assertTrue(resumed.screen() == null && !terminal.clickMenuButton(player, 321), "Unloaded wire carried input");
+        level.setBlockEntity(BlockEntity.loadStatic(middle, level.getBlockState(middle), image, registries));
+        step(resumed);
+        test.assertTrue(text(resumed).contains("suspended"), "Loaded wire lost the screen");
+
+        // The case can resume before the cable's chunk.
+        for (int i = 0; i < 80; i++) step(resumed);
+        saved = resumed.saveWithFullMetadata(registries);
+        level.removeBlockEntity(pos);
+        level.removeBlockEntity(middle);
+        resumed = (ComputerCaseEntity) BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, registries);
+        level.setBlockEntity(resumed);
+        step(resumed);
+        test.assertTrue(resumed.screen() == null, "Unloaded wire still visible");
+        // An autosave while the wire is missing must preserve the GPU's binding too.
+        resumed = reload(test, resumed);
+        level.setBlockEntity(BlockEntity.loadStatic(middle, level.getBlockState(middle), image, registries));
+        for (int i = 0; i < 15; i++) step(resumed);
+        command(terminal, player, "echo late");
+        await(test, resumed, "\nlate\n", 150);
+        resumed.toggle();
+        test.succeed();
     }
 
     @GameTest
@@ -759,7 +931,20 @@ public class ComputerCaseGameTest {
         to.clickMenuButton(player, 0);
         await(test, dest, "OpenOS", 500);
         test.assertFalse(text(dest).contains("/home is temporary"), "Booted installer");
-        to.clickMenuButton(player, 0);
+        // Changing hardware outside the UI rejects the checkpoint after the HDD volume was mounted.
+        var level = test.getLevel();
+        var pos = dest.getBlockPos();
+        var saved = dest.saveWithFullMetadata(level.registryAccess());
+        level.removeBlockEntity(pos);
+        dest = (ComputerCaseEntity) BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, level.registryAccess());
+        level.setBlockEntity(dest);
+        dest.parts.setItem(0, item("cpu_1"));
+        step(dest);
+        test.assertTrue(!dest.powered() && dest.error().contains("checkpoint"), "Mismatched CPU accepted");
+        dest.parts.setItem(0, item("cpu_2"));
+        dest.toggle();
+        await(test, dest, "OpenOS", 500);
+        dest.toggle();
         test.succeed();
     }
 }

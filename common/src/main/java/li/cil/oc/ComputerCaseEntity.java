@@ -4,6 +4,7 @@ import dev.architectury.registry.menu.ExtendedMenuDataProvider;
 import li.cil.oc.config.OCConfig;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.lua.LuaArchitecture;
+import li.cil.oc.core.network.ComponentNetwork;
 import li.cil.oc.core.runtime.Beep;
 import li.cil.oc.core.runtime.Machine;
 import li.cil.oc.core.runtime.RuntimeHost;
@@ -24,7 +25,6 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.ValueInput;
@@ -41,7 +41,7 @@ import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
-final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, ExtendedMenuDataProvider<Integer> {
+final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, ExtendedMenuDataProvider<Integer> {
     private static final int CAPACITY = 500;
     private static final int MAX_IMAGE = 24 * 1024 * 1024;
     private UUID checkpoint;
@@ -49,7 +49,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     private CaseComputer session;
     private long uptime;
     private double reserve;
-    private boolean refreshDue, saveDue;
+    private boolean saveDue;
     private String error = "";
     private boolean floppyPresent;
     private long hdd, floppy;
@@ -82,6 +82,8 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         super(OpenComputers.CASE_ENTITY.get(), pos, state);
     }
 
+    boolean hasCheckpoint() { return checkpoint != null; }
+
     boolean editable() { return session != null || checkpoint == null; }
 
     boolean prepareChip() {
@@ -107,6 +109,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         }
     }
 
+    @Override public ComponentNetwork componentNetwork() { return grid.network; }
     UUID address() { return address; }
     long uptime() { return uptime; }
     Machine.State state() { return session == null ? Machine.State.STOPPED : session.machine.state(); }
@@ -163,19 +166,17 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
                 uptime = session.boot(folder());
                 // A live checkpoint can predate a server power configuration change.
                 if (checkpoint != null) power.configure(CAPACITY, reserve, unlimited());
-            } else {
-                refreshDue |= uptime % 4 == 0;
             }
             saveDue |= uptime % 100 == 0;
             if (!session.machine.executing()) {
                 awaitExecution();
                 if (session == null) return;
-                if (refreshDue) session.refreshDisplays();
+                session.refreshDisplays();
                 if (saveDue) session.save();
-                refreshDue = saveDue = false;
+                saveDue = false;
             }
             session.machine.power().charge(supply);
-            session.machine.tick();
+            session.machine.tick(level.getGameTime());
             if (session == null) return;
             level.getChunkAt(worldPosition).markUnsaved();
             if (uptime++ % 4 == 0) {
@@ -231,7 +232,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
             reserve = closing.machine.power().stored();
         }
         uptime = 0;
-        refreshDue = saveDue = false;
+        saveDue = false;
     }
 
     @Override public void setBlockState(BlockState state) {
