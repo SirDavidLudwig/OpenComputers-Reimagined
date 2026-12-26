@@ -12,9 +12,9 @@ local function progress(done, total, item)
   if done == total then io.write("\n") end
 end
 
-local function installDisk(index)
+local function installDisk(index, target)
   local partition = require("partition")
-  local disk = assert(partition.read())
+  local disk = assert(partition.selectDrive(target))
   local storage = disk.storage
   local mounted = storage.volumes()
   local sector = disk.drive.getSectorSize()
@@ -118,8 +118,11 @@ local function installDisk(index)
 end
 
 local args, flags = require("shell").parse(...)
+local target = flags.drive
+flags.drive = nil
 local usage = [[Usage: install         Partition and format a blank hard drive
-       install INDEX   Use an empty partition (0 for an unpartitioned drive)]]
+       install INDEX   Use an empty partition (0 for an unpartitioned drive)
+Use --drive=ADDRESS with a unique drive prefix from fdisk drives.]]
 -- shell.parse treats negative indices as flags. Never let an invalid disk
 -- request fall through to the interactive mounted-filesystem installer.
 local switches = {h = true, help = true, u = true, update = true, nosetlabel = true,
@@ -134,12 +137,12 @@ end
 if flags.help or flags.h then
   print(usage)
   if flags.h then return end
-elseif component.isAvailable("storage") and (#args == 0 and not next(flags) or args[1] and args[1]:match("^%d+$")) then
-  if #args > 1 or next(flags) then
+elseif target or component.isAvailable("storage") and (#args == 0 and not next(flags) or args[1] and args[1]:match("^%d+$")) then
+  if #args > 1 or next(flags) or args[1] and not args[1]:match("^%d+$") then
     io.stderr:write(usage .. "\n")
     return 1
   end
-  local ok, reason = pcall(installDisk, args[1])
+  local ok, reason = pcall(installDisk, args[1], target)
   if not ok then
     if io.stdout.tty and require("tty").getCursor() > 1 then io.write("\n") end
     io.stderr:write("install: " .. tostring(reason) .. "\n")

@@ -92,6 +92,40 @@ class AssemblyTest {
         }
     }
 
+    @Test void destructiveCommandsNeedAnUnambiguousDriveAndBootUsesTheSelectedDisk() throws Exception {
+        try (var pc = Computer.open(folder,true)) {
+            var a = device(pc,"drive");
+            pc.power("stop");
+            pc.configure("3 TWO K512 K512 2 1 1 1 2");
+            var b = pc.devices().entrySet().stream().filter(e -> e.getValue().equals("drive") && !e.getKey().equals(a))
+                    .findFirst().orElseThrow().getKey();
+            pc.power("start");
+            awaitBoot(pc);
+            expect(pc,"fdisk drives",b.toString());
+            expect(pc,"fdisk init","multiple drives");
+            expect(pc,"mkfs 0 unsafe -f","multiple drives");
+            expect(pc,"install","multiple drives");
+            expect(pc,"install --drive=missing","no such drive");
+            expect(pc,"fdisk --drive=" + b,"4096 sectors");
+            expect(pc,"mkfs 0 data --drive=" + b,"Formatted");
+            expect(pc,"install --drive=" + a,"Installation complete!");
+            pc.power("stop");
+            pc.floppy("empty");
+            pc.configure("3 TWO K512 K512 2 1 1 2 1");
+            pc.power("start");
+            assertFalse(awaitBoot(pc).contains("/home is temporary"));
+            expect(pc,"mount data /data","/home #");
+            expect(pc,"echo saved > /data/test","/home #");
+        }
+        try (var pc = Computer.open(folder,true)) {
+            if (!LuaArchitecture.supportsSnapshots()) {
+                awaitBoot(pc);
+                expect(pc,"mount data /data","/home #");
+            }
+            expect(pc,"cat /data/test","saved");
+        }
+    }
+
     @Test void multipleMediaAndModemsPersistAcrossLiveResumeAndBaySwaps() throws Exception {
         String dual = "3 THREE K768 K1024 3 2 1 2 1";
         UUID first;

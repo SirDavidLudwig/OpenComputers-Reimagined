@@ -33,6 +33,23 @@ local function validate(disk, start, count)
   return true
 end
 
+-- Never choose a destructive target by component enumeration order.
+function partition.selectDrive(prefix)
+  if prefix ~= nil and (type(prefix) ~= "string" or prefix == "") then
+    return nil, "expected --drive=ADDRESS"
+  end
+  local selected
+  for address in component.list("storage", true) do
+    local storage = component.proxy(address)
+    if not prefix or storage.getDrive():sub(1, #prefix) == prefix then
+      if selected then return nil, "multiple drives, use fdisk drives and --drive=ADDRESS" end
+      selected = storage
+    end
+  end
+  if not selected then return nil, prefix and "no such drive" or "no storage device" end
+  return partition.read(selected)
+end
+
 function partition.read(storage)
   if not storage then
     if not component.isAvailable("storage") then return nil, "no storage device" end

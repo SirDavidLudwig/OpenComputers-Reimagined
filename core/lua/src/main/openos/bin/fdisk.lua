@@ -10,6 +10,7 @@ Usage: fdisk [list]                    Show sector ranges
        fdisk unmount INDEX             Release a filesystem for raw access
 Sector 1 holds the table. Index 0 selects a whole unpartitioned drive.
 Use mkfs to format a range. Use mount to see OpenOS mount points.
+Use --drive=ADDRESS with a unique drive prefix from fdisk drives.
 ]]
 
 local function mounted(volumes, entry)
@@ -20,10 +21,20 @@ end
 
 local function run()
   if opts.h or opts.help then return usage end
+  local target = opts.drive
+  opts.drive = nil
   for key, value in pairs(opts) do
     if action ~= "delete" or key ~= "force" or value ~= true then return nil, usage end
   end
-  local disk, reason = partition.read()
+  if action == "drives" and #args == 1 and not target then
+    local component = require("component")
+    for address in component.list("storage", true) do
+      local drive = component.proxy(address).getDrive()
+      print(drive, component.invoke(drive, "getCapacity"), "bytes")
+    end
+    return true
+  end
+  local disk, reason = partition.selectDrive(target)
   if not disk then return nil, reason end
   local storage = disk.storage
   if action == "list" and #args <= 1 then
