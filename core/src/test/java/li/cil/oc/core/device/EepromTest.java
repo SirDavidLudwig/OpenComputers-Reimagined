@@ -1,6 +1,8 @@
 package li.cil.oc.core.device;
 
+import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Component;
+import li.cil.oc.core.runtime.EnergyBuffer;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -42,5 +44,32 @@ class EepromTest {
         assertEquals(256, ((byte[]) call("getData")[0]).length);
         call("set");
         assertEquals(0, ((byte[]) call("get")[0]).length);
+    }
+
+    @Test
+    void programmingCostsFiftyAndFailedWritesLeaveTheChipAndBalanceIntact() throws Exception {
+        var power = new EnergyBuffer();
+        power.configure(100, 100, false);
+        var caller = new CallContext() {
+            public boolean signal(String name, Object... args) { return false; }
+            public boolean consumeEnergy(double amount) { return power.consume(amount); }
+        };
+        assertThrows(IllegalArgumentException.class, () -> chip.invoke("setData", caller, new byte[257]));
+        chip.invoke("set", caller, "bios");
+        assertEquals(50, power.stored());
+        var before = chip.device().snapshot();
+        assertTrue(power.consume(1));
+        for (var method : new String[]{"set", "setData"}) {
+            assertArrayEquals(new Object[]{null, "not enough energy"}, chip.invoke(method, caller, "failed"));
+            assertArrayEquals(before, chip.device().snapshot());
+            assertEquals(49, power.stored());
+        }
+        power.charge(1);
+        chip.invoke("makeReadonly", caller, call("getChecksum")[0]);
+        assertEquals("storage is readonly", chip.invoke("set", caller, "another")[1]);
+        assertEquals(50, power.stored());
+        chip.invoke("setData", caller, "disk");
+        assertArrayEquals(new byte[]{'d','i','s','k'}, (byte[]) call("getData")[0]);
+        assertEquals(0, power.stored());
     }
 }

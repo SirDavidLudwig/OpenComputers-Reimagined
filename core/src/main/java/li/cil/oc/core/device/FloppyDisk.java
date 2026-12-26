@@ -22,12 +22,11 @@ public final class FloppyDisk {
             methods.put(name, denied);
         methods.put("isReadOnly", new Callback<>("Write protection", 64, Callback.Access.METHOD,
                 (d,c,a) -> new Object[]{true}));
-        // Bundled media has no physical sectors, but its reads still consume floppy bandwidth.
-        for (String name : List.of("read", "seek")) {
-            var method = methods.get(name);
-            methods.put(name, new Callback<>(method.doc(), DrivePerformance.FLOPPY.fileReads(),
-                    method.access(), method.handler()));
-        }
+        // Bundled media has no physical sectors, but reads still use floppy bandwidth and power.
+        int reads = DrivePerformance.FLOPPY.fileReads();
+        methods.put("read", MemoryFileSystem.readCallback(reads, true));
+        var seek = methods.get("seek");
+        methods.put("seek", new Callback<>(seek.doc(), reads, seek.access(), seek.handler()));
         var open = methods.get("open");
         methods.put("open", new Callback<>("Open for reading", open.directLimit(), open.access(), (d,c,a) -> {
             if (a.isDefined(1) && !a.checkString(1).matches("rb?")) return denied.handler().call(d,c,a);

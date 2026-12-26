@@ -10,19 +10,24 @@ import java.util.zip.CRC32;
 
 /** Firmware and writable boot data belong to the chip, independent of machine power. */
 public final class Eeprom {
+    private static final double WRITE_COST = 50;
     private static final int SIZE = 4096;
     private static final int DATA_SIZE = 256;
     public static final ComponentType<Eeprom> TYPE = new ComponentType<>("eeprom", Map.of(
             "get", new Callback<>("Read firmware", 8, Callback.Access.METHOD, (d,c,a) -> new Object[]{d.code.clone()}),
             "set", new Callback<>("Replace firmware", (d,c,a) -> {
                 if (d.locked) return readOnly();
-                d.code = bytes(a, SIZE);
+                var code = bytes(a, SIZE);
+                if (!c.consumeEnergy(WRITE_COST)) return new Object[]{null, "not enough energy"};
+                d.code = code;
                 return null;
             }),
             "getSize", new Callback<>("Firmware capacity", (d,c,a) -> new Object[]{SIZE}),
             "getData", new Callback<>("Read boot data", (d,c,a) -> new Object[]{d.data.clone()}),
             "setData", new Callback<>("Replace boot data", (d,c,a) -> {
-                d.data = bytes(a, DATA_SIZE);
+                var data = bytes(a, DATA_SIZE);
+                if (!c.consumeEnergy(WRITE_COST)) return new Object[]{null, "not enough energy"};
+                d.data = data;
                 return null;
             }),
             "getDataSize", new Callback<>("Boot data capacity", (d,c,a) -> new Object[]{DATA_SIZE}),
