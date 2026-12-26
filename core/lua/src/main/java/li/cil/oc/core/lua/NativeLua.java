@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.FutureTask;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static li.cil.repack.com.naef.jnlua.LuaState.Library.*;
@@ -109,19 +110,30 @@ final class NativeLua implements Architecture {
 
     @Override public byte[] snapshot() throws IOException {
         if (runner != null && runner.stopped()) throw new IOException("Native Lua worker stopped");
-        // Eris requires a Lua yield, not a suspended Java hook. Finish only to the next
-        // request and carry its remaining cost forward before allowing host effects.
-        if (runner != null && runner.paused()) {
-            checkpointing = true;
-            try {
+        if (lua == null) return encode();
+        boolean idle = runner == null;
+        if (idle) runner = new NativeSlices(this::runLua);
+        checkpointing = true;
+        try {
+            // Eris requires a Lua yield. Charge work up to the next request to later slices.
+            if (runner.paused()) {
                 runner.advance();
                 resultPending = true;
-            } catch (IllegalStateException failure) {
-                throw new IOException("Native Lua checkpoint failed", failure);
-            } finally {
-                checkpointing = false;
             }
+            var save = new FutureTask<>(this::encode);
+            runner.advance(save);
+            if (save.state() == java.util.concurrent.Future.State.FAILED)
+                throw new IOException("Native Lua checkpoint failed", save.exceptionNow());
+            return save.resultNow();
+        } catch (IllegalStateException failure) {
+            throw new IOException("Native Lua checkpoint failed", failure);
+        } finally {
+            checkpointing = false;
+            if (idle && !runner.stopped()) releaseWorker();
         }
+    }
+
+    private byte[] encode() throws IOException {
         return DeviceImage.encode(FORMAT, out -> {
             out.writeUTF(tmp == null ? "" : tmp.toString());
             out.writeBoolean(lua != null);

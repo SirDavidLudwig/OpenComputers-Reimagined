@@ -21,6 +21,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 import static li.cil.oc.core.runtime.Machine.State.*;
 import static li.cil.oc.core.runtime.MachineHardware.Cpu.*;
@@ -639,6 +643,45 @@ class LuaLimitsTest {
                 pc.restore(image);
             }
             assertEquals(STOPPED, pc.state(), () -> String.valueOf(pc.lastError()));
+        }
+    }
+
+    @Test
+    void stalledNativeSerializationCannotTrapTheHostOrRaceDisposal() throws Exception {
+        nativeEngine = true;
+        assertTrue(NativeLua.available());
+        var entered = new CountDownLatch(1);
+        var release = new Semaphore(0);
+        var disposed = new CountDownLatch(1);
+        try (var pool = Executors.newSingleThreadExecutor();
+             var pc = boot(MachineHardware.DEFAULT, "computer.pullSignal(60)")) {
+            // Stand in for a blocked JNI call holding the real LuaState monitor.
+            var field = NativeLua.class.getDeclaredField("lua");
+            field.setAccessible(true);
+            field.set(nativeCpu, new li.cil.repack.com.naef.jnlua.LuaStateFiveThree(Integer.MAX_VALUE) {
+                @Override public synchronized int getTop() {
+                    entered.countDown();
+                    release.acquireUninterruptibly();
+                    throw new IllegalStateException("late return");
+                }
+                @Override public synchronized void close() {
+                    super.close();
+                    disposed.countDown();
+                }
+            });
+            try {
+                var task = pool.submit(() -> {
+                    assertThrows(java.io.IOException.class, pc::snapshot);
+                    assertThrows(java.io.IOException.class, pc::snapshot);
+                    pc.stop();
+                });
+                assertTrue(entered.await(2, TimeUnit.SECONDS));
+                task.get(7, TimeUnit.SECONDS);
+                assertEquals(1, disposed.getCount());
+            } finally {
+                release.release();
+            }
+            assertTrue(disposed.await(2, TimeUnit.SECONDS));
         }
     }
 

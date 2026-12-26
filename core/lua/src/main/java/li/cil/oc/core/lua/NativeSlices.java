@@ -1,5 +1,6 @@
 package li.cil.oc.core.lua;
 
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -20,14 +21,18 @@ final class NativeSlices implements AutoCloseable {
     private Throwable failure;
     private boolean paused;
     private volatile boolean closing, abandoned;
-    private Runnable dispose;
+    private final Runnable resume;
+    private Runnable action, dispose;
 
     NativeSlices(Runnable resume) {
+        this.resume = resume;
         worker = new FutureTask<>(() -> {
             while (!closing) {
                 cpu.acquireUninterruptibly();
                 if (closing) break;
-                try { resume.run(); }
+                var next = action;
+                action = null;
+                try { next.run(); }
                 catch (Throwable error) { failure = error; }
                 owner.release();
             }
@@ -45,8 +50,11 @@ final class NativeSlices implements AutoCloseable {
     }
 
     /** Run until the Lua resume returns or its instruction budget expires. */
-    void advance() {
+    void advance() { advance(resume); }
+
+    void advance(Runnable next) {
         checkRunning();
+        action = next;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WORKER_TIMEOUT_SECONDS);
         do {
             cpu.release();
@@ -103,7 +111,7 @@ final class NativeSlices implements AutoCloseable {
             worker.get(WORKER_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-        } catch (java.util.concurrent.ExecutionException | TimeoutException failure) {
+        } catch (ExecutionException | TimeoutException failure) {
             throw new IllegalStateException("Native Lua shutdown failed", failure);
         }
     }
