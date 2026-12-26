@@ -4,6 +4,8 @@ import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Map;
 
@@ -18,21 +20,28 @@ public final class Drive {
             entry("getPlatterCount", direct(64, "Platter count", (d,c,a) -> new Object[]{1})),
             entry("readSector", direct(10, "Read one sector", (d,c,a) -> {
                 int start = d.offset(a.checkInteger(0), SECTOR);
+                d.access(start, false);
                 return new Object[]{Arrays.copyOfRange(d.data, start, start + SECTOR)};
             })),
             entry("writeSector", direct(5, "Overwrite up to one sector", (d,c,a) -> {
                 int start = d.offset(a.checkInteger(0), SECTOR);
                 byte[] value = a.checkByteArray(1);
                 if (value.length > SECTOR) throw new IllegalArgumentException("sector overflow");
+                d.access(start, true);
                 System.arraycopy(value, 0, d.data, start, value.length);
                 return new Object[]{true};
             })),
-            entry("readByte", direct(48, "Read an unsigned byte", (d,c,a) ->
-                    new Object[]{Byte.toUnsignedInt(d.data[d.offset(a.checkInteger(0), 1)])})),
+            entry("readByte", direct(48, "Read an unsigned byte", (d,c,a) -> {
+                int start = d.offset(a.checkInteger(0), 1);
+                d.access(start, false);
+                return new Object[]{Byte.toUnsignedInt(d.data[start])};
+            })),
             entry("writeByte", direct(24, "Write an unsigned byte", (d,c,a) -> {
                 int value = a.checkInteger(1);
                 if (value < 0 || value > 255) throw new IllegalArgumentException("invalid byte");
-                d.data[d.offset(a.checkInteger(0), 1)] = (byte) value;
+                int start = d.offset(a.checkInteger(0), 1);
+                d.access(start, true);
+                d.data[start] = (byte) value;
                 return new Object[]{true};
             }))
     ));
@@ -50,7 +59,41 @@ public final class Drive {
     }
 
     public int sectors() { return data.length / SECTOR; }
-    public byte[] image() { return data.clone(); }
+    public byte[] image() {
+        for (var range : claimed) range.flush.run();
+        return data.clone();
+    }
+
+    // A mounted block range has one writer. Raw reads still see the latest bytes.
+    private final ArrayList<Range> claimed = new ArrayList<>();
+    private record Range(int start, int end, Runnable flush) {}
+
+    private void access(int offset, boolean write) {
+        for (var range : claimed) {
+            if (offset < range.start || offset >= range.end) continue;
+            if (write) throw new IllegalArgumentException("drive range in use");
+            range.flush.run();
+        }
+    }
+
+    ByteBuffer slice(int first, int count) {
+        int start = offset(first, SECTOR);
+        if (count < 1 || count > sectors() - first + 1) throw new IllegalArgumentException("outside drive");
+        int end = start + count * SECTOR;
+        for (var range : claimed) {
+            if (start < range.end && end > range.start) throw new IllegalArgumentException("drive range in use");
+        }
+        return ByteBuffer.wrap(data).slice(start, end - start);
+    }
+
+    void claim(ByteBuffer slice, Runnable flush) {
+        int start = slice.arrayOffset();
+        claimed.add(new Range(start, start + slice.capacity(), flush));
+    }
+
+    void release(int first) {
+        claimed.removeIf(range -> range.start == (first - 1) * SECTOR);
+    }
 
     private int offset(int index, int unit) {
         if (index < 1 || index > data.length / unit) throw new IllegalArgumentException("outside drive");

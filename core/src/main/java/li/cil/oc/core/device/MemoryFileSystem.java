@@ -6,6 +6,9 @@ import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.ComponentType;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.UUID;
+import java.util.zip.CRC32;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -28,6 +31,7 @@ public final class MemoryFileSystem {
             entry("setLabel", new Callback<>("Replace label", (d,c,a) -> {
                 String label = a.isDefined(0) ? a.checkString(0) : null;
                 if (label != null && label.length() > 32) throw new IllegalArgumentException("label too long");
+                d.dirty = true;
                 return result(d.label = label);
             })),
             entry("lastModified", direct("Timestamp unknown", (d,c,a) -> {
@@ -96,6 +100,13 @@ public final class MemoryFileSystem {
     private String label;
     private int nextId;
     private int used;
+    private ByteBuffer volume;
+    private UUID volumeId;
+    private boolean dirty;
+
+    private static int aligned(int size) { return (size + Drive.SECTOR - 1) & -Drive.SECTOR; }
+    private int metadata(String path) { return volume == null ? ENTRY_COST : aligned(6 + path.getBytes(UTF_8).length); }
+    private int allocated(int size) { return volume == null ? size : aligned(size); }
 
     public MemoryFileSystem(int capacity) {
         if (capacity < 0) throw new IllegalArgumentException("Negative disk capacity");
@@ -158,9 +169,11 @@ public final class MemoryFileSystem {
             missing.addFirst(path);
             path = parent(path);
         }
-        if (!directory(path) || missing.isEmpty() || missing.size() > (capacity - used) / ENTRY_COST) return false;
+        int cost = missing.stream().mapToInt(this::metadata).sum();
+        if (!directory(path) || missing.isEmpty() || cost > capacity - used) return false;
         missing.forEach(p -> files.put(p, new File(null)));
-        used += missing.size() * ENTRY_COST;
+        used += cost;
+        dirty = true;
         return true;
     }
 
@@ -177,7 +190,11 @@ public final class MemoryFileSystem {
         if (path.isEmpty() || !files.containsKey(path)) return false;
         var tree = tree(path);
         if (tree.values().stream().anyMatch(file -> file.open > 0)) return false;
-        for (String key : tree.keySet()) used -= files.remove(key).cost();
+        for (String key : tree.keySet()) {
+            var file = files.remove(key);
+            used -= metadata(key) + (file.directory() ? 0 : allocated(file.data.length));
+        }
+        dirty = true;
         return true;
     }
 
@@ -186,6 +203,11 @@ public final class MemoryFileSystem {
                 || !directory(parent(to)) || to.startsWith(from + "/")) return false;
         var tree = tree(from);
         if (tree.keySet().stream().anyMatch(p -> p.length() - from.length() + to.length() > MAX_PATH)) return false;
+        long growth = 0;
+        for (String p : tree.keySet()) growth += metadata(to + p.substring(from.length())) - metadata(p);
+        if (growth > capacity - used) return false;
+        used += (int) growth;
+        dirty = true;
         tree.keySet().forEach(files::remove);
         tree.forEach((p, file) -> files.put(to + p.substring(from.length()), file));
         return true;
@@ -196,7 +218,7 @@ public final class MemoryFileSystem {
         var file = files.get(path);
         if (directory(path)) return error("is a directory");
         if (file == null && (mode.startsWith("r") || !directory(parent(path)))) return error("no such file");
-        if (file == null && capacity - used < ENTRY_COST) return error("not enough space");
+        if (file == null && capacity - used < metadata(path)) return error("not enough space");
         var owned = handles.get(caller);
         if (owned == null) {
             caller.onShutdown(release);
@@ -207,9 +229,11 @@ public final class MemoryFileSystem {
         if (file == null) {
             file = new File(new byte[0]);
             files.put(path, file);
-            used += ENTRY_COST;
+            used += metadata(path);
+            dirty = true;
         } else if (mode.startsWith("w")) {
-            used -= file.data.length;
+            used -= allocated(file.data.length);
+            dirty = true;
             file.data = new byte[0];
         }
         do { nextId = nextId == Integer.MAX_VALUE ? 1 : nextId + 1; } while (owned.containsKey(nextId));
@@ -259,15 +283,112 @@ public final class MemoryFileSystem {
         var file = h.file;
         int start = h.mode == 'a' ? file.data.length : h.position;
         long end = (long) start + bytes.length;
-        if (end - file.data.length > capacity - used) return error("not enough space");
+        if (end - allocated(file.data.length) > capacity - used) return error("not enough space");
         if (end > file.data.length) {
-            int growth = (int) end - file.data.length;
+            int growth = allocated((int) end) - allocated(file.data.length);
             file.data = Arrays.copyOf(file.data, (int) end);
             used += growth;
         }
+        dirty = true;
         System.arraycopy(bytes, 0, file.data, start, bytes.length);
         h.position = (int) end;
         return result(true);
+    }
+
+    private static final int OCF1 = 0x4f434631;
+
+    UUID volumeId() { return volumeId; }
+    boolean busy() { return !handles.isEmpty(); }
+
+    static MemoryFileSystem format(ByteBuffer range, String label, boolean force) {
+        if (label != null && (label.length() > 32 || !UTF_8.newEncoder().canEncode(label)))
+            throw new IllegalArgumentException("invalid label");
+        if (!force) {
+            for (int i = 0; i < range.capacity(); i++)
+                if (range.get(i) != 0) throw new IllegalArgumentException("non-empty range, use force to erase");
+        }
+        var fs = new MemoryFileSystem(range.capacity() - Drive.SECTOR);
+        fs.volume = range;
+        fs.volumeId = UUID.randomUUID();
+        fs.label = label;
+        fs.dirty = true;
+        return fs;
+    }
+
+    private static int checksum(ByteBuffer range) {
+        var crc = new CRC32();
+        crc.update(range.array(), range.arrayOffset() + 8, range.capacity() - 8);
+        return (int) crc.getValue();
+    }
+
+    // Pack entries in path order on flush. Every record and data extent begins at a sector boundary.
+    void flush() {
+        if (!dirty) return;
+        var out = volume.duplicate();
+        Arrays.fill(out.array(), out.arrayOffset(), out.arrayOffset() + out.capacity(), (byte) 0);
+        out.putInt(OCF1).putInt(0).putInt(capacity).putInt(used);
+        out.putLong(volumeId.getMostSignificantBits()).putLong(volumeId.getLeastSignificantBits());
+        if (label == null) out.putShort((short) -1);
+        else {
+            byte[] name = label.getBytes(UTF_8);
+            out.putShort((short) name.length).put(name);
+        }
+        out.position(Drive.SECTOR);
+        files.forEach((path, file) -> {
+            if (path.isEmpty()) return;
+            byte[] name = path.getBytes(UTF_8);
+            out.putShort((short) name.length).put(name).putInt(file.directory() ? -1 : file.data.length);
+            out.position(aligned(out.position()));
+            if (!file.directory()) {
+                out.put(file.data);
+                out.position(aligned(out.position()));
+            }
+        });
+        out.putInt(4, checksum(out));
+        dirty = false;
+    }
+
+    static MemoryFileSystem mount(ByteBuffer range) throws IOException {
+        var in = range.duplicate();
+        if (in.getInt() != OCF1) throw new IOException("not an OCF1 filesystem");
+        if (in.getInt() != checksum(range)) throw new IOException("damaged filesystem");
+        var fs = new MemoryFileSystem(range.capacity() - Drive.SECTOR);
+        fs.volume = range;
+        int capacity = in.getInt();
+        int used = in.getInt();
+        if (capacity != fs.capacity || used < 0 || used > capacity || used % Drive.SECTOR != 0)
+            throw new IOException("invalid volume size");
+        fs.volumeId = new UUID(in.getLong(), in.getLong());
+        int labelSize = in.getShort();
+        if (labelSize != -1) fs.label = readName(in, labelSize, 32);
+        in.position(Drive.SECTOR).limit(Drive.SECTOR + used);
+        try {
+            while (in.hasRemaining()) {
+                String path = readName(in, in.getShort(), MAX_PATH);
+                if (path.isEmpty() || !path.equals(normalize(path)) || fs.files.containsKey(path) || !fs.directory(parent(path)))
+                    throw new IOException("invalid volume path");
+                int size = in.getInt();
+                in.position(aligned(in.position()));
+                if (size < -1 || size > in.remaining()) throw new IOException("invalid file size");
+                byte[] data = size == -1 ? null : new byte[size];
+                if (data != null) in.get(data);
+                in.position(aligned(in.position()));
+                fs.files.put(path, new File(data));
+            }
+        } catch (IllegalArgumentException | java.nio.BufferUnderflowException invalid) {
+            throw new IOException("invalid volume entry", invalid);
+        }
+        fs.used = used;
+        return fs;
+    }
+
+    private static String readName(ByteBuffer in, int length, int limit) throws IOException {
+        if (length < 0 || length > limit * 3 || length > in.remaining()) throw new IOException("invalid name size");
+        byte[] bytes = new byte[length];
+        in.get(bytes);
+        String name = new String(bytes, UTF_8);
+        if (name.length() > limit || !Arrays.equals(bytes, name.getBytes(UTF_8))) throw new IOException("invalid name");
+        return name;
     }
 
     private static final int FORMAT = 0x4f434401; // OCD v1
