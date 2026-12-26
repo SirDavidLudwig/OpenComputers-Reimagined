@@ -9,6 +9,8 @@ public final class ExecutionBudget {
     private final int slice;
     private final long deadline;
     private long instructions, sinceYield, debt;
+    private long spent;
+    private boolean exhausted;
 
     public ExecutionBudget(MachineHardware hardware, ComputerConfig config) {
         slice = hardware.cpu().instructionsPerTick();
@@ -30,6 +32,7 @@ public final class ExecutionBudget {
     /** Consume at most one tick. A forced suspension never resets the watchdog. */
     public boolean takeSlice() {
         if (slice == 0 || debt < slice) return false;
+        exhausted = true;
         debt -= slice;
         return true;
     }
@@ -37,7 +40,25 @@ public final class ExecutionBudget {
     public boolean expired() { return sinceYield >= deadline + 10L * slice; }
 
     /** Report a guest wait or deferred host call, including a zero-duration guest wait. */
-    public void yielded() { sinceYield = debt = 0; }
+    public void yielded() {
+        spent = debt;
+        sinceYield = debt = 0;
+    }
+
+    boolean exhausted() { return exhausted; }
+
+    void beginTick() {
+        spent = 0;
+        exhausted = false;
+    }
+
+    // A real wait resets the watchdog, but a wake in this tick must still pay for prior work.
+    boolean continueSlice() {
+        if (exhausted) return false;
+        debt += spent;
+        spent = 0;
+        return true;
+    }
 
     public double cpuTime() { return slice == 0 ? 0 : instructions / (20.0 * slice); }
     public long instructions() { return instructions; }

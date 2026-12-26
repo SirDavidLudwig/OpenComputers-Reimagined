@@ -13,6 +13,10 @@ import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 /** Host-thread lifecycle. Only signal delivery may run concurrently. */
 public final class Machine implements CallContext, AutoCloseable {
@@ -38,6 +42,11 @@ public final class Machine implements CallContext, AutoCloseable {
     private State state = State.STOPPED;
     private Exception lastError;
     private boolean busy;
+    private Executor workers, owner;
+    private Runnable onUpdate;
+    private CompletableFuture<ExecutionResult> execution;
+    private Object retry;
+    private int retries;
 
     Machine(RuntimeHost host, String name, Architecture.Factory factory, ComponentNetwork network,
             UUID computer, ComputerConfig config, MachineHardware hardware) {
@@ -69,6 +78,7 @@ public final class Machine implements CallContext, AutoCloseable {
 
     public ComponentNetwork.Node node() { return node; }
     public State state() {
+        if (execution != null) return State.RUNNING;
         var current = context;
         return state == State.RUNNING && current != null && current.pauseTicks() > 0 ? State.SLEEPING : state;
     }
@@ -163,12 +173,81 @@ public final class Machine implements CallContext, AutoCloseable {
         return caller instanceof Machine pc && pc.engine != null && pc.energy() >= pc.tickCost(pc.sleeping());
     }
 
+    /**
+     * Opt an isolated machine network into worker execution. The owner executor must post
+     * back to the host thread. Join before reading or changing devices on that thread.
+     */
+    public void runAsync(Executor workers, Executor owner, Runnable onUpdate) {
+        if (busy || execution != null) throw new IllegalStateException("Machine executing");
+        this.workers = Objects.requireNonNull(workers);
+        this.owner = Objects.requireNonNull(owner);
+        this.onUpdate = Objects.requireNonNull(onUpdate);
+    }
+
+    private void dispatch() {
+        context.sampleTime();
+        var task = new CompletableFuture<ExecutionResult>();
+        execution = task;
+        try {
+            workers.execute(() -> {
+                try { task.complete(engine.resume()); }
+                catch (Throwable error) { task.completeExceptionally(error); }
+                owner.execute(() -> {
+                    if (execution != task) return;
+                    awaitExecution();
+                    wake();
+                });
+            });
+        } catch (RuntimeException rejected) {
+            execution = null;
+            throw rejected;
+        }
+    }
+
+    /** Finish a dispatched slice once, even if its completion is still in the host queue. */
+    public void awaitExecution() {
+        if (execution == null) return;
+        busy = true;
+        boolean reboot = false;
+        try {
+            var result = execution.join();
+            execution = null;
+            reboot = accept(result);
+        } catch (Exception failure) {
+            execution = null;
+            finish(failure instanceof CompletionException && failure.getCause() instanceof Exception cause
+                    ? cause : failure);
+        } finally {
+            busy = false;
+        }
+        if (reboot) start();
+        onUpdate.run();
+    }
+
+    /** Wake a signal wait on the owner thread without advancing the clock or replenishing budgets. */
+    public void wake() {
+        if (workers == null || execution != null || busy || (state != State.SLEEPING && retry == null) ||
+                !context.hasSignals()) return;
+        resumeEarly();
+    }
+
+    private void resumeEarly() {
+        retry = null;
+        if (context.pauseTicks() > 0 || !context.budget().continueSlice()) return;
+        state = State.RUNNING;
+        try { dispatch(); }
+        catch (RuntimeException failure) { finish(failure); }
+    }
+
     /** Complete the previous host request, then advance at most one engine slice. */
     public void tick() { tick(gameTick + 1); }
 
     /** Hosts sharing devices supply the same simulation tick to all machines, independent of day time. */
     public void tick(long gameTick) {
+        awaitExecution();
         if (busy || state == State.CLOSED) return;
+        retry = null;
+        retries = 0;
         this.gameTick = gameTick;
         if (engine == null) return;
 
@@ -183,48 +262,62 @@ public final class Machine implements CallContext, AutoCloseable {
                 node.powerComponents(gameTick, Machine::canPowerDevices);
             }
             context.advanceClock();
+            context.budget().beginTick();
+            context.beginTick(pending != null);
             if (sleeping) {
                 delay--;
                 return;
             }
             state = State.RUNNING;
             if (context.pauseTicks() > 0) return;
-            context.beginTick(pending != null);
             if (pending != null) {
                 var call = pending;
                 pending = null;
                 call.run();
+                context.beginTick(false);
                 if (context.pauseTicks() > 0) return;
-                context.beginTick(false);
             }
-            var result = engine.resume();
-            if (context.hasCompletedCall()) {
-                // Deliver into the suspended VM before any snapshot. Guest execution stays paused.
-                if (!(result instanceof ExecutionResult.HostCall call))
-                    throw new IllegalStateException("Expected a host call to collect the device result");
-                context.beginTick(true);
-                call.run();
-                context.beginTick(false);
-                if (context.hasCompletedCall()) throw new IllegalStateException("Uncollected device result");
-                return;
-            }
-            switch (result) {
-                case ExecutionResult.Sleep(int ticks) -> {
-                    delay = ticks;
-                    if (delay > 0) state = State.SLEEPING;
-                }
-                case ExecutionResult.HostCall call -> pending = call;
-                case ExecutionResult.Shutdown(boolean restart) -> {
-                    finish(null);
-                    reboot = restart && lastError == null;
-                }
-            }
+            if (workers != null) dispatch();
+            else reboot = accept(engine.resume());
         } catch (Exception failure) {
             finish(failure);
         } finally {
             busy = false;
         }
         if (reboot) start();
+    }
+
+    private boolean accept(ExecutionResult result) throws Exception {
+        if (context.hasCompletedCall()) {
+            // Deliver into the suspended VM before any snapshot. Guest execution stays paused.
+            if (!(result instanceof ExecutionResult.HostCall call))
+                throw new IllegalStateException("Expected a host call to collect the device result");
+            context.beginTick(true);
+            call.run();
+            context.beginTick(false);
+            if (context.hasCompletedCall()) throw new IllegalStateException("Uncollected device result");
+            return false;
+        }
+        switch (result) {
+            case ExecutionResult.Sleep(int ticks) -> {
+                delay = ticks;
+                if (delay > 0) state = State.SLEEPING;
+                else if (workers != null && !context.budget().exhausted() && retries < 3) {
+                    // Original OC spaces cooperative yields by 12 ms. Bound retries if the host pauses.
+                    retries++;
+                    var token = retry = new Object();
+                    CompletableFuture.delayedExecutor(12, TimeUnit.MILLISECONDS, owner).execute(() -> {
+                        if (retry == token) resumeEarly();
+                    });
+                }
+            }
+            case ExecutionResult.HostCall call -> pending = call;
+            case ExecutionResult.Shutdown(boolean restart) -> {
+                finish(null);
+                return restart && lastError == null;
+            }
+        }
+        return false;
     }
 
     private static final int FORMAT = 0x4f434d01;
@@ -234,6 +327,7 @@ public final class Machine implements CallContext, AutoCloseable {
 
     /** Capture live execution between ticks. The host saves device state alongside this image. */
     public byte[] snapshot() throws IOException {
+        awaitExecution();
         if (busy || engine == null) throw new IOException("Expected a running machine between ticks");
         int pause = context.pauseTicks();
         return DeviceImage.encode(TIMED, out -> {
@@ -301,6 +395,7 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     public void stop() {
+        awaitExecution();
         if (busy) throw new IllegalStateException("Cannot stop during execution");
         if (engine == null) return;
         busy = true;
@@ -322,6 +417,7 @@ public final class Machine implements CallContext, AutoCloseable {
             context = null;
             engine = null;
             pending = null;
+            retry = null;
         }
         for (var action : java.util.List.copyOf(cleanups)) {
             try {

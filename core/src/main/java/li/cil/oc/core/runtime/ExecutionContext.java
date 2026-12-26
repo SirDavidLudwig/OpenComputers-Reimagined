@@ -34,6 +34,7 @@ public final class ExecutionContext implements CallContext {
     private boolean hostCall;
     private double budget;
     private long uptimeTicks;
+    private Long sampledTime;
     private int pauseTicks;
     private final int signalLimit;
     private long queuedBytes;
@@ -80,9 +81,11 @@ public final class ExecutionContext implements CallContext {
 
     int pauseTicks() { return pauseTicks; }
 
+    void sampleTime() { sampledTime = host.worldTime(); }
+
     public long worldTime() {
         checkOpen();
-        return host.worldTime();
+        return sampledTime == null ? host.worldTime() : sampledTime;
     }
 
     public Optional<byte[]> load() throws IOException {
