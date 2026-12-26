@@ -8,11 +8,14 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.regex.Pattern;
 import java.util.zip.ZipInputStream;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static li.cil.oc.standalone.OpenOSTest.awaitBoot;
 import static li.cil.oc.standalone.OpenOSTest.expect;
+import static li.cil.oc.standalone.OpenOSTest.screen;
+import static li.cil.oc.standalone.OpenOSTest.submit;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(90)
@@ -106,6 +109,7 @@ class HDDInstallTest {
         try (var pc = Computer.open(folder, true)) {
             awaitBoot(pc);
             expect(pc, "install", "not blank");
+            assertTrue(screen(pc).contains("sectors\ninstall: "), screen(pc));
             expect(pc, "fdisk", "No partition table");
         }
         try (var store = new DiskStore(folder, contents.length)) {
@@ -141,6 +145,41 @@ class HDDInstallTest {
             pc.power("restart");
             awaitBoot(pc);
             expect(pc, "cat /.init.tmp", "marker\n");
+        }
+    }
+
+    @Test
+    void reportsScanAndFileProgressBeforeCompletionOnTierOne() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            pc.display(1, 1);
+            awaitBoot(pc);
+            submit(pc, "install");
+            var status = Pattern.compile("(?m)^ *(\\d+)% +(\\d+)/(\\d+) +(sectors|/\\S+)$");
+            boolean scanning = false;
+            int copied = 0, changes = 0;
+            String output = "";
+            for (int i = 0; i < 4000 && pc.running(); i++) {
+                pc.tick();
+                if (i % 5 != 0) continue;
+                output = screen(pc);
+                if (output.contains("Installation complete!")) break;
+                var match = status.matcher(output);
+                while (match.find()) {
+                    int count = Integer.parseInt(match.group(2));
+                    int total = Integer.parseInt(match.group(3));
+                    assertEquals(count * 100 / total, Integer.parseInt(match.group(1)), output);
+                    if (count == total) continue;
+                    if (match.group(4).equals("sectors")) scanning = true;
+                    else if (count > copied) {
+                        copied = count;
+                        changes++;
+                    }
+                }
+            }
+            assertTrue(scanning, output);
+            assertTrue(changes > 1, output);
+            assertTrue(output.contains("# install\n") && output.contains("Installation complete!"), output);
+            assertTrue(output.matches("(?s).*100% +(\\d+)/\\1 +/init\\.lua\\n.*"), output);
         }
     }
 }

@@ -180,6 +180,8 @@ async function test() {
     assert(await floppy.isDisabled());
     await page.keyboard.insertText("install");
     await page.keyboard.press("Enter");
+    await screen.getByText(/\d+%\s+\d+\/\d+\s+sectors/).waitFor({timeout:30000});
+    await screen.getByText(/\d+%\s+\d+\/\d+\s+\/bin\//).waitFor({timeout:30000});
     await screen.getByText(/Installation complete!/).waitFor({timeout:120000});
     await page.click("#power");
     await page.getByText("Powered off", {exact:true}).waitFor();

@@ -1,6 +1,17 @@
 local computer = require("computer")
 local component = require("component")
 
+local function progress(done, total, item)
+  if not io.stdout.tty then return end
+  local unicode = require("unicode")
+  local width = require("tty").getViewport()
+  local line = string.format("%3d%%  %d/%d  %s", math.floor(done * 100 / total), done, total, item)
+  -- Keep the status on one row and erase the tail of a longer previous path.
+  line = unicode.wtrunc(line:gsub("%c", "?"), width)
+  io.write("\r" .. line .. (" "):rep(width - 1 - unicode.wlen(line)))
+  if done == total then io.write("\n") end
+end
+
 local function installDisk(index)
   local partition = require("partition")
   local disk = assert(partition.read())
@@ -18,7 +29,7 @@ local function installDisk(index)
   -- Walk the boot component directly so /tmp, /dev and other mounts are never copied.
   local source = require("filesystem").get("/")
   assert(source.size("/init.lua") > 0, "missing init.lua")
-  local entries, required = {}, 1
+  local entries, required, files = {}, 1, 0
   local function scan(path)
     for _, name in ipairs(assert(source.list(path))) do
       local file = path .. name
@@ -28,6 +39,7 @@ local function installDisk(index)
       if directory then
         scan(file)
       else
+        files = files + 1
         required = required + math.ceil(source.size(file) / sector)
       end
     end
@@ -40,6 +52,7 @@ local function installDisk(index)
     local zero = string.rep("\0", sector)
     for i = 2, disk.sectors do
       assert(disk.drive.readSector(i) == zero, "drive is not blank")
+      if i % 128 == 0 or i == disk.sectors then progress(i, disk.sectors, "sectors") end
     end
     assert(partition.init(disk))
     assert(partition.add(disk, entry.count))
@@ -60,6 +73,7 @@ local function installDisk(index)
   local target = assert(component.proxy(address))
   assert(target.spaceUsed() == 0, "target is not empty")
 
+  local copied = 0
   local function copy(from, to)
     local input, output
     local ok, err = pcall(function()
@@ -77,6 +91,8 @@ local function installDisk(index)
     if input then source.close(input) end
     if output then target.close(output) end
     assert(ok, err)
+    copied = copied + 1
+    progress(copied, files, from)
   end
 
   print("Installing OpenOS...")
@@ -123,6 +139,7 @@ elseif component.isAvailable("storage") and (#args == 0 and not next(flags) or a
   end
   local ok, reason = pcall(installDisk, args[1])
   if not ok then
+    if io.stdout.tty and require("tty").getCursor() > 1 then io.write("\n") end
     io.stderr:write("install: " .. tostring(reason) .. "\n")
     return 1
   end
