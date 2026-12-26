@@ -312,7 +312,7 @@ From the OpenOS Lua prompt, inspect the first block without changing it.
 local d = require("component").drive; print(d.getCapacity(), d.readSector(1):sub(1, 4))
 ```
 
-[VolumeManager](core/src/main/java/li/cil/oc/core/device/VolumeManager.java) accepts any contiguous range of at least two sectors. It excludes overlapping mounts and raw writes while allowing raw reads. The built-in OCF1 format reserves the first sector for the volume identity, label, size and CRC. Directory entries, names and file data consume whole sectors. The implementation packs records in path order when flushing modified volumes. It swaps sectors in place, including when a rename moves a file with an open handle.
+[VolumeManager](core/src/main/java/li/cil/oc/core/device/VolumeManager.java) accepts any contiguous range of at least two sectors. It excludes overlapping mounts and raw writes while allowing raw reads. The built-in OCF1 format reserves the first sector for the volume identity, label, size and CRC. Directory entries, names and file data consume whole sectors. The implementation packs records in path order when flushing modified volumes. It relocates sectors on the medium, including when a rename moves a file with an open handle.
 
 To build a different format, read and write an unmounted range directly from Lua. A driver can supply a table with a unique `address` and filesystem methods to `require("filesystem").mount(driver, "/custom")`. The [standalone test](standalone/src/test/java/li/cil/oc/standalone/OpenOSTest.java) reads a file through a Lua-only driver. The supplied boot script leaves unknown formats alone.
 

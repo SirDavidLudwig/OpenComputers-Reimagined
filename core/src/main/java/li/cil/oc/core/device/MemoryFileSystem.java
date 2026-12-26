@@ -298,14 +298,14 @@ public final class MemoryFileSystem {
         int start = h.mode == 'a' ? file.length() : h.position;
         long end = (long) start + bytes.length;
         if (end - allocated(file.length()) > capacity - used) return error("not enough space");
-        if (end > file.length()) {
-            int growth = allocated((int) end) - allocated(file.length());
-            if (file.blocks == null) file.data = Arrays.copyOf(file.data, (int) end);
-            used += growth;
-        }
+        int previous = allocated(file.length());
         dirty = true;
         if (file.blocks != null) file.blocks.transfer(start, bytes, true);
-        else System.arraycopy(bytes, 0, file.data, start, bytes.length);
+        else {
+            if (end > file.length()) file.data = Arrays.copyOf(file.data, (int) end);
+            System.arraycopy(bytes, 0, file.data, start, bytes.length);
+        }
+        used += allocated(file.length()) - previous;
         h.position = (int) end;
         return result(true);
     }

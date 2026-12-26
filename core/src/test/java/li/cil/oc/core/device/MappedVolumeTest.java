@@ -56,4 +56,77 @@ class MappedVolumeTest {
             restored.invoke("close", HOST, h);
         }
     }
+
+    private static final class Medium implements BlockDevice {
+        private final BlockDevice data = BlockDevice.wrap(ByteBuffer.allocate(6 * Drive.SECTOR));
+        int failAt;
+
+        public int capacity() { return data.capacity(); }
+        public void read(int offset, ByteBuffer target) { data.read(offset, target); }
+        public void write(int offset, ByteBuffer source) {
+            if (--failAt == 0) throw new java.io.UncheckedIOException(new java.io.IOException("offline"));
+            data.write(offset, source);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {2, 5})
+    void failedGrowthReleasesQuotaAndBlocks(int write) throws Exception {
+        var media = new Medium();
+        var volume = MemoryFileSystem.format(media, "data", false);
+        var fs = new Component<>(MemoryFileSystem.TYPE, volume);
+        var h = fs.invoke("open", HOST, "a", "w")[0];
+        media.failAt = write;
+        assertThrows(java.io.UncheckedIOException.class, () -> fs.invoke("write", HOST, h, new byte[1025]));
+        assertEquals(0, fs.invoke("size", HOST, "a")[0]);
+        assertEquals(Drive.SECTOR, fs.invoke("spaceUsed", HOST)[0]);
+        volume.flush();
+        var all = new byte[3 * Drive.SECTOR];
+        Arrays.fill(all, (byte) 7);
+        var other = fs.invoke("open", HOST, "b", "w")[0];
+        assertEquals(true, fs.invoke("write", HOST, other, all)[0]);
+        volume.flush();
+        var restored = new Component<>(MemoryFileSystem.TYPE, MemoryFileSystem.mount(media));
+        var reader = restored.invoke("open", HOST, "b", "r")[0];
+        assertArrayEquals(all, (byte[]) restored.invoke("read", HOST, reader, 2048)[0]);
+    }
+
+    @Test
+    void failedRelocationCanBeRetriedWithoutLosingEitherFile() throws Exception {
+        var media = new Medium();
+        var volume = MemoryFileSystem.format(media, "data", false);
+        var fs = new Component<>(MemoryFileSystem.TYPE, volume);
+        for (String name : new String[]{"a", "b"}) {
+            var h = fs.invoke("open", HOST, name, "w")[0];
+            assertEquals(true, fs.invoke("write", HOST, h, name)[0]);
+            fs.invoke("close", HOST, h);
+        }
+        volume.flush();
+        assertEquals(true, fs.invoke("rename", HOST, "a", "z")[0]);
+        media.failAt = 2;
+        assertThrows(java.io.UncheckedIOException.class, volume::flush);
+        volume.flush();
+        var restored = new Component<>(MemoryFileSystem.TYPE, MemoryFileSystem.mount(media));
+        for (String name : new String[]{"z", "b"}) {
+            var h = restored.invoke("open", HOST, name, "r")[0];
+            byte expected = (byte) (name.equals("z") ? 'a' : 'b');
+            assertArrayEquals(new byte[]{expected}, (byte[]) restored.invoke("read", HOST, h, 1)[0]);
+        }
+    }
+
+    @Test
+    void failedAppendCannotLeakBytesIntoALaterSeekGap() throws Exception {
+        var media = new Medium();
+        var volume = MemoryFileSystem.format(media, "data", false);
+        var fs = new Component<>(MemoryFileSystem.TYPE, volume);
+        var h = fs.invoke("open", HOST, "a", "w")[0];
+        assertEquals(true, fs.invoke("write", HOST, h, "a")[0]);
+        media.failAt = 3;
+        assertThrows(java.io.UncheckedIOException.class, () -> fs.invoke("write", HOST, h, "x".repeat(Drive.SECTOR)));
+        assertEquals(1, fs.invoke("size", HOST, "a")[0]);
+        assertEquals(6, fs.invoke("seek", HOST, h, "set", 6)[0]);
+        assertEquals(true, fs.invoke("write", HOST, h, "z")[0]);
+        var reader = fs.invoke("open", HOST, "a", "r")[0];
+        assertArrayEquals(new byte[]{'a', 0, 0, 0, 0, 0, 'z'}, (byte[]) fs.invoke("read", HOST, reader, 7)[0]);
+    }
 }
