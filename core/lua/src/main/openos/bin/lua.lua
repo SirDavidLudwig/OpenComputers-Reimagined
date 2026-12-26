@@ -22,6 +22,7 @@ end
 
 buffer, reason = pcall(script, table.unpack(args, 2))
 if not buffer then
+  if type(reason) == "table" and reason.reason == "terminated" then error(reason, 0) end
   io.stderr:write(type(reason) == "table" and reason.reason or tostring(reason), "\n")
   os.exit(false)
 end

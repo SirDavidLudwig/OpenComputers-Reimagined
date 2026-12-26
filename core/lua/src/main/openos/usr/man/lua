@@ -7,6 +7,10 @@ SYNOPSIS
 DESCRIPTION
   Launches a command line that can be used to evaluate Lua statements and expressions. This can be very useful for testing out commands. Note that the interpreter will automatically try to resolve undefined globals using `require`, i.e. it will try to load a package with the specified name.
 
+  Press Ctrl+D or enter exit or exit() to return to the shell. The clear
+  and clear() commands erase the display and keep your Lua variables.
+  These shortcuts are local to the interactive interpreter.
+
 EXAMPLES
   lua
     Launches the Lua interpreter.

@@ -29,6 +29,7 @@ env = setmetatable({}, {
     end
   end,
 })
+env.exit, env.clear = os.exit, term.clear
 env._PROMPT = tostring(env._PROMPT or "\27[32mlua> \27[37m")
 
 local function findTable(t, path)
@@ -89,13 +90,17 @@ end}
 io.write("\27[37m".._VERSION .. " Copyright (C) 1994-2022 Lua.org, PUC-Rio\n")
 io.write("\27[33mEnter a statement and hit enter to evaluate it.\n")
 io.write("Prefix an expression with '=' to show its value.\n")
-io.write("Press Ctrl+D to exit the interpreter.\n\27[37m")
+io.write("Ctrl+D or exit returns to the shell. Use clear to clear the screen.\n\27[37m")
 
 while term.isAvailable() do
   io.write(env._PROMPT)
   local command = term.read(read_handler)
   if not command then -- eof
     return
+  end
+  local name = command:match("^%s*(%a+)%s*;?%s*$")
+  if (name == "exit" and env.exit == os.exit) or (name == "clear" and env.clear == term.clear) then
+    command = name .. "()"
   end
   local code, reason
   if string.sub(command, 1, 1) == "=" then

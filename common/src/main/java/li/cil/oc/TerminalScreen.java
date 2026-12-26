@@ -26,6 +26,7 @@ final class TerminalScreen extends AbstractContainerScreen<TerminalMenu> {
             "textures/gui/keyboard_missing.png");
 
     private int columns, rows;
+    private boolean leftControl, rightControl;
 
     static void register(MenuType<TerminalMenu> type) {
         MenuScreenRegistry.registerScreenFactory(type, TerminalScreen::new);
@@ -98,8 +99,13 @@ final class TerminalScreen extends AbstractContainerScreen<TerminalMenu> {
     @Override public boolean keyPressed(KeyEvent event) {
         if (event.isEscape()) {
             onClose();
-        } else if (event.hasControlDown() && event.key() >= KEY_A && event.key() <= KEY_Z) {
-            send(65 + event.key() - KEY_A);
+        } else if (event.key() == KEY_LCONTROL) {
+            leftControl = true;
+        } else if (event.key() == KEY_RCONTROL) {
+            rightControl = true;
+        } else if ((event.hasControlDown() || leftControl || rightControl) && event.key() >= KEY_A && event.key() <= KEY_Z) {
+            // Repeating EOF would also close the shell underneath the interpreter.
+            if (!event.repeat() || event.key() != KEY_D) send(65 + event.key() - KEY_A);
         } else {
             int id = switch (event.key()) {
                 case KEY_RETURN, KEY_NUMPADENTER -> 256 + 13;
@@ -122,7 +128,17 @@ final class TerminalScreen extends AbstractContainerScreen<TerminalMenu> {
         return true;
     }
 
-    @Override public boolean keyReleased(KeyEvent event) { return true; }
+    @Override public boolean keyReleased(KeyEvent event) {
+        if (event.key() == KEY_LCONTROL) leftControl = false;
+        if (event.key() == KEY_RCONTROL) rightControl = false;
+        return true;
+    }
+
+    @Override protected void containerTick() {
+        super.containerTick();
+        if (!minecraft.isWindowActive()) leftControl = rightControl = false;
+    }
+
     @Override public boolean mouseClicked(MouseButtonEvent event, boolean twice) { return true; }
     @Override public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) { return true; }
     @Override public boolean mouseReleased(MouseButtonEvent event) { return true; }

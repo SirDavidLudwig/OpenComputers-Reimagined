@@ -214,6 +214,15 @@ async function test() {
     await line("42");
     await page.keyboard.press("Control+d");
     await line("/home #");
+    await page.keyboard.insertText("lua");
+    await page.keyboard.press("Enter");
+    await line("lua>");
+    await page.keyboard.insertText("clear()");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector("#display div").textContent.trim() === "lua>");
+    await page.keyboard.insertText("exit");
+    await page.keyboard.press("Enter");
+    await line("/home #");
     await page.keyboard.insertText("edit answer.lua");
     await page.keyboard.press("Enter");
     await screen.getByText(/New File/).waitFor();

@@ -269,6 +269,37 @@ class OpenOSTest {
         advance(pc, 100);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"exit", " exit  ", "exit()", "os.exit()"})
+    void luaExitReturnsCleanlyToTheShell(String command) throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            awaitBoot(pc);
+            assertTrue(enter(pc, "lua").endsWith("lua>"));
+            var output = enter(pc, command);
+            assertTrue(output.endsWith("lua> " + command.stripTrailing() + "\n/home #"), output);
+            expect(pc, "echo back", "back\n");
+        }
+    }
+
+    @Test
+    void luaClearKeepsVariablesAndShortcutsRespectReassignment() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            awaitBoot(pc);
+            enter(pc, "lua");
+            enter(pc, "answer=42");
+            for (String command : new String[]{"clear", "clear()"}) {
+                assertEquals("lua>", enter(pc, command));
+                assertTrue(enter(pc, "answer").endsWith("\n42\nlua>"));
+            }
+            assertTrue(enter(pc, "type(exit)..type(clear)").endsWith("\n\"functionfunction\"\nlua>"));
+            enter(pc, "exit,clear=5,6");
+            assertTrue(enter(pc, "exit").endsWith("\n5\nlua>"));
+            assertTrue(enter(pc, "clear").endsWith("\n6\nlua>"));
+            control(pc, 32);
+            assertTrue(screen(pc).endsWith("/home #"), screen(pc));
+        }
+    }
+
     @Test
     void shellRunsPipesProgramsAndTheEditor() throws Exception {
         try (var pc = Computer.open(folder, true)) {

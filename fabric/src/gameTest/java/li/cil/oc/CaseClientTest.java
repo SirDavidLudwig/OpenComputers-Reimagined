@@ -64,6 +64,23 @@ public class CaseClientTest implements FabricClientGameTest {
             context.getInput().typeChars("lua");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             awaitText(context, "lua>");
+            context.getInput().holdKey(InputConstants.KEY_LCONTROL);
+            context.getInput().pressKey(InputConstants.KEY_D);
+            context.getInput().releaseKey(InputConstants.KEY_LCONTROL);
+            awaitPrompt(context, "/home #");
+            context.getInput().typeChars("lua");
+            context.getInput().pressKey(InputConstants.KEY_RETURN);
+            awaitPrompt(context, "lua>");
+            context.getInput().typeChars("clear");
+            context.getInput().pressKey(InputConstants.KEY_RETURN);
+            context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu
+                    && menu.screen.display.line(1).strip().equals("lua>"));
+            context.getInput().typeChars("exit()");
+            context.getInput().pressKey(InputConstants.KEY_RETURN);
+            awaitPrompt(context, "/home #");
+            context.getInput().typeChars("lua");
+            context.getInput().pressKey(InputConstants.KEY_RETURN);
+            awaitPrompt(context, "lua>");
             context.getInput().typeChars("local g=component.gpu; g.setBackground(0x00ff00); g.fill(1,15,80,5,' ')");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.screen.display != null
@@ -179,6 +196,18 @@ public class CaseClientTest implements FabricClientGameTest {
         try {
             return ImageIO.read(context.takeScreenshot(name).toFile());
         } catch (IOException e) { throw new AssertionError(e); }
+    }
+
+    private static void awaitPrompt(ClientGameTestContext context, String prompt) {
+        context.waitFor(mc -> {
+            if (!(mc.player.containerMenu instanceof TerminalMenu menu) || menu.screen.display == null) return false;
+            var display = menu.screen.display;
+            for (int row = display.viewportHeight(); row > 0; row--) {
+                String line = display.line(row).strip();
+                if (!line.isEmpty()) return line.equals(prompt);
+            }
+            return false;
+        }, 100);
     }
 
     private static void awaitText(ClientGameTestContext context, String expected) {

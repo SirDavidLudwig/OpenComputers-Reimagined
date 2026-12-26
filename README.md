@@ -90,7 +90,7 @@ cat note
 lua
 ```
 
-At `lua>`, try `6*7` and press **Ctrl+D** to return to the shell. To write a program, run `edit hello.lua`, type `print("Hello!")`, save with **Ctrl+S**, close with **Ctrl+W**, then run `lua hello.lua`. The shortcut buttons work even when the browser reserves those keys. Tab completes commands and Esc releases the keyboard. Pasted lines are joined with spaces so you can review them before pressing Enter.
+At `lua>`, try `6*7`. Press **Ctrl+D** or enter `exit` or `exit()` to return to the shell. Use `clear` or `clear()` to erase the display and keep your variables. The commands are part of the bundled OpenOS interpreter. Older installations can use **Ctrl+D** and `term.clear()`. To write a program, run `edit hello.lua`, type `print("Hello!")`, save with **Ctrl+S**, close with **Ctrl+W**, then run `lua hello.lua`. The shortcut buttons work even when the browser reserves those keys. Tab completes commands and Esc releases the keyboard. Pasted lines are joined with spaces so you can review them before pressing Enter.
 
 The installer contains [OpenOS](core/lua/src/main/openos) from the supplied OpenComputers 1.16.5 distribution ([license](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). It includes the original shell, programs, libraries and manuals.
 
