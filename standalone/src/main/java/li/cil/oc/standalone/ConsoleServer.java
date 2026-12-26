@@ -207,7 +207,8 @@ final class ConsoleServer implements AutoCloseable {
                     if (!screens.containsKey(slot)) slot = 1; // Removed in another tab.
                 }
                 var screen = pc.screen(slot);
-                boolean on = pc.running() && screen.isOn();
+                boolean on = screen.isOn() && (pc.running() ||
+                        pc.state() == Machine.State.CRASHED && screen.showingError());
                 return new View(pc.address(), pc.state(), pc.uptime(), pc.error(), pc.devices(),
                         screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.viewportWidth(), screen.viewportHeight(), screen.depth(), on, on ? rows(screen) : List.of(),
                         pc.openOS, pc.diskAddress, pc.hardware(), pc.driveAddresses(), pc.openOS ? pc.floppy() : null,

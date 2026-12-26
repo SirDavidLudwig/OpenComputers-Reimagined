@@ -522,6 +522,15 @@ public final class Machine implements CallContext, AutoCloseable {
             }
         }
         cleanups.clear();
+        String error = failure == null ? null : Objects.requireNonNullElse(failure.getMessage(), "Internal error.");
+        for (var listener : node.stopListeners()) {
+            try {
+                listener.stopped(this, error);
+            } catch (RuntimeException problem) {
+                if (failure == null) failure = problem;
+                else if (failure != problem) failure.addSuppressed(problem);
+            }
+        }
         lastError = failure;
         state = failure == null ? State.STOPPED : State.CRASHED;
     }

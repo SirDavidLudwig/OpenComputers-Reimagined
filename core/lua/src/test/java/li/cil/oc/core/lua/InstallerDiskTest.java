@@ -49,8 +49,15 @@ class InstallerDiskTest {
     void installerFitsOnOneFloppyAndRejectsEveryMutation() throws Exception {
         var fs = OpenOS.installer();
         CallContext host = (n, a) -> false;
-        for (var name : new String[]{"read", "seek"})
-            assertEquals(DrivePerformance.FLOPPY.fileReads(), fs.type().methods().get(name).directLimit());
+        var methods = fs.type().methods();
+        assertEquals(15, methods.get("read").directLimit());
+        assertFalse(methods.get("list").direct());
+        assertEquals(Integer.MAX_VALUE, methods.get("getLabel").directLimit());
+        for (String method : new String[]{"read", "seek"}) {
+            var args = new li.cil.oc.core.component.Arguments(1, 2048);
+            double standard = 1.0 / methods.get(method).directLimit();
+            assertEquals(1.0 + standard, fs.device().directCost(method, args, standard));
+        }
         assertEquals(512 * 1024, fs.invoke("spaceTotal", host)[0]);
         assertTrue((boolean) fs.invoke("exists", host, "/bin/install.lua")[0]);
         var file = fs.invoke("open", host, "/init.lua", "rb")[0];

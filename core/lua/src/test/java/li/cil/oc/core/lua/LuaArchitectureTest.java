@@ -323,6 +323,8 @@ class LuaArchitectureTest {
                 for i = 1, 8 do assert(disk.exists("/")) end
                 assert(computer.uptime() == before)
                 for i = 1, 128 do assert(disk.exists("/")) end
+                assert(computer.uptime() == before)
+                for i = 1, 5 do disk.close(assert(disk.open("test", "w"))) end
                 assert(computer.uptime() > before)
                 """);
         runUntil(STOPPED);
@@ -514,14 +516,18 @@ class LuaArchitectureTest {
                 local event, _, text = computer.pullSignal()
                 assert(event == "clipboard")
                 gpu.set(2, 2, text)
+                computer.pullSignal(0.2)
                 """);
         runUntil(SLEEPING);
         assertEquals("Ready", screen.line(1).stripTrailing());
         keyboard.keyDown(65, 30);
         keyboard.keyUp(65, 30);
         keyboard.paste("BC");
-        runUntil(STOPPED);
+        machine.tick();
+        runUntil(SLEEPING);
         assertEquals("ABC", screen.line(2).stripTrailing());
+        runUntil(STOPPED);
+        assertTrue(screen.line(2).isBlank());
     }
 
     @Test
@@ -535,6 +541,7 @@ class LuaArchitectureTest {
                 local gpu = component.proxy(next(component.list("gpu")))
                 gpu.bind(next(component.list("screen")))
                 gpu.set(1, 1, "Booted")
+                computer.pullSignal(0.2)
                 """);
         fs.invoke("close", host, handle);
         var screen = new TextScreen(10, 2);
@@ -545,8 +552,10 @@ class LuaArchitectureTest {
         machine.node().connect(drive);
         chip.invoke("setData", host, "missing-disk");
         boot(LuaArchitecture.diskFirmware());
-        runUntil(STOPPED);
+        for (int i = 0; i < 100 && screen.line(1).isBlank(); i++) machine.tick();
         assertEquals("Booted", screen.line(1).stripTrailing());
+        runUntil(STOPPED);
+        assertTrue(screen.line(1).isBlank());
         assertEquals(drive.address().toString(), new String((byte[]) chip.invoke("getData", host)[0], UTF_8));
         var other = runtime.network().addNode(new UUID(0, 1), Visibility.NETWORK);
         var alternative = new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(2048));

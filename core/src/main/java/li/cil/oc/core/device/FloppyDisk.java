@@ -2,6 +2,7 @@ package li.cil.oc.core.device;
 
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.component.Component;
 
 import java.io.IOException;
 import java.util.UUID;
@@ -13,33 +14,28 @@ public final class FloppyDisk {
     public static final int CAPACITY = 512 * 1024;
 
     /** Write protection belongs to the media, independent of any open descriptors. */
-    public static final ComponentType<MemoryFileSystem> READ_ONLY;
+    private static final ComponentType<MemoryFileSystem> READ_ONLY;
     static {
         var methods = new HashMap<>(MemoryFileSystem.TYPE.methods());
         var denied = new Callback<MemoryFileSystem>("Write-protected floppy", (d,c,a) ->
                 new Object[]{null, "filesystem is read-only"});
         for (var name : List.of("setLabel", "write", "makeDirectory", "remove", "rename"))
             methods.put(name, denied);
-        methods.put("isRemovable", new Callback<>("Removable media", 64, Callback.Access.METHOD,
+        methods.put("isRemovable", new Callback<>("Removable media", Integer.MAX_VALUE, Callback.Access.METHOD,
                 (d,c,a) -> new Object[]{true}));
-        methods.put("isReadOnly", new Callback<>("Write protection", 64, Callback.Access.METHOD,
+        methods.put("isReadOnly", new Callback<>("Write protection", Integer.MAX_VALUE, Callback.Access.METHOD,
                 (d,c,a) -> new Object[]{true}));
-        // Bundled media has no physical sectors, but its reads still consume floppy bandwidth.
-        for (String name : List.of("read", "seek")) {
-            var method = methods.get(name);
-            methods.put(name, new Callback<>(method.doc(), DrivePerformance.FLOPPY.fileReads(),
-                    method.access(), (d,c,a) -> {
-                        var result = method.handler().call(d,c,a);
-                        if (name.equals("read") && result[0] instanceof byte[]) c.diskAccess(true);
-                        return result;
-                    }));
-        }
         var open = methods.get("open");
         methods.put("open", new Callback<>("Open for reading", open.directLimit(), open.access(), (d,c,a) -> {
             if (a.isDefined(1) && !a.checkString(1).matches("rb?")) return denied.handler().call(d,c,a);
             return open.handler().call(d,c,a);
         }));
         READ_ONLY = new ComponentType<>("filesystem", methods);
+    }
+
+    public static Component<MemoryFileSystem> readOnly(MemoryFileSystem files) {
+        files.installer();
+        return new Component<>(READ_ONLY, files);
     }
 
     private final Drive drive;

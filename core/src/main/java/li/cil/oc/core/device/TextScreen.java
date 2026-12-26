@@ -38,6 +38,7 @@ public final class TextScreen implements Component.PowerConsumer {
     // VRAM pages stay dirty until uploaded, physical screens until the lit area is measured.
     boolean dirty = true;
     private long revision;
+    private long faultRevision = -1;
 
     private void changed() {
         dirty = true;
@@ -126,6 +127,40 @@ public final class TextScreen implements Component.PowerConsumer {
         var result = new StringBuilder(width);
         for (int x = 1; x <= width; x++) result.appendCodePoint(cell(x, y).codePoint());
         return result.toString();
+    }
+
+    public boolean showingError() { return faultRevision == revision; }
+
+    void stopped(int w, int h, int depth, String message) {
+        resize(w, h);
+        colors = new ScreenColors(depth);
+        foreground = 0xffffff;
+        background = message != null && depth > 1 ? 0x0000ff : 0;
+        if (message != null && depth == 4) colors.setPalette(11, background);
+        fill(clip(1, 1, w, h), ' ');
+        if (message == null) return;
+
+        int limit = Math.max(1, w - 2);
+        var lines = new java.util.ArrayList<String>();
+        var line = new StringBuilder();
+        for (int i = 0; i < message.length() && lines.size() < h - 2;) {
+            int cp = message.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp == '\n' || line.codePointCount(0, line.length()) == limit) {
+                int split = cp == '\n' ? -1 : line.lastIndexOf(" ");
+                if (split <= 0) split = line.length();
+                lines.add(line.substring(0, split));
+                line.delete(0, Math.min(split + 1, line.length()));
+            }
+            if (cp != '\n') line.appendCodePoint(Character.isISOControl(cp) ? ' ' : cp);
+        }
+        if (!line.isEmpty() && lines.size() < h - 2) lines.add(line.toString());
+        int row = Math.max(3, (h - lines.size()) / 2 + 1);
+        String title = "Unrecoverable Error";
+        set(Math.max(1, (w - title.length()) / 2 + 1), row - 2, title, false);
+        int longest = lines.stream().mapToInt(s -> s.codePointCount(0, s.length())).max().orElse(0);
+        for (var text : lines) set(1 + (w - longest) / 2, row++, text, false);
+        faultRevision = revision;
     }
 
     private int index(int x, int y) { return (y - 1) * width + x - 1; }

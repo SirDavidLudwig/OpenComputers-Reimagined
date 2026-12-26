@@ -2,6 +2,9 @@ package li.cil.oc.core.runtime;
 
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.device.DisplayTier;
+import li.cil.oc.core.device.GraphicsCard;
+import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.device.Drive;
 import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.device.MemoryFileSystem;
@@ -153,6 +156,65 @@ class ComputerCaseTest {
             pc.install(full);
             assertEquals("bad file descriptor", pc.node().invoke(media.address(), "write", handle, "no")[1]);
             assertEquals(true, pc.node().invoke(media.address(), "remove", "old")[0]);
+        }
+    }
+
+    @Test void fatalRemovalPaintsOnlyBoundScreensImmediatelyAndCleanStopsClearThem() throws Exception {
+        for (var tier : DisplayTier.values()) try (var pc = computer()) {
+            var gpu = device(GraphicsCard.TYPE, new GraphicsCard(tier));
+            var panel = new TextScreen(DisplayTier.THREE);
+            var other = new TextScreen(DisplayTier.THREE);
+            var screen = device(TextScreen.TYPE, panel);
+            pc.node().connect(screen);
+            pc.node().connect(device(TextScreen.TYPE, other));
+            var chip = new Part(Kind.EEPROM, 1, device(Eeprom.TYPE, new Eeprom()));
+            var parts = Map.of(EEPROM, chip, CARD1, new Part(Kind.CARD, tier.ordinal() + 1, gpu));
+            var full = new ComputerCase(3, Cpu.TWO, Ram.K512, null, parts);
+            pc.install(full);
+            assertTrue(pc.start());
+            pc.node().invoke(gpu.address(), "bind", screen.address().toString());
+            pc.node().invoke(gpu.address(), "setResolution", 20, 8);
+            pc.node().invoke(gpu.address(), "set", 1, 1, "running");
+            pc.install(new ComputerCase(3, Cpu.TWO, null, null, parts));
+            assertEquals(Machine.State.CRASHED, pc.state());
+            assertEquals(tier.width, panel.viewportWidth());
+            assertEquals(tier.height, panel.viewportHeight());
+            assertEquals(tier.depth, panel.depth());
+            int middle = (tier.height - 1) / 2 + 1;
+            assertEquals("Unrecoverable Error", panel.line(middle - 2).strip());
+            assertEquals("No RAM is installed in the computer.", panel.line(middle).strip());
+            assertEquals(0xffffff, panel.cell(1,1).foreground());
+            assertEquals(tier == DisplayTier.ONE ? 0 : 0x0000ff, panel.cell(1,1).background());
+            assertTrue(other.line(middle).isBlank());
+            assertEquals(0, other.cell(1,1).background());
+            pc.install(full);
+            assertTrue(pc.start());
+            pc.node().invoke(gpu.address(), "set", 1, 1, "running");
+            pc.install(new ComputerCase(3, Cpu.NONE, Ram.K512, null, parts));
+            assertTrue(panel.line(1).isBlank());
+            assertTrue(panel.line(middle).isBlank());
+            assertEquals(0, panel.cell(1,1).background());
+        }
+    }
+
+    @Test void shuttingDownOneComputerDoesNotEraseAnotherComputersNetworkGpu() throws Exception {
+        try (var owner = computer(); var other = computer()) {
+            var gpu = device(GraphicsCard.TYPE, new GraphicsCard(DisplayTier.TWO));
+            var panel = new TextScreen(DisplayTier.TWO);
+            var screen = device(TextScreen.TYPE, panel);
+            gpu.setVisibility(NETWORK);
+            screen.setVisibility(NETWORK);
+            owner.node().connect(gpu);
+            owner.node().connect(screen);
+            owner.node().connect(other.node());
+            assertTrue(owner.start());
+            assertTrue(other.start());
+            owner.node().invoke(gpu.address(), "bind", screen.address().toString());
+            owner.node().invoke(gpu.address(), "set", 1, 1, "owner");
+            other.stop();
+            assertEquals("owner", panel.line(1).strip());
+            owner.stop();
+            assertTrue(panel.line(1).isBlank());
         }
     }
 

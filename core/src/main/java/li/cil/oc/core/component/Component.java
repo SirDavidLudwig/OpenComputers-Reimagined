@@ -13,6 +13,10 @@ public final class Component<T> {
         void updatePower(CallContext caller);
     }
 
+    public interface StopListener {
+        void stopped(CallContext caller, String error);
+    }
+
     public interface Detachable {
         void detach(CallContext caller);
     }

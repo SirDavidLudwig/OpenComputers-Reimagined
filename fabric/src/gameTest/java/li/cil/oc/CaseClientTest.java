@@ -174,6 +174,29 @@ public class CaseClientTest implements FabricClientGameTest {
                     instanceof ComputerCaseEntity computer && computer.fault && !computer.powered());
             if (sounds.get("tone_640").getPitch() != 1000f / 640) throw new AssertionError("Missing boot fault tone");
             context.runOnClient(mc -> mc.getSoundManager().removeListener(listener));
+            world.getServer().runOnServer(server -> {
+                var menu = connection.getServerPlayer().containerMenu;
+                ComputerCaseGameTest.equip(menu);
+            });
+            context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && !menu.powered()
+                    && menu.getSlot(0).hasItem() && menu.getSlot(9).hasItem());
+            context.waitTicks(2);
+            clickPower(context, "gui.opencomputers.start");
+            context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && menu.powered());
+            context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+            use(context, world, 1);
+            awaitText(context, "/home #");
+            world.getServer().runOnServer(server -> {
+                var player = connection.getServerPlayer();
+                var computer = (ComputerCaseEntity) connection.getServerLevel().getBlockEntity(player.blockPosition().east(2));
+                computer.parts.removeItem(1, 1);
+                computer.parts.removeItem(2, 1);
+            });
+            awaitText(context, "Unrecoverable Error");
+            awaitText(context, "No RAM is installed in the computer.");
+            context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu &&
+                    menu.screen.display.cell(1, 1).background() == 0x0000ff);
+            context.takeScreenshot("ram-removed");
         }
     }
 

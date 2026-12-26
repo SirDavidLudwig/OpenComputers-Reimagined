@@ -68,6 +68,7 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
         }
         panel = computer.neighbor(address);
         session = computer;
+        revision = -1;
         display = new TextScreen(((ScreenBlock) getBlockState().getBlock()).tier);
         var methods = new HashMap<>(TextScreen.TYPE.methods());
         methods.put("getKeyboards", new Callback<>("Attached keyboard addresses", 16, Callback.Access.METHOD,
@@ -85,7 +86,7 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
         panel.remove();
         panel = null;
         session = null;
-        display = null;
+        if (!display.showingError()) display = null;
         sync();
     }
 

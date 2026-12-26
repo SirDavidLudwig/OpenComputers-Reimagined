@@ -46,7 +46,8 @@ class StorageTimingTest {
     @AfterEach void close() { pc.close(); }
 
     @ParameterizedTest
-    @CsvSource({"1,3,2,4", "2,4,3,7", "3,6,4,10"})
+    // OC pays the direct callback annotation as well as the tier cost, even for unlimited callbacks.
+    @CsvSource({"1,3,1,3", "2,4,2,6", "3,6,3,9"})
     void mountedReadWriteAndSeekSpendOriginalTierBudgets(int tier, int reads, int writes, int seeks) throws Exception {
         var profiles = new DrivePerformance[]{DrivePerformance.HDD_ONE, DrivePerformance.HDD_TWO, DrivePerformance.HDD_THREE};
         format(profiles[tier - 1], 1);
@@ -64,18 +65,27 @@ class StorageTimingTest {
     }
 
     @Test
+    void rawReadsAlsoIncludeTheOriginalCallbackCost() throws Exception {
+        format(DrivePerformance.HDD_THREE, 1);
+        for (int i = 1; i < 50; i++) assertNotNull(context.tryInvoke(raw, "readSector", 1));
+        assertNull(context.tryInvoke(raw, "readSector", 1));
+    }
+
+    @Test
     void rawAndMountedOperationsConsumeTheSameBudget() throws Exception {
         format(DrivePerformance.HDD_ONE, 1);
-        for (int i = 0; i < 15; i++) assertNotNull(context.tryInvoke(raw, "readSector", 1));
+        for (int i = 0; i < 14; i++) assertNotNull(context.tryInvoke(raw, "readSector", 1));
+        assertNotNull(context.tryInvoke(raw, "readByte", 1));
+        assertNotNull(context.tryInvoke(raw, "readByte", 1));
         assertNotNull(context.tryInvoke(fs, "write", writer, "abc"));
         assertNull(context.tryInvoke(raw, "readByte", 1));
-        assertEquals(16, pc.driveAccesses());
+        assertEquals(17, pc.driveAccesses());
         assertEquals(0, pc.floppyAccesses());
         pc.tick();
         assertNotNull(context.tryInvoke(raw, "readByte", 1));
-        assertNull(context.tryInvoke(fs, "write", writer, new byte[2049]));
-        assertEquals(17, pc.driveAccesses());
-        assertEquals(3, pc.node().invoke(fs, "size", "file")[0]);
+        assertNotNull(context.tryInvoke(fs, "write", writer, new byte[2049]));
+        assertEquals(19, pc.driveAccesses());
+        assertEquals(2052, pc.node().invoke(fs, "size", "file")[0]);
     }
 
     @Test
@@ -85,7 +95,7 @@ class StorageTimingTest {
         assertNull(pc.node().invoke(fs, "write", writer, new byte[512 * Drive.SECTOR])[0]);
         assertEquals(0, context.pauseTicks());
         assertEquals(true, pc.node().invoke(fs, "write", writer, "abc")[0]);
-        assertEquals(2, context.pauseTicks());
+        assertEquals(0, context.pauseTicks());
         pc.tick();
         pc.tick();
         drive.flush();
@@ -96,7 +106,7 @@ class StorageTimingTest {
         pc.tick();
         assertArrayEquals(new byte[]{'a'}, (byte[]) pc.node().invoke(fs, "read", reader, 1)[0]);
         assertEquals(514, drive.headPosition()); // Header and one path record precede the data.
-        assertEquals(2, context.pauseTicks());
+        assertEquals(0, context.pauseTicks());
         pc.tick();
         pc.tick();
         assertNotNull(pc.node().invoke(raw, "readSector", 515));
@@ -106,49 +116,41 @@ class StorageTimingTest {
         pc.tick();
         assertEquals(0, pc.node().invoke(fs, "seek", reader, "set", 0)[0]);
         assertEquals(514, drive.headPosition());
-        assertEquals(2, context.pauseTicks());
+        assertEquals(0, context.pauseTicks());
     }
 
     @Test
-    void largeWritesPayForAllChunksEvenWhenDeferred() throws Exception {
+    void managedWritesChargeOncePerCallIncludingLargePayloadsAndSeekGaps() throws Exception {
         format(DrivePerformance.HDD_ONE, 1);
-        byte[] payload = new byte[5 * 2048];
-        assertNull(context.tryInvoke(fs, "write", writer, payload));
-        assertEquals(0, pc.node().invoke(fs, "size", "file")[0]);
-        assertEquals(0, context.pauseTicks());
-        context.beginTick(true);
+        var payload = new byte[5 * 2048];
         assertEquals(true, context.tryInvoke(fs, "write", writer, payload)[0]);
-        assertEquals(2, context.pauseTicks());
-        assertEquals(payload.length, pc.node().invoke(fs, "size", "file")[0]);
-    }
-
-    @Test
-    void extendingAcrossAHolePaysForTheZeroedSectors() throws Exception {
-        format(DrivePerformance.HDD_ONE, 1);
-        assertEquals(10239, pc.node().invoke(fs, "seek", writer, "set", 10239)[0]);
-        assertNull(context.tryInvoke(fs, "write", writer, "x"));
-        assertEquals(0, pc.node().invoke(fs, "size", "file")[0]);
-        assertEquals(0, context.pauseTicks());
-        context.beginTick(true);
+        assertNull(context.tryInvoke(fs, "write", writer, "y"));
+        pc.tick();
+        pc.node().invoke(fs, "seek", writer, "set", 2 * payload.length - 1);
         assertEquals(true, context.tryInvoke(fs, "write", writer, "x")[0]);
-        assertEquals(2, context.pauseTicks());
-        assertEquals(10240, pc.node().invoke(fs, "size", "file")[0]);
+        assertNull(context.tryInvoke(fs, "write", writer, "y"));
+        assertEquals(2 * payload.length, pc.node().invoke(fs, "size", "file")[0]);
+        assertEquals(0, context.pauseTicks());
     }
 
     @Test
-    void bulkTransfersScaleWithTheComputersBudget() throws Exception {
+    void lowTierCpuDefersTierOneWritesToTheHost() throws Exception {
         pc.close();
         pc = runtime.createMachine("test", UUID.randomUUID(),
                 new MachineHardware(MachineHardware.Cpu.ONE, MachineHardware.Ram.K192));
         format(DrivePerformance.HDD_ONE, 1);
+        var payload = new byte[5 * 2048];
+        assertNull(context.tryInvoke(fs, "write", writer, payload));
+        assertEquals(0, pc.node().invoke(fs, "size", "file")[0]);
         context.beginTick(true);
-        assertEquals(true, context.tryInvoke(fs, "write", writer, new byte[5 * 2048])[0]);
-        assertEquals(4, context.pauseTicks());
+        assertEquals(true, context.tryInvoke(fs, "write", writer, payload)[0]);
+        assertEquals(payload.length, pc.node().invoke(fs, "size", "file")[0]);
+        assertEquals(0, context.pauseTicks());
     }
 
     @Test
     void pausedTransferSpendsEnergyOnceWhenItsResultIsCollected() throws Exception {
-        format(DrivePerformance.HDD_ONE, 513);
+        format(new DrivePerformance(30, 15, 80, 40, 4, 2, 2, 2, 0), 513);
         pc.power().configure(1, 1, false);
         var data = new byte[512];
         assertNull(context.tryInvoke(fs, "write", writer, data));

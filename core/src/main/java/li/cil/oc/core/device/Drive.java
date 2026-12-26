@@ -14,14 +14,14 @@ import static java.util.Map.entry;
 import static java.util.Objects.checkFromIndexSize;
 
 /** Raw, one-based block storage. Only a host can supply or retrieve the entire medium. */
-public final class Drive {
+public final class Drive implements Callback.DirectCost {
     public static final int SECTOR = 512;
     private static final int READ_RATE = 10;
     private static final int WRITE_RATE = 5;
     public static final ComponentType<Drive> TYPE = new ComponentType<>("drive", Map.ofEntries(
-            entry("getCapacity", direct(64, "Size in bytes", (d,c,a) -> new Object[]{d.data.capacity()})),
-            entry("getSectorSize", direct(64, "Bytes per sector", (d,c,a) -> new Object[]{SECTOR})),
-            entry("getPlatterCount", direct(64, "Platter count", (d,c,a) -> new Object[]{d.performance.platters()})),
+            entry("getCapacity", direct(Integer.MAX_VALUE, "Size in bytes", (d,c,a) -> new Object[]{d.data.capacity()})),
+            entry("getSectorSize", direct(Integer.MAX_VALUE, "Bytes per sector", (d,c,a) -> new Object[]{SECTOR})),
+            entry("getPlatterCount", direct(Integer.MAX_VALUE, "Platter count", (d,c,a) -> new Object[]{d.performance.platters()})),
             entry("readSector", new Callback<Drive>("Read one sector", READ_RATE, Callback.Access.METHOD, (d,c,a) -> {
                 int start = d.offset(integer(a, 0), SECTOR);
                 d.access(start, false);
@@ -101,14 +101,26 @@ public final class Drive {
 
     DrivePerformance performance() { return performance; }
 
-    private void complete(CallContext caller, int sector) {
-        complete(caller, sector, sector, 0);
+    @Override public double directCost(String method, Arguments args, double standard) {
+        return switch (method) {
+            case "readSector", "writeSector", "readByte", "writeByte" -> standard + DrivePerformance.CALLBACK_COST;
+            default -> standard;
+        };
     }
 
-    void complete(CallContext caller, int first, int last, int transferTicks) {
-        long ticks = (long) performance.accessTicks() + transferTicks;
-        if (Math.abs(first % tracks - head) > 128) ticks += performance.seekTicks();
-        head = last % tracks;
+    private void complete(CallContext caller, int sector) {
+        boolean seek = Math.abs(sector % tracks - head) > 128;
+        access(caller, sector, seek ? performance.seekTicks() : 0);
+    }
+
+    // Only raw operations pay mechanical seek time. Managed files use the filesystem call budget.
+    void fileAccess(CallContext caller, int sector) {
+        access(caller, sector, 0);
+    }
+
+    private void access(CallContext caller, int sector, int seekTicks) {
+        long ticks = (long) performance.accessTicks() + seekTicks;
+        head = sector % tracks;
         caller.diskAccess(performance == DrivePerformance.FLOPPY);
         if (ticks > 0) caller.pause((int) Math.min(Integer.MAX_VALUE, ticks));
     }

@@ -241,6 +241,21 @@ class ConsoleServerTest {
     }
 
     @Test
+    void fatalRamRemovalReturnsTheCrashFrameWhileTheComputerIsHalted() throws Exception {
+        try (var server = ConsoleServer.start(folder,true); var client = HttpClient.newHttpClient()) {
+            var home = server.url();
+            var token = "Bearer " + home.getFragment();
+            assertEquals(204, request(client, home.resolve("/hardware"), token, "3 TWO - - 2 1 1 1 0").statusCode());
+            var view = JsonParser.parseString(request(client, home.resolve("/state"), token, null).body()).getAsJsonObject();
+            assertEquals("CRASHED", view.get("state").getAsString());
+            assertTrue(view.get("on").getAsBoolean());
+            var rows = view.getAsJsonArray("rows");
+            assertTrue(rows.toString().contains("Unrecoverable Error"));
+            assertEquals(255, rows.get(0).getAsJsonArray().get(0).getAsJsonObject().get("bg").getAsInt());
+        }
+    }
+
+    @Test
     void hardwareEditsAreAuthorizedAndOnlyCaseChangesRequireShutdown() throws Exception {
         try (var server = ConsoleServer.start(folder, true); var client = HttpClient.newHttpClient()) {
             var home = server.url();

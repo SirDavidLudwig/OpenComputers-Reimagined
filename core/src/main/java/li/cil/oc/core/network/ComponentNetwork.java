@@ -276,6 +276,16 @@ public final class ComponentNetwork {
             return components().containsKey(address) ? nodes.get(address).component.device() : null;
         }
 
+        /** Only directly attached components receive the computer's stop notification. */
+        public List<Component.StopListener> stopListeners() {
+            var listeners = new ArrayList<Component.StopListener>();
+            for (var peer : neighbors) {
+                if (visible.containsKey(peer.address) && peer.component.device() instanceof Component.StopListener listener)
+                    listeners.add(listener);
+            }
+            return listeners;
+        }
+
         /** A shared device draws from the lowest-address active computer that can see it. */
         public void powerComponents(long tick, Predicate<CallContext> active) {
             for (var id : components().keySet()) {

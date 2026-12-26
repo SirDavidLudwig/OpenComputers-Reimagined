@@ -321,6 +321,17 @@ async function test() {
     await page.getByText("Powered off", {exact:true}).waitFor();
     await page.click("#power");
     await page.waitForFunction(() => document.querySelector("#error").textContent.includes("no CPU"));
+    await page.selectOption("#cpu", "TWO");
+    await page.click("#applyParts");
+    await page.waitForFunction(() => document.querySelector("#error").hidden);
+    await page.click("#power");
+    await screen.getByText(/\/home #/).waitFor({timeout:30000});
+    await page.selectOption("#memory1", "-");
+    await page.selectOption("#memory2", "-");
+    await page.click("#applyParts");
+    await screen.getByText(/Unrecoverable Error/).waitFor();
+    assert((await screen.textContent()).includes("No RAM is installed in the computer."));
+    assert(await page.isHidden("#overlay"));
     assert.deepEqual(errors, []);
     console.log("OpenOS installation, floppy ejection and hard drive boot passed");
   } finally {

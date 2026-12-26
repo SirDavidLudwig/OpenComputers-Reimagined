@@ -29,7 +29,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
     private static final double READ_COST_PER_BYTE = 0.1 / 1024;
     private static final double WRITE_COST_PER_BYTE = 0.25 / 1024;
     public static final ComponentType<MemoryFileSystem> TYPE = new ComponentType<>("filesystem", Map.ofEntries(
-            entry("getLabel", new Callback<>("Disk label", (d,c,a) -> result(d.label))),
+            entry("getLabel", direct("Disk label", (d,c,a) -> result(d.label))),
             entry("setLabel", new Callback<>("Replace label", (d,c,a) -> {
                 String label = a.isDefined(0) ? a.checkString(0) : null;
                 if (label != null && label.length() > 32) throw new IllegalArgumentException("label too long");
@@ -51,7 +51,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
                 var file = d.files.get(path(a, 0));
                 return result(file == null || file.directory() ? 0 : file.length());
             })),
-            entry("list", direct("Directory entries", (d,c,a) -> d.list(path(a, 0)))),
+            entry("list", new Callback<>("Directory entries", (d,c,a) -> d.list(path(a, 0)))),
             entry("makeDirectory", new Callback<>("Create directories", (d,c,a) -> result(d.mkdir(path(a, 0))))),
             entry("remove", new Callback<>("Remove tree", (d,c,a) -> result(d.remove(path(a, 0))))),
             entry("rename", new Callback<>("Move tree", (d,c,a) -> result(d.rename(path(a, 0), path(a, 1))))),
@@ -67,7 +67,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
     ));
 
     private static Callback<MemoryFileSystem> direct(String doc, Callback.Handler<MemoryFileSystem> handler) {
-        return direct(64, doc, handler);
+        return direct(Integer.MAX_VALUE, doc, handler);
     }
 
     private static Callback<MemoryFileSystem> direct(int limit, String doc, Callback.Handler<MemoryFileSystem> handler) {
@@ -124,6 +124,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
     private int used;
     private VolumeStorage volume;
     private Drive drive;
+    private DrivePerformance speed;
     private int firstSector;
     private UUID volumeId;
     private boolean dirty;
@@ -285,45 +286,25 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
 
     void attach(Drive drive, int first) {
         this.drive = drive;
+        speed = drive.performance();
         firstSector = first - 1;
     }
 
-    @Override
-    public double directCost(String method, Arguments args, double standard) {
-        return directCost(null, method, args, standard);
-    }
+    void installer() { speed = DrivePerformance.FLOPPY; }
 
     @Override
-    public double directCost(CallContext caller, String method, Arguments args, double standard) {
-        if (drive == null) return standard;
+    public double directCost(String method, Arguments args, double standard) {
+        if (speed == null) return standard;
         return switch (method) {
-            case "read" -> standard + transferCost(Math.clamp(args.checkInteger(1), 0, MAX_READ), false);
-            case "write" -> {
-                var h = handle(caller, args);
-                long size = args.checkByteArray(1).length;
-                if (size > 0 && h != null && h.mode == 'w') size += Math.max(0, h.position - h.file.length());
-                yield transferCost((int) Math.min(size, Integer.MAX_VALUE), true);
-            }
-            case "seek" -> 1.0 / drive.performance().fileReads();
+            case "read", "seek" -> standard + 1.0 / speed.fileReads();
+            case "write" -> standard + DrivePerformance.CALLBACK_COST;
             default -> standard;
         };
     }
 
-    // A file call covers at most one 2 KiB chunk per charge, subject to the underlying sector rate.
-    private double transferCost(int bytes, boolean writing) {
-        var speed = drive.performance();
-        int chunks = Math.max(1, Math.ceilDiv(bytes, MAX_READ));
-        int sectors = Math.ceilDiv(bytes, Drive.SECTOR);
-        return Math.max((double) chunks / (writing ? speed.fileWrites() : speed.fileReads()),
-                (double) sectors / (writing ? speed.sectorWrites() : speed.sectorReads()));
-    }
-
-    private void transferred(CallContext caller, File file, int start, int bytes, boolean writing) {
-        if (drive == null) return;
-        // Deferred calls run outside the direct budget. Large writes still occupy the caller.
-        int ticks = (int) Math.ceil(transferCost(bytes, writing) / caller.callBudget()) - 1;
-        drive.complete(caller, firstSector + file.blocks.sector(start),
-                firstSector + file.blocks.sector(start + bytes - 1), ticks);
+    private void transferred(CallContext caller, File file, int position) {
+        if (drive != null) drive.fileAccess(caller, firstSector + file.blocks.sector(position));
+        else if (speed != null) caller.diskAccess(true);
     }
 
     private Object[] seek(CallContext caller, Handle h, String whence, int offset) {
@@ -338,7 +319,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
         if (next < 0 || next > Integer.MAX_VALUE) return error("invalid offset");
         if (drive != null && next < h.file.length()) {
             int sector = firstSector + h.file.blocks.sector((int) next);
-            drive.complete(caller, sector, sector, 0);
+            drive.fileAccess(caller, sector);
         }
         return result(h.position = (int) next);
     }
@@ -350,7 +331,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
         if (n <= 0) return result(null);
         if (!caller.consumeEnergy(n * READ_COST_PER_BYTE)) return error("not enough energy");
         byte[] bytes = h.file.read(h.position, n);
-        transferred(caller, h.file, h.position, n, false);
+        transferred(caller, h.file, h.position + n - 1);
         h.position += n;
         return result(bytes);
     }
@@ -362,10 +343,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
         int start = h.mode == 'a' ? file.length() : h.position;
         long end = (long) start + bytes.length;
         if (end - allocated(file.length()) > capacity - used) return error("not enough space");
-        // Filling a seek gap takes drive time, but only the guest's payload costs energy.
         if (!caller.consumeEnergy(bytes.length * WRITE_COST_PER_BYTE)) return error("not enough energy");
-        int transferStart = Math.min(start, file.length());
-        int transferredBytes = (int) end - transferStart;
         int previous = allocated(file.length());
         dirty = true;
         if (file.blocks != null) file.blocks.transfer(start, bytes, true);
@@ -374,7 +352,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
             System.arraycopy(bytes, 0, file.data, start, bytes.length);
         }
         used += allocated(file.length()) - previous;
-        transferred(caller, file, transferStart, transferredBytes, true);
+        transferred(caller, file, (int) end - 1);
         h.position = (int) end;
         return result(true);
     }

@@ -114,7 +114,7 @@ class StoragePowerTest implements CallContext {
             fs.invoke("close", this, reader);
         }
         assertEquals(List.of(0.5, 0.2, 0.5, 0.2), charges);
-        var installer = new Component<>(FloppyDisk.READ_ONLY, memory);
+        var installer = FloppyDisk.readOnly(memory);
         var reader = installer.invoke("open", this, "file")[0];
         assertNull(installer.invoke("write", this, reader, "x")[0]);
         powered = false;

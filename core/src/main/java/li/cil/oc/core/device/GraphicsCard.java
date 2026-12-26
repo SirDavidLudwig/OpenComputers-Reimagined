@@ -17,7 +17,7 @@ import java.util.function.Consumer;
 
 import static java.util.Map.entry;
 
-public final class GraphicsCard implements Callback.DirectCost, Component.DeviceInfo, Component.Detachable {
+public final class GraphicsCard implements Callback.DirectCost, Component.DeviceInfo, Component.Detachable, Component.StopListener {
     public static final ComponentType<GraphicsCard> TYPE = new ComponentType<>("gpu", Map.ofEntries(
             entry("getActiveBuffer", direct("Selected page (zero is the screen)", (g,c,a) -> new Object[]{g.active})),
             entry("setActiveBuffer", direct("Select a page and return the previous index", (g,c,a) -> g.select(a.checkInteger(0)))),
@@ -296,6 +296,20 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
         address = target;
         if (resized) caller.emitFrom(address, "screen_resized", s.width, s.height);
         return new Object[]{true};
+    }
+
+    @Override public void stopped(CallContext caller, String error) {
+        if (address == null || !(caller.device(address) instanceof TextScreen screen)) return;
+        String message = switch (error) {
+            case null -> null;
+            case "no RAM" -> "No RAM is installed in the computer.";
+            case "no CPU" -> "No CPU is installed in the computer.";
+            case "too many components" -> "Too many components connected to the computer.";
+            case "not enough memory" -> "Out of memory.";
+            case "not enough energy" -> "Not enough energy.";
+            default -> error;
+        };
+        screen.stopped(width(screen), height(screen), depth(screen), message);
     }
 
     private TextScreen screen(CallContext caller) {

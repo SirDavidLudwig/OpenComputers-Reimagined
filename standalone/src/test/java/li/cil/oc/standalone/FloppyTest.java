@@ -27,6 +27,36 @@ import static org.junit.jupiter.api.Assertions.*;
 class FloppyTest {
     @TempDir Path folder;
 
+    private int bootTicks(Computer pc, boolean floppy) {
+        pc.power("restart");
+        boolean cleared = false;
+        for (int tick = 1; tick <= 500 && pc.running(); tick++) {
+            pc.tick();
+            String text = screen(pc);
+            if (!text.endsWith("/home #")) cleared = true;
+            else if (cleared) {
+                assertEquals(floppy, text.contains("/home is temporary"), text);
+                return tick;
+            }
+        }
+        return fail(pc.error() + screen(pc));
+    }
+
+    @Test
+    void tierThreeDriveBootsFasterThanTheInstallerOnTheSameComputer() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            pc.power("stop");
+            pc.configure("3 THREE K1024 K1024 3 1 1 3 0");
+            pc.power("start");
+            awaitBoot(pc);
+            int floppy = bootTicks(pc, true);
+            expect(pc, "install", "Installation complete!");
+            int hdd = bootTicks(pc, false);
+            System.out.printf("OpenOS boot ticks, floppy %d, HDD 3 %d%n", floppy, hdd);
+            assertTrue(hdd * 2 <= floppy, "floppy " + floppy + ", HDD 3 " + hdd);
+        }
+    }
+
     @Test
     void startsWithReadOnlyInstallationMediaAndAWritableTemporaryHome() throws Exception {
         try (var pc = Computer.open(folder, true)) {

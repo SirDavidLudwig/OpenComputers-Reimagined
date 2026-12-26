@@ -1018,6 +1018,7 @@ class LuaLimitsTest {
                 assert(gpu.bitblt())
                 assert(gpu.setActiveBuffer(0) == page)
                 assert(gpu.freeAllBuffers() == 1)
+                while computer.pullSignal(0.2) do end
                 """)) {
             var card = runtime.network().addNode(Visibility.NETWORK);
             var panel = runtime.network().addNode(Visibility.NETWORK);
@@ -1026,8 +1027,10 @@ class LuaLimitsTest {
             panel.attach(new Component<>(TextScreen.TYPE,screen),Visibility.NETWORK);
             pc.node().connect(card);
             pc.node().connect(panel);
-            stopped(pc, 40);
+            for (int i = 0; i < 40 && screen.line(1).isBlank(); i++) pc.tick();
             assertEquals("frame", screen.line(1).strip());
+            stopped(pc, 40);
+            assertTrue(screen.line(1).isBlank());
         }
     }
 }

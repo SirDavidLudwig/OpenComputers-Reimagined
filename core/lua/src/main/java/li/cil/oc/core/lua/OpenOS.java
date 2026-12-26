@@ -62,7 +62,7 @@ public final class OpenOS {
     public static Component<MemoryFileSystem> installer() throws Exception {
         var disk = disk(FloppyDisk.CAPACITY);
         new Component<>(MemoryFileSystem.TYPE, disk).invoke("setLabel", (n,a) -> false, "OpenOS Installer");
-        return new Component<>(FloppyDisk.READ_ONLY, disk);
+        return FloppyDisk.readOnly(disk);
     }
 
     public static MemoryFileSystem disk(int capacity) throws Exception {

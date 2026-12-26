@@ -608,13 +608,18 @@ public class ComputerCaseGameTest {
         await(test, pc, "retained\n/home #", 250);
         command(terminal, player, "fdisk drives");
         await(test, pc, "2097152", 250);
+        var monitor = test.getBlockEntity(POS.above(), ScreenEntity.class);
         parts.getSlot(1).remove(1);
+        test.assertTrue(monitor.display != null && text(monitor.display).contains("Unrecoverable Error"),
+                "Case cleanup discarded the crash screen");
+        test.assertTrue(monitor.display.cell(1,1).background() == 0x0000ff, "Expected blue crash screen");
         test.assertTrue(!pc.powered() && pc.error().equals("no RAM"), "Last RAM removed " + pc.error());
         parts.getSlot(1).set(item("ram_4"));
         pc.toggle();
         step(pc);
         test.assertTrue(pc.powered(), pc.error());
         test.assertFalse(parts.quickMoveStack(player, 0).isEmpty(), "Cannot remove CPU");
+        test.assertTrue(monitor.display == null, "Normal CPU stop retained crash screen");
         test.assertTrue(!pc.powered() && pc.error().isEmpty(), "CPU removal failed");
         pc.toggle();
         step(pc);
