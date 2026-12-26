@@ -290,4 +290,20 @@ class DiskStoreTest {
             assertArrayEquals(damaged, Files.readAllBytes(disk()));
         }
     }
+
+    @Test
+    void stagesBothMediaIndependentlyBeforeTheMachineCheckpoint() throws Exception {
+        try (var hdd = open(); var floppy = new DiskStore(folder, SIZE / 2, "floppy.ocdisk")) {
+            var hard = hdd.load(null).put(0, (byte) 1);
+            var soft = floppy.load(null).put(0, (byte) 2);
+            hdd.stage(hard);
+            floppy.stage(soft);
+            hdd.commit();
+            // Reopen after the machine file was published and only one disk made it.
+            try (var resumed = new DiskStore(folder, SIZE / 2, "floppy.ocdisk")) {
+                assertEquals(soft, resumed.load(DiskStore.checksum(soft)));
+                assertEquals(hard, open().load(DiskStore.checksum(hard)));
+            }
+        }
+    }
 }

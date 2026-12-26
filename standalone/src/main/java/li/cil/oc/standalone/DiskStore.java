@@ -35,8 +35,12 @@ final class DiskStore implements AutoCloseable {
     private boolean compact;
 
     DiskStore(Path folder, int capacity) {
+        this(folder, capacity, "drive.ocdisk");
+    }
+
+    DiskStore(Path folder, int capacity, String name) {
         if (capacity <= 0 || capacity % SECTOR != 0) throw new IllegalArgumentException("Invalid drive capacity");
-        disk = folder.resolve("drive.ocdisk");
+        disk = folder.resolve(name);
         this.capacity = capacity;
     }
 
@@ -48,7 +52,7 @@ final class DiskStore implements AutoCloseable {
 
     // A pending write is valid only for the disk it was prepared to replace.
     private Path pending() {
-        return disk.resolveSibling("drive.ocdisk.pending-" + (current == null ? "new" : Integer.toHexString(current)));
+        return disk.resolveSibling(disk.getFileName() + ".pending-" + (current == null ? "new" : Integer.toHexString(current)));
     }
 
     ByteBuffer load(Integer expectedCrc) throws IOException {
