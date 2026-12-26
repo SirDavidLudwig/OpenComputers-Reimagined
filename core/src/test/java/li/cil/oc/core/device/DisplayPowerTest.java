@@ -3,6 +3,7 @@ package li.cil.oc.core.device;
 import li.cil.oc.core.component.Arguments;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Component;
+import li.cil.oc.core.runtime.EnergyBuffer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -50,17 +51,33 @@ class DisplayPowerTest {
     }
 
     @Test
-    void chargesOnlyCellsAddressedOnTheScreenAfterClipping() throws Exception {
-        draw(2.0 * 2 / 800, "set", 0, 1, "X😀Z");
-        draw(2.0 / 800, "set", 1, 25, "XY", true);
-        draw(6.0 / 800, "fill", 78, 24, Integer.MAX_VALUE, Integer.MAX_VALUE, "X");
-        draw(0.1 * 4 / 800, "fill", 0, 0, 3, 3, " ");
-        draw(0.25 * 2 / 800, "copy", 0, 1, Integer.MAX_VALUE, 2, 79, 0);
+    void billsTheRequestedCodePointsAndAreaEvenWhenTheDrawIsClipped() throws Exception {
+        draw(2.0 * 3 / 800, "set", 0, 1, "X😀Z");
+        assertEquals("😀Z", screen.line(1).substring(0, 3));
+        draw(2.0 * 2 / 800, "set", 1, 25, "XY", true);
+        assertEquals('X', screen.cell(1, 25).codePoint());
+        draw(4.0 * 3 / 800, "fill", 78, 24, 4, 3, "X");
+        assertEquals(" XXX", screen.line(25).substring(76));
+        draw(0.1 * 9 / 800, "fill", 0, 0, 3, 3, " ");
+        draw(0.25 * 6 / 800, "copy", 0, 1, 3, 2, 79, 0);
         draw(0, "copy", 1, 1, -1, 2, 0, 0);
-        draw(0, "fill", Integer.MIN_VALUE, 1, Integer.MAX_VALUE, 2, "X");
-        draw(0, "set", 0, 1, "X", true);
+        draw(0, "fill", 1, 1, -1, -2, "X");
+        draw(0, "bitblt", 0, 1, 1, -1, 2);
+        draw(2.0 / 800, "set", 0, 1, "X", true);
         assertThrows(IllegalArgumentException.class, () -> call("fill", 1, 1, 1, 1, "XY"));
-        assertEquals((6 + 6 + 0.4 + 0.5) / 800, spent, 1e-12);
+        assertEquals((6 + 4 + 12 + 0.9 + 1.5 + 2) / 800, spent, 1e-12);
+    }
+
+    @Test
+    void oversizedRequestsCannotOverflowIntoFreeOrNegativeCharges() throws Exception {
+        int max = Integer.MAX_VALUE;
+        draw(1.0 * max * max / 800, "fill", 78, 24, max, max, "X");
+        assertEquals(" XXX", screen.line(25).substring(76));
+        spent = 0;
+        draw(0.25 * max * 2 / 800, "copy", 0, 1, max, 2, 79, 0);
+        spent = 0;
+        draw(1.0 * max * 2 / 800, "fill", Integer.MIN_VALUE, 1, max, 2, "X");
+        assertTrue(screen.line(1).isBlank());
     }
 
     @Test
@@ -69,6 +86,7 @@ class DisplayPowerTest {
         powered = false;
         var denied = new Object[]{null, "not enough energy"};
         assertArrayEquals(denied, call("set", 1, 1, "Z"));
+        assertArrayEquals(denied, call("set", 81, 1, "Z"));
         assertArrayEquals(denied, call("fill", 1, 1, 2, 1, " "));
         assertArrayEquals(denied, call("copy", 1, 1, 1, 1, 1, 0));
         call("allocateBuffer", 40, 25);
@@ -81,12 +99,13 @@ class DisplayPowerTest {
         assertEquals("XY", screen.line(1).substring(0, 2));
         assertEquals(0.5, gpu.device().directCost("bitblt", new Arguments(), 0));
         powered = true;
-        draw(0.25 * 2 / 15 / 800, "bitblt", 0, 79, 25, 80, 25);
+        draw(0.25 * 80 * 25 / 15 / 800, "bitblt", 0, 79, 25, 80, 25);
+        draw(0.25 * 80 * 25 / 15 / 800, "bitblt");
         assertEquals("BB", screen.line(25).substring(78));
         assertEquals(0.001, gpu.device().directCost("bitblt", new Arguments(), 0));
     }
 
-    private void tick(double expected) {
+    private void sample(double expected) {
         double before = spent;
         assertInstanceOf(Component.PowerConsumer.class, screen).updatePower(caller);
         assertEquals(expected, spent - before, 1e-12);
@@ -94,26 +113,26 @@ class DisplayPowerTest {
 
     @Test
     void litFractionTracksViewportPaletteAndBlitsAtThePhysicalTier() throws Exception {
-        tick(0);
+        sample(0);
         call("setViewport", 4, 1);
         call("setForeground", 0);
         call("setBackground", 0, true);
         call("set", 1, 1, " █X");
         call("set", 5, 1, "X");
-        tick(0.125 * 2 / 4);
-        tick(0.125 * 2 / 4);
+        sample(1.25 * 2 / 4);
+        sample(1.25 * 2 / 4);
         call("setPaletteColor", 0, 0);
-        tick(0);
+        sample(0);
         call("allocateBuffer", 1, 1);
         call("setActiveBuffer", 1);
         call("set", 1, 1, "X");
         call("setActiveBuffer", 0);
         call("setPaletteColor", 0, 0xffffff);
-        tick(0.125 * 2 / 4);
+        sample(1.25 * 2 / 4);
         call("bitblt", 0, 4, 1, 1, 1, 1);
-        tick(0.125 * 3 / 4);
+        sample(1.25 * 3 / 4);
         call("setViewport", 5, 1);
-        tick(0.125 * 4 / 5);
+        sample(1.25 * 4 / 5);
     }
 
     @Test
@@ -121,13 +140,58 @@ class DisplayPowerTest {
         var card = new Component<>(GraphicsCard.TYPE, new GraphicsCard(DisplayTier.ONE));
         card.invoke("bind", caller, id.toString());
         card.invoke("setResolution", caller, 2, 1);
-        tick(0);
+        sample(0);
         card.invoke("set", caller, 1, 1, "X");
-        tick(0.125 / 2);
+        sample(1.25 / 2);
         card.invoke("copy", caller, 1, 1, 1, 1, 1, 0);
-        tick(0.125);
+        sample(1.25);
         card.invoke("fill", caller, 1, 1, 2, 1, " ");
-        tick(0);
+        sample(0);
+    }
+
+    @Test
+    void switchingOnSpendsOneFullTenTickIntervalEvenForABlankDisplay() throws Exception {
+        double[] expected = {0.5, 1.25, 5};
+        for (var tier : DisplayTier.values()) {
+            var display = new Component<>(TextScreen.TYPE, new TextScreen(tier));
+            spent = 0;
+            assertEquals(false, display.invoke("turnOn", caller)[0]);
+            assertEquals(true, display.invoke("turnOff", caller)[0]);
+            assertEquals(0, spent);
+            assertEquals(true, display.invoke("turnOn", caller)[0]);
+            assertEquals(expected[tier.ordinal()], spent);
+            assertTrue(display.device().isOn());
+            assertEquals(false, display.invoke("turnOn", caller)[0]);
+            display.device().updatePower(caller);
+            assertEquals(expected[tier.ordinal()], spent);
+        }
+    }
+
+    @Test
+    void lowPowerTurnOnDrainsTheReserveButSubsequentSamplesAreAllOrNothing() throws Exception {
+        var battery = new EnergyBuffer();
+        battery.configure(2, 0.75, false);
+        var finite = new CallContext() {
+            public boolean signal(String name, Object... args) { return false; }
+            public double energy() { return battery.stored(); }
+            public boolean consumeEnergy(double amount) { return battery.consume(amount); }
+        };
+        call("setResolution", 1, 1);
+        call("set", 1, 1, "X");
+        monitor.invoke("turnOff", finite);
+        monitor.invoke("turnOn", finite);
+        assertEquals(0, battery.stored());
+        assertFalse(screen.isOn());
+        assertEquals(true, monitor.invoke("isOn", finite)[0]);
+        battery.charge(1);
+        screen.updatePower(finite);
+        assertEquals(1, battery.stored());
+        assertFalse(screen.isOn());
+        battery.charge(0.25);
+        screen.updatePower(finite);
+        assertEquals(0, battery.stored());
+        assertTrue(screen.isOn());
+        assertEquals('X', screen.cell(1, 1).codePoint());
     }
 
     private byte[] savedScreen() throws Exception {
@@ -145,7 +209,7 @@ class DisplayPowerTest {
         call("set", 1, 1, "X");
         var lit = savedScreen();
         powered = false;
-        tick(0);
+        sample(0);
         var outage = savedScreen();
         restore(lit);
         assertTrue(screen.isOn());
@@ -174,27 +238,27 @@ class DisplayPowerTest {
     void outagesPreserveScreenContentsAndDoNotOverrideExplicitPowerOff() throws Exception {
         call("setResolution", 1, 1);
         call("set", 1, 1, "X");
-        tick(0.125);
+        sample(1.25);
         powered = false;
-        tick(0);
+        sample(0);
         assertFalse(screen.isOn());
         assertEquals(true, monitor.invoke("isOn", caller)[0], "The guest switch remains on during an outage");
         assertEquals('X', screen.cell(1, 1).codePoint());
         powered = true;
-        tick(0.125);
+        sample(1.25);
         assertTrue(screen.isOn());
         monitor.invoke("turnOff", caller);
-        tick(0);
+        sample(0);
         assertFalse(screen.isOn());
         var image = savedScreen();
         monitor.invoke("turnOn", caller);
         call("fill", 1, 1, 1, 1, " ");
-        tick(0);
+        sample(0);
         restore(image);
-        tick(0);
+        sample(0);
         assertFalse(screen.isOn());
         monitor.invoke("turnOn", caller);
-        tick(0.125);
+        sample(1.25);
         assertTrue(screen.isOn());
     }
 }

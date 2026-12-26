@@ -7,8 +7,9 @@ public final class Component<T> {
     private final ComponentType<T> type;
     private final T device;
 
-    /** A device with a continuous load, billed by the connected machine each tick. */
+    /** A continuous load sampled alongside the CPU every ten game ticks. */
     public interface PowerConsumer {
+        int INTERVAL_TICKS = 10;
         void updatePower(CallContext caller);
     }
 

@@ -2,6 +2,7 @@ package li.cil.oc.core.runtime;
 
 import li.cil.oc.core.ComputerConfig;
 import li.cil.oc.core.component.CallContext;
+import li.cil.oc.core.component.Component.PowerConsumer;
 import li.cil.oc.core.network.ComponentNetwork;
 
 import li.cil.oc.core.device.DeviceImage;
@@ -17,7 +18,7 @@ import java.util.UUID;
 public final class Machine implements CallContext, AutoCloseable {
     public enum State { STOPPED, RUNNING, SLEEPING, CRASHED, CLOSED }
 
-    private static final double RUN_COST = 0.5;
+    private static final double RUN_COST = 0.5 * PowerConsumer.INTERVAL_TICKS;
     private static final double SLEEP_COST = RUN_COST * 0.1;
     private final EnergyBuffer power = new EnergyBuffer();
 
@@ -32,6 +33,7 @@ public final class Machine implements CallContext, AutoCloseable {
     private Architecture engine;
     private ExecutionResult.HostCall pending;
     private int delay;
+    private long gameTick;
     private State state = State.STOPPED;
     private Exception lastError;
     private boolean busy;
@@ -129,7 +131,8 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     private double tickCost(boolean sleeping) {
-        return sleeping && context.pauseTicks() <= 1 ? SLEEP_COST : RUN_COST;
+        if (context.pauseTicks() > 0) return 0;
+        return sleeping ? SLEEP_COST : RUN_COST;
     }
 
     private static boolean canPowerDevices(CallContext caller) {
@@ -137,17 +140,25 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     /** Advance at most one engine slice or one deferred host call. */
-    public void tick() {
-        if (busy || engine == null) return;
+    public void tick() { tick(gameTick + 1); }
+
+    /** Hosts sharing devices supply the same simulation tick to all machines, independent of day time. */
+    public void tick(long gameTick) {
+        if (busy || state == State.CLOSED) return;
+        this.gameTick = gameTick;
+        if (engine == null) return;
 
         boolean reboot = false;
         busy = true;
         try {
             checkComponents();
             boolean sleeping = sleeping();
-            if (!consumeEnergy(tickCost(sleeping))) throw new IllegalStateException("not enough energy");
+            // Original OC samples the state at each billing boundary, before releasing device pauses.
+            if (gameTick % PowerConsumer.INTERVAL_TICKS == 0) {
+                if (!consumeEnergy(tickCost(sleeping))) throw new IllegalStateException("not enough energy");
+                node.powerComponents(gameTick, Machine::canPowerDevices);
+            }
             context.advanceClock();
-            node.powerComponents(host::worldTime, Machine::canPowerDevices);
             if (sleeping) {
                 delay--;
                 return;
@@ -195,12 +206,13 @@ public final class Machine implements CallContext, AutoCloseable {
     private static final int FORMAT = 0x4f434d01;
     private static final int PAUSED = 0x4f434d02;
     private static final int POWERED = 0x4f434d03;
+    private static final int TIMED = 0x4f434d04;
 
     /** Capture live execution between ticks. The host saves device state alongside this image. */
     public byte[] snapshot() throws IOException {
         if (busy || engine == null) throw new IOException("Expected a running machine between ticks");
         int pause = context.pauseTicks();
-        return DeviceImage.encode(POWERED, out -> {
+        return DeviceImage.encode(TIMED, out -> {
             out.writeUTF(name);
             out.writeUTF(node.address().toString());
             out.writeUTF(hardware.cpu().name());
@@ -208,6 +220,7 @@ public final class Machine implements CallContext, AutoCloseable {
             out.writeDouble(hardware.callBudget());
             out.writeInt(config.yieldTimeoutTicks());
             out.writeLong(context.uptimeTicks());
+            out.writeLong(gameTick);
             out.writeInt(state == State.SLEEPING ? delay : 0);
             out.writeInt(pause);
             power.write(out);
@@ -225,7 +238,7 @@ public final class Machine implements CallContext, AutoCloseable {
     public void restore(byte[] image) throws IOException {
         if (busy || engine != null || state == State.CLOSED) throw new IOException("Expected a stopped machine");
         int version = image.length < 4 ? 0 : java.nio.ByteBuffer.wrap(image).getInt();
-        if (version != FORMAT && version != PAUSED && version != POWERED)
+        if (version < FORMAT || version > TIMED)
             throw new IOException("Unknown machine image");
         var in = DeviceImage.open(version, image);
         if (!name.equals(in.readUTF()) || !node.address().toString().equals(in.readUTF())
@@ -233,10 +246,11 @@ public final class Machine implements CallContext, AutoCloseable {
                 || hardware.callBudget() != in.readDouble() || config.yieldTimeoutTicks() != in.readInt())
             throw new IOException("Machine identity or hardware changed");
         long uptime = in.readLong();
+        long clock = version == TIMED ? in.readLong() : uptime;
         int sleep = in.readInt();
         int pause = version == FORMAT ? 0 : in.readInt();
         if (pause < 0 || (version == PAUSED && pause == 0)) throw new IOException("Invalid device pause");
-        var savedPower = version == POWERED ? EnergyBuffer.read(in) : null;
+        var savedPower = version >= POWERED ? EnergyBuffer.read(in) : null;
         boolean deferred = in.readBoolean();
         int count = in.readInt();
         if (uptime < 0 || sleep < 0 || (deferred && sleep > 0) || count < 0 || count > config.maxSignalQueueSize())
@@ -254,6 +268,7 @@ public final class Machine implements CallContext, AutoCloseable {
             state = sleep > 0 ? State.SLEEPING : State.RUNNING;
             pending = engine.restore(in.readAllBytes(), deferred);
             if ((pending != null) != deferred) throw new IOException("Invalid pending host call");
+            gameTick = clock;
         } catch (Exception error) {
             if (engine != null) finish(error);
             power.configure(oldCapacity, oldCharge, oldMode);

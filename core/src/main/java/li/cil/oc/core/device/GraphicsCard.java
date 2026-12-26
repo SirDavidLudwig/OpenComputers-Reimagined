@@ -178,15 +178,13 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
         };
     }
 
-    /** Rates are per full tier-one screen. Writes into VRAM are free. */
+    /** The original GPU charges the requested area before clipping. VRAM writes are free. */
     private static Object[] draw(CallContext caller, int page, TextScreen.Area area, double rate, Runnable operation) {
-        int count = area.size();
-        if (count > 0) {
-            if (page == 0 && !caller.consumeEnergy(rate * count / TextScreen.BASIC_CELLS)) {
-                return new Object[]{null, "not enough energy"};
-            }
-            operation.run();
+        long cells = area.requestedCells();
+        if (page == 0 && cells > 0 && !caller.consumeEnergy(rate * cells / TextScreen.BASIC_CELLS)) {
+            return new Object[]{null, "not enough energy"};
         }
+        if (!area.empty()) operation.run();
         return new Object[]{true};
     }
 

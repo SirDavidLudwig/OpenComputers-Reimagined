@@ -16,11 +16,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MachineEnergyTest {
     private final UUID id = UUID.randomUUID();
-    private final ComputerRuntimeTest.Host host = new ComputerRuntimeTest.Host();
     private int steps;
 
     private ComputerRuntime runtime(Architecture.Factory factory) {
-        return ComputerRuntime.builder(host).architecture("test", factory).build();
+        return ComputerRuntime.builder(new ComputerRuntimeTest.Host()).architecture("test", factory).build();
     }
 
     @Test
@@ -61,37 +60,61 @@ class MachineEnergyTest {
         assertFalse(power.unlimited());
     }
 
+    private static void advance(Machine pc, int ticks) {
+        for (int i = 0; i < ticks; i++) pc.tick();
+    }
+
     @Test
-    void sleepingSavesPowerButWakingAndDeviceWaitsCostAnActiveTick() {
-        var runtime = runtime(ctx -> () -> {
-            steps++;
-            if (steps == 2) {
-                assertEquals("wake", ctx.pollSignal().name());
-                ctx.pause(3);
-                return new Sleep(0);
+    void originalRunningRateIsFivePerTenTicksAtEveryCpuTier() {
+        var runtime = runtime(ctx -> () -> new Sleep(0));
+        for (var cpu : MachineHardware.Cpu.values()) {
+            if (cpu == MachineHardware.Cpu.NONE) continue;
+            var hardware = new MachineHardware(cpu, MachineHardware.Ram.K512);
+            try (var pc = runtime.createMachine("test", id, hardware)) {
+                pc.power().configure(20, 4.999999, false);
+                assertFalse(pc.start());
+                pc.power().charge(0.000001);
+                assertTrue(pc.start());
+                assertEquals(5, pc.energy());
+                pc.power().charge(15);
+                advance(pc, 9);
+                assertEquals(20, pc.energy());
+                pc.tick();
+                assertEquals(15, pc.energy());
+                advance(pc, 10);
+                assertEquals(10, pc.energy());
             }
-            return new Sleep(5);
+        }
+    }
+
+    @Test
+    void sampleUsesSleepOnlyWhileStillIdleAndExemptsDevicePauses() {
+        var runtime = runtime(ctx -> () -> {
+            switch (++steps) {
+                case 1 -> { return new Sleep(40); }
+                case 2 -> {
+                    assertEquals("wake", ctx.pollSignal().name());
+                    ctx.pause(11);
+                    return new Sleep(0);
+                }
+                default -> { return new Sleep(9); }
+            }
         });
         try (var pc = runtime.createMachine("test", id)) {
-            pc.power().configure(5, 5, false);
+            pc.power().configure(20, 20, false);
             assertTrue(pc.start());
-            assertEquals(5, pc.energy());
-            pc.tick();
-            assertEquals(4.5, pc.energy());
-            pc.tick();
-            assertEquals(4.45, pc.energy());
+            advance(pc, 10);
+            assertEquals(19.5, pc.energy());
+            advance(pc, 9);
             pc.signal("wake");
-            pc.tick();
-            assertEquals(3.95, pc.energy());
-            pc.tick();
-            pc.tick();
+            pc.tick(); // Signal on the sample tick.
+            assertEquals(14.5, pc.energy());
+            advance(pc, 10); // Tick 30 is a device pause.
             assertEquals(2, steps);
-            assertEquals(2.95, pc.energy());
-            pc.tick();
-            assertEquals(3, steps);
-            for (int i = 0; i < 5; i++) pc.tick();
+            assertEquals(14.5, pc.energy());
+            advance(pc, 10); // Sleep from tick 31 expires on tick 40.
             assertEquals(4, steps);
-            assertEquals(1.75, pc.energy());
+            assertEquals(9.5, pc.energy());
         }
     }
 
@@ -99,25 +122,27 @@ class MachineEnergyTest {
     void runningOutOfPowerCancelsPendingWorkAndRequiresAChargedRestart() {
         int[] cleanups = {0};
         var runtime = runtime(ctx -> () -> {
-            assertEquals(0, ctx.energy());
-            assertEquals(2, ctx.maxEnergy());
-            return (HostCall) () -> steps++;
+            assertEquals(5, ctx.maxEnergy());
+            if (ctx.uptimeTicks() == 9) return (HostCall) () -> steps++;
+            return new Sleep(0);
         });
         try (var pc = runtime.createMachine("test", id)) {
-            pc.power().configure(2, 0, false);
+            pc.power().configure(5, 0, false);
             assertFalse(pc.start());
             assertEquals(CRASHED, pc.state());
             assertEquals("not enough energy", pc.lastError().getMessage());
-            pc.power().charge(0.5);
+            pc.power().charge(5);
             assertTrue(pc.start());
             pc.onShutdown(ignored -> cleanups[0]++);
-            pc.tick();
+            advance(pc, 9);
             assertEquals(RUNNING, pc.state());
+            assertTrue(pc.consumeEnergy(1));
             pc.tick();
             assertEquals(CRASHED, pc.state());
+            assertEquals(4, pc.energy());
             assertEquals(0, steps);
             assertEquals(1, cleanups[0]);
-            pc.power().charge(0.5);
+            pc.power().charge(1);
             pc.tick();
             assertEquals(CRASHED, pc.state());
             assertTrue(pc.start());
@@ -131,11 +156,27 @@ class MachineEnergyTest {
     void zeroAndOneTickSleepsNeverEarnTheDiscount() {
         var runtime = runtime(ctx -> () -> new Sleep(steps++ % 2));
         try (var pc = runtime.createMachine("test", id)) {
-            pc.power().configure(2, 2, false);
+            pc.power().configure(5, 5, false);
             assertTrue(pc.start());
-            for (int i = 0; i < 5; i++) pc.tick();
-            assertEquals(4, steps);
+            advance(pc, 10);
+            assertEquals(0, pc.energy());
+            advance(pc, 10);
+            assertEquals(19, steps);
             assertEquals(CRASHED, pc.state());
+        }
+    }
+
+    @Test
+    void rebootDoesNotRestartTheBillingPeriod() {
+        var runtime = runtime(ctx -> () -> ++steps == 6 ? new ExecutionResult.Shutdown(true) : new Sleep(0));
+        try (var pc = runtime.createMachine("test", id)) {
+            pc.power().configure(10, 10, false);
+            assertTrue(pc.start());
+            advance(pc, 9);
+            assertEquals(10, pc.energy());
+            pc.tick();
+            assertEquals(10, steps);
+            assertEquals(5, pc.energy());
         }
     }
 
@@ -149,42 +190,43 @@ class MachineEnergyTest {
              var b = runtime.createMachine("test", new UUID(0, 2))) {
             for (var pc : new Machine[]{a, b}) {
                 pc.node().connect(panel);
-                pc.power().configure(5, 5, false);
+                pc.power().configure(10, 10, false);
                 assertTrue(pc.start());
             }
-            b.tick();
-            a.tick();
-            assertEquals(4.25, a.energy());
-            assertEquals(4.5, b.energy());
+            advance(b, 10);
+            advance(a, 10);
+            assertEquals(9.25, a.energy());
+            assertEquals(9.5, b.energy());
             a.stop();
-            host.tick++;
-            b.tick();
-            assertEquals(4.2, b.energy());
+            advance(b, 10);
+            assertEquals(8.75, b.energy());
+            advance(b, 9);
             b.node().disconnect(panel);
             b.tick(); // component_removed wakes the sleeping machine.
-            assertEquals(3.7, b.energy());
+            assertEquals(3.75, b.energy());
         }
     }
 
     @Test
     void checkpointCanResumeBelowTheBootThresholdIncludingWhenChargeIsZero() throws Exception {
         var runtime = runtime(ctx -> new Architecture() {
-            public ExecutionResult resume() { return new Sleep(20); }
+            public ExecutionResult resume() { return new Sleep(50); }
             public byte[] snapshot() { return new byte[0]; }
             public HostCall restore(byte[] image, boolean pending) { return null; }
         });
         byte[] image;
         try (var pc = runtime.createMachine("test", id)) {
-            pc.power().configure(8, 0.55, false);
+            pc.power().configure(8, 5, false);
             assertTrue(pc.start());
-            pc.tick();
+            advance(pc, 9);
+            assertTrue(pc.consumeEnergy(4.5));
             image = pc.snapshot();
-            assertEquals(0.05, pc.energy());
+            assertEquals(0.5, pc.energy());
         }
         try (var pc = runtime.createMachine("test", id)) {
             pc.restore(image);
             assertEquals(8, pc.maxEnergy());
-            assertEquals(0.05, pc.energy());
+            assertEquals(0.5, pc.energy());
             pc.tick();
             assertEquals(0, pc.energy());
             var empty = pc.snapshot();
@@ -192,9 +234,9 @@ class MachineEnergyTest {
             assertFalse(pc.start());
             pc.restore(empty);
             assertEquals(SLEEPING, pc.state());
-            pc.tick();
+            advance(pc, 10);
             assertEquals(CRASHED, pc.state());
-            pc.power().charge(0.5);
+            pc.power().charge(5);
             assertTrue(pc.start());
         }
     }
@@ -219,7 +261,7 @@ class MachineEnergyTest {
 
     @Test
     void sharedScreenIsBilledOnceEvenIfTheOwnerShutsDownDuringTheTick() {
-        var runtime = runtime(ctx -> () -> ctx.address().getLeastSignificantBits() == 1
+        var runtime = runtime(ctx -> () -> ctx.address().getLeastSignificantBits() == 1 && ctx.uptimeTicks() == 10
                 ? new ExecutionResult.Shutdown(false) : new Sleep(0));
         var panel = runtime.network().addNode(Visibility.NETWORK);
         Component.PowerConsumer display = caller -> assertTrue(caller.consumeEnergy(0.25));
@@ -228,21 +270,35 @@ class MachineEnergyTest {
              var b = runtime.createMachine("test", new UUID(0, 2))) {
             for (var pc : new Machine[]{a, b}) {
                 pc.node().connect(panel);
-                pc.power().configure(5, 5, false);
+                pc.power().configure(10, 10, false);
                 assertTrue(pc.start());
             }
-            a.tick();
+            advance(a, 10);
             assertEquals(STOPPED, a.state());
-            b.tick();
-            assertEquals(4.25, a.energy());
-            assertEquals(4.5, b.energy());
-            host.tick++;
+            advance(b, 10);
+            assertEquals(4.75, a.energy());
+            assertEquals(5, b.energy());
+            a.power().charge(1);
+            b.power().charge(5);
             assertTrue(a.start());
             assertTrue(a.consumeEnergy(4));
-            b.tick();
-            a.tick();
+            advance(b, 10);
+            advance(a, 10);
             assertEquals(CRASHED, a.state());
-            assertEquals(3.75, b.energy());
+            assertEquals(4.75, b.energy());
+        }
+    }
+
+    @Test
+    void hostClockAlignsLateStartsWithoutReadingTheGuestClock() {
+        var runtime = runtime(ctx -> () -> new Sleep(0));
+        try (var pc = runtime.createMachine("test", id)) {
+            pc.power().configure(20, 20, false);
+            assertTrue(pc.start());
+            pc.tick(119);
+            assertEquals(20, pc.energy());
+            pc.tick(120);
+            assertEquals(15, pc.energy());
         }
     }
 }

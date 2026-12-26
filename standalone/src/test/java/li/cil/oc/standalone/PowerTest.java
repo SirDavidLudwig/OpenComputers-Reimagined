@@ -19,8 +19,12 @@ class PowerTest {
     void rechargeWhileOffAndRestartManually() throws Exception {
         try (var pc = Computer.open(folder)) {
             assertTrue(pc.unlimited());
-            pc.configureEnergy(1, 0, false);
-            for (int i = 0; i < 5; i++) pc.tick();
+            // Reach an idle console, then run out of power on the next ten-tick sample.
+            for (int i = 0; i < 100; i++) pc.tick();
+            pc.configureEnergy(0.25, 0, false);
+            for (int i = 0; i < 9; i++) pc.tick();
+            assertTrue(pc.running());
+            pc.tick();
             assertEquals(Machine.State.CRASHED, pc.state());
             assertTrue(pc.error().contains("not enough energy"));
             pc.power("start");
@@ -33,6 +37,9 @@ class PowerTest {
             pc.tick();
             assertEquals(balance + 1, pc.energy(), 1e-9);
             assertFalse(pc.running());
+            pc.power("start");
+            assertFalse(pc.running(), "A cold boot requires five units");
+            for (int i = 0; i < 4; i++) pc.tick();
             pc.power("start");
             pc.tick();
             assertTrue(pc.running(), pc.error());

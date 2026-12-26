@@ -17,8 +17,8 @@ public final class TextScreen implements Component.PowerConsumer {
             "getAspectRatio", new Callback<>("Single panel", (s,c,a) -> new Object[]{1, 1}),
             "getKeyboards", new Callback<>("No attached keyboards", (s,c,a) -> new Object[]{java.util.List.of()}),
             "isOn", new Callback<>("Power state", (s,c,a) -> new Object[]{s.on}),
-            "turnOn", new Callback<>("Enable display", (s,c,a) -> new Object[]{s.power(true)}),
-            "turnOff", new Callback<>("Disable display", (s,c,a) -> new Object[]{s.power(false)})
+            "turnOn", new Callback<>("Enable display", (s,c,a) -> new Object[]{s.power(c, true)}),
+            "turnOff", new Callback<>("Disable display", (s,c,a) -> new Object[]{s.power(c, false)})
     ));
 
     final int maxWidth;
@@ -34,7 +34,7 @@ public final class TextScreen implements Component.PowerConsumer {
     private Cell[] cells;
     private boolean on = true;
     private boolean powered = true;
-    private double energyPerTick;
+    private double energyPerInterval;
     // VRAM pages stay dirty until uploaded, physical screens until the lit area is measured.
     boolean dirty = true;
 
@@ -67,6 +67,10 @@ public final class TextScreen implements Component.PowerConsumer {
     /** Rendering needs power as well as the guest-controlled switch. */
     public boolean isOn() { return on && powered; }
 
+    private double fullyLitCost() {
+        return 0.05 * INTERVAL_TICKS * maxWidth * maxHeight / BASIC_CELLS;
+    }
+
     @Override
     public void updatePower(CallContext caller) {
         if (!on) return;
@@ -80,17 +84,22 @@ public final class TextScreen implements Component.PowerConsumer {
                             (cell.codePoint != 0x2588 && colors.rgb(cell.background) != 0)) lit++;
                 }
             }
-            double fullyLit = 0.05 * maxWidth * maxHeight / BASIC_CELLS;
-            energyPerTick = fullyLit * lit / (viewportWidth * viewportHeight);
+            energyPerInterval = fullyLitCost() * lit / (viewportWidth * viewportHeight);
             dirty = false;
         }
-        powered = energyPerTick == 0 || caller.consumeEnergy(energyPerTick);
+        powered = energyPerInterval == 0 || caller.consumeEnergy(energyPerInterval);
     }
 
-    private boolean power(boolean value) {
-        boolean changed = value != on;
+    private boolean power(CallContext caller, boolean value) {
+        if (on == value) return false;
         on = value;
-        return changed;
+        if (on) {
+            // The original switch drains a partial reserve, unlike periodic billing.
+            double cost = fullyLitCost();
+            double charge = Math.min(cost, caller.energy());
+            powered = charge > 0 && caller.consumeEnergy(charge) && charge == cost;
+        }
+        return true;
     }
 
     public Cell cell(int x, int y) {
@@ -178,10 +187,8 @@ public final class TextScreen implements Component.PowerConsumer {
         }
     }
 
-    record Area(long left, long top, long right, long bottom) {
-        int size() {
-            return right < left || bottom < top ? 0 : (int) ((right - left + 1) * (bottom - top + 1));
-        }
+    record Area(long left, long top, long right, long bottom, long requestedCells) {
+        boolean empty() { return right < left || bottom < top; }
     }
 
     Area clip(int x, int y, int w, int h) {
@@ -191,7 +198,8 @@ public final class TextScreen implements Component.PowerConsumer {
     Area clip(TextScreen source, int x, int y, int w, int h, long dx, long dy) {
         return new Area(Math.max(Math.max(1, x), 1 - dx), Math.max(Math.max(1, y), 1 - dy),
                 Math.min(Math.min(source.width, (long) x + w - 1), width - dx),
-                Math.min(Math.min(source.height, (long) y + h - 1), height - dy));
+                Math.min(Math.min(source.height, (long) y + h - 1), height - dy),
+                (long) Math.max(0, w) * Math.max(0, h));
     }
 
     void fill(Area area, int codePoint) {
