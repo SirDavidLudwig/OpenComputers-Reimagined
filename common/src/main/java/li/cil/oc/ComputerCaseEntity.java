@@ -56,10 +56,13 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     long uptime() { return uptime; }
     Machine.State state() { return session == null ? Machine.State.STOPPED : session.machine.state(); }
     String error() { return error; }
+    void awaitExecution() {
+        if (session != null) session.machine.awaitExecution();
+    }
+
     TextScreen screen() {
-        if (session == null) return null;
-        session.machine.awaitExecution();
-        return session.screens.isEmpty() ? null : session.screens.getFirst().display;
+        awaitExecution();
+        return session == null || session.screens.isEmpty() ? null : session.screens.getFirst().display;
     }
     int tier() { return ((ComputerCaseBlock) getBlockState().getBlock()).tier; }
     boolean powered() { return getBlockState().getValue(LIT); }
@@ -82,7 +85,8 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
                 uptime = session.boot(folder());
             } else {
                 if (session.machine.executing()) return;
-                session.machine.awaitExecution();
+                awaitExecution();
+                if (session == null) return;
                 if (uptime % 4 == 0) session.refreshDisplays();
             }
             if (uptime % 100 == 0) session.save();
@@ -90,10 +94,21 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
             level.getChunkAt(worldPosition).markUnsaved();
             uptime++;
             if (session.machine.lastError() != null) throw session.machine.lastError();
-            if (session.machine.state() != Machine.State.STOPPED) return;
+            return;
         } catch (Exception failure) {
             report(failure);
         }
+        stopCase();
+    }
+
+    void executionFinished(CaseComputer current) {
+        if (current != session) return;
+        if (current.machine.lastError() != null) report(current.machine.lastError());
+        if (state() == Machine.State.STOPPED || state() == Machine.State.CRASHED) stopCase();
+        else current.screens.forEach(ScreenEntity::sync);
+    }
+
+    private void stopCase() {
         powerOff();
         level.setBlockAndUpdate(worldPosition, getBlockState().setValue(LIT, false));
     }
@@ -116,9 +131,10 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
 
     private void shutdown() {
         if (session != null) {
-            try { session.close(); }
-            catch (Exception failure) { report(failure); }
+            var closing = session;
             session = null;
+            try { closing.close(); }
+            catch (Exception failure) { report(failure); }
         }
         uptime = 0;
     }
@@ -150,6 +166,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
 
     @Override protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
+        awaitExecution();
         if (session != null) {
             try { session.checkpoint(uptime); }
             catch (Exception failure) { report(failure); }

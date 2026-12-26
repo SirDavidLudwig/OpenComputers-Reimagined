@@ -50,7 +50,7 @@ final class CaseComputer implements AutoCloseable {
         var workers = OpenComputers.WORKERS.getOrCreate((InjectedAttachmentHolderExtension) server.overworld());
         machine.runAsync(workers, task -> {
             if (!server.isStopped()) server.execute(task);
-        }, () -> screens.forEach(ScreenEntity::sync));
+        }, () -> owner.executionFinished(this));
     }
 
     void refreshDisplays() {
@@ -280,7 +280,6 @@ final class CaseComputer implements AutoCloseable {
     }
 
     void save() throws IOException {
-        machine.awaitExecution();
         IOException failure = null;
         for (var entry : disks.entrySet()) {
             try {

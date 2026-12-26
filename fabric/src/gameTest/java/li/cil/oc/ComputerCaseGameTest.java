@@ -196,9 +196,9 @@ public class ComputerCaseGameTest {
 
     // These tests fast-forward game time. Wait for the worker instead of simulating server lag.
     private static void step(ComputerCaseEntity pc) {
-        pc.screen();
+        pc.awaitExecution();
         pc.tick();
-        pc.screen();
+        pc.awaitExecution();
     }
 
     private static void await(GameTestHelper test, ComputerCaseEntity pc, String expected, int ticks) {
@@ -416,6 +416,25 @@ public class ComputerCaseGameTest {
         step(restored);
         test.assertTrue(restored.uptime() == 1, "Could not start manually after damage");
         restored.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void guestShutdownInvalidatesCheckpointBeforeTheFollowingTick(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var player = near(test);
+        equip(menu(pc, player));
+        var terminal = terminal(test, POS.above(), player, 2);
+        keyboard(test, POS.above(2));
+        pc.toggle();
+        await(test, pc, "OpenOS", 500);
+        var registries = test.getLevel().registryAccess();
+        test.assertTrue(pc.saveWithFullMetadata(registries).contains("checkpoint"), "No running checkpoint");
+        command(terminal, player, "shutdown");
+        for (int i = 0; i < 200 && pc.state() != Machine.State.STOPPED; i++) step(pc);
+        test.assertTrue(pc.state() == Machine.State.STOPPED, "Guest did not stop");
+        test.assertFalse(pc.saveWithFullMetadata(registries).contains("checkpoint"), "Stale live checkpoint");
+        test.assertFalse(pc.powered(), "Guest shutdown still lit");
         test.succeed();
     }
 

@@ -79,6 +79,7 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
     void disconnect(CaseComputer computer) {
         if (session != computer) return;
         session.machine.awaitExecution();
+        if (session != computer) return;
         keyboards.values().forEach(key -> key.node().remove());
         keyboards.clear();
         panel.remove();
