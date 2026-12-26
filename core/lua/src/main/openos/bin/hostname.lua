@@ -3,19 +3,24 @@ local args, ops = shell.parse(...)
 local hostname = args[1]
 
 if hostname then
-  local file, reason = io.open("/etc/hostname", "w")
-  if not file then
-    io.stderr:write("failed to open for writing: ", reason, "\n")
+  local ok, reason = require("filesystem").internal.writeFile("/etc/hostname", function(file)
+    return file:write(hostname)
+  end)
+  if not ok then
+    io.stderr:write(reason, "\n")
     return 1
   end
-  file:write(hostname)
-  file:close()
   ops.update = true
 else
   local file = io.open("/etc/hostname")
   if file then
-    hostname = file:read("*l")
+    local reason
+    hostname, reason = file:read("*l")
     file:close()
+    if reason then
+      io.stderr:write(reason, "\n")
+      return 1
+    end
   end
 end
 

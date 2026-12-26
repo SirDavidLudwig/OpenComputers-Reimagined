@@ -138,6 +138,7 @@ local function writeFile(toPath, write)
   local output, reason = filesystem.open(path, "wb")
   if not output then return nil, reason end
   local ok, err = write(output)
+  if not ok and output.abort then output:abort() end
   local _, closeError = output:close()
   reason = not ok and (err or "failed to write") or closeError
   if not reason and replace then
@@ -349,36 +350,39 @@ function filesystem.rename(oldPath, newPath)
 end
 
 local isAutorunEnabled = nil
-local function saveConfig()
+local configPath = "/etc/filesystem.cfg"
+local function saveConfig(value)
   local root = filesystem.get("/")
   if root and not root.isReadOnly() then
-    local f = filesystem.open("/etc/filesystem.cfg", "w")
-    if f then
-      f:write("autorun="..tostring(isAutorunEnabled))
-      f:close()
-    end
+    return writeFile(configPath, function(f) return f:write("autorun="..tostring(value)) end)
   end
+  return true
 end
 
 function filesystem.isAutorunEnabled()
   if isAutorunEnabled == nil then
     local env = {}
-    local config = loadfile("/etc/filesystem.cfg", nil, env)
+    local config, reason = loadfile(configPath, nil, env)
     if config then
       pcall(config)
       isAutorunEnabled = not not env.autorun
+    elseif filesystem.exists(configPath) then
+      -- Refuse autorun until the user's preference can be read.
+      return false, reason
     else
       isAutorunEnabled = true
+      saveConfig(true)
     end
-    saveConfig()
   end
   return isAutorunEnabled
 end
 
 function filesystem.setAutorunEnabled(value)
   checkArg(1, value, "boolean")
+  local ok, reason = saveConfig(value)
+  if not ok then return nil, reason end
   isAutorunEnabled = value
-  saveConfig()
+  return true
 end
 
 -- luacheck: globals os

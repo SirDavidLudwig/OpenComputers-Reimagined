@@ -14,16 +14,13 @@ local function loadConfig()
 end
 
 local function saveConfig(conf)
-  local file, reason = io.open('/etc/rc.cfg', 'w')
-  if not file then
-    return nil, reason
-  end
-  for key, value in pairs(conf) do
-    file:write(tostring(key) .. " = " .. require("serialization").serialize(value) .. "\n")
-  end
-
-  file:close()
-  return true
+  return fs.internal.writeFile("/etc/rc.cfg", function(file)
+    for key, value in pairs(conf) do
+      local ok, reason = file:write(tostring(key) .. " = " .. require("serialization").serialize(value) .. "\n")
+      if not ok then return nil, reason end
+    end
+    return true
+  end)
 end
 
 local function load(name, args)

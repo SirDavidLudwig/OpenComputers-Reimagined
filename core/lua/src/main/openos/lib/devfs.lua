@@ -318,6 +318,10 @@ function api.proxy.read(h, ...)
   return checked_invoke(h, "read", ...)
 end
 
+function api.proxy.abort(h)
+  if h.abort then h:abort() end
+end
+
 function api.proxy.close(h, ...)
   return checked_invoke(h, "close", ...)
 end

@@ -633,4 +633,169 @@ class DiskFirmwareTest {
                 assert(step == 4 and contents() == "new original")
                 """.formatted(floppy.address(), stage));
     }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void autorunRemainsDisabledWhenItsSettingsCannotBeReadOrUpdated(boolean update) throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                local fs = require("filesystem")
+                assert(fs.mount("%s", "/etc"))
+                local path = "/etc/filesystem.cfg"
+                local file = assert(io.open(path, "w"))
+                assert(file:write("autorun=false -- custom"))
+                assert(file:close())
+                power(false)
+                if %s then denied(fs.setAutorunEnabled(true)) end
+                assert(not fs.isAutorunEnabled(), "autorun enabled after a denied operation")
+                power(true)
+                assert(not fs.isAutorunEnabled())
+                local input = assert(io.open(path))
+                assert(input:read("*a") == "autorun=false -- custom")
+                input:close()
+                assert(fs.setAutorunEnabled(true))
+                assert(fs.isAutorunEnabled())
+                input = assert(io.open(path))
+                assert(input:read("*a") == "autorun=true")
+                input:close()
+                """.formatted(floppy.address(), update));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void editorPowerLossNeitherReplacesConfigNorLeavesAnEmptyDefault(boolean existing) throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                local fs, term = require("filesystem"), require("term")
+                assert(fs.mount("%s", "/etc"))
+                local path, existing = "/etc/edit.cfg", %s
+                if existing then
+                  local file = assert(io.open(path, "w"))
+                  assert(file:write("keybinds={}"))
+                  assert(file:close())
+                end
+                term.isAvailable = function() return true end
+                term.clear = function() end
+                term.setCursorBlink = function() end
+                term.gpu = function() return {} end
+                term.getGlobalArea = function() error("config loaded", 0) end
+                local edit = assert(loadfile("/bin/edit.lua"))
+                local function loadConfig()
+                  local ok, reason = pcall(edit, "/tmp/new")
+                  assert(not ok and reason == "config loaded", reason)
+                end
+                power(false)
+                loadConfig()
+                assert(fs.exists(path) == existing)
+                power(true)
+                loadConfig()
+                local input = assert(io.open(path))
+                local contents = assert(input:read("*a"))
+                input:close()
+                if existing then assert(contents == "keybinds={}")
+                else assert(contents:find("keybinds=")) end
+                """.formatted(floppy.address(), existing));
+    }
+
+    @Test
+    void deviceStreamCannotCommitPartialFirmwareIfPowerReturnsDuringClose() throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                local fs = require("filesystem")
+                assert(fs.mount("%s", "/disk"))
+                local path = "/disk/bios"
+                local target = "/dev/components/by-address/" .. component.eeprom.address .. "/contents"
+                local old = component.eeprom.get()
+                local file = assert(fs.open(path, "wb"))
+                local bios = string.rep("x", 1100)
+                assert(file:write(bios))
+                file:close()
+                local disk = fs.get(path)
+                local read, count = disk.read, 0
+                disk.read = function(...)
+                  count = count + 1
+                  if count == 2 then power(false) end
+                  local bytes, reason = read(...)
+                  if count == 2 then power(true) end
+                  return bytes, reason
+                end
+                denied(fs.rename(path, target))
+                assert(count == 2 and fs.exists(path))
+                assert(component.eeprom.get() == old, "partial firmware committed")
+                assert(fs.copy(path, target))
+                assert(component.eeprom.get() == bios)
+                """.formatted(floppy.address()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"hostname", "rc", "labels"})
+    void settingsCommandsKeepTheirOldFilesOnDeniedWrites(String command) throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                local fs = require("filesystem")
+                assert(fs.mount("%s", "/etc"))
+                local command = "%s"
+                local path = "/etc/" .. (command == "rc" and "rc.cfg" or command)
+                local old = command == "rc" and "enabled = {}" or "original"
+                local file = assert(io.open(path, "w"))
+                assert(file:write(old))
+                assert(file:close())
+                local disk = fs.get(path)
+                local write = disk.write
+                local message
+                io.stderr = {write = function(_, first, reason) message = first .. (reason or "") end}
+                local function invoke()
+                  if command == "labels" then
+                    return dofile("/lib/core/device_labeling.lua").saveRule({{label="new"}},path)
+                  end
+                  return assert(loadfile("/bin/"..command..".lua"))("new", "enable")
+                end
+                require("rc").loaded.new = {}
+                disk.write = function(...) power(false) return write(...) end
+                local code, reason = invoke()
+                power(true)
+                disk.write = write
+                local function contents()
+                  local input = assert(io.open(path))
+                  local data = input:read("*a")
+                  input:close()
+                  return data
+                end
+                assert(contents() == old, "settings lost")
+                if command == "labels" then denied(code, reason)
+                else assert(code == 1 and message:find("not enough energy"), message) end
+                invoke()
+                assert(contents():find("new"))
+                """.formatted(floppy.address(), command));
+    }
+
+    @Test
+    void failedSettingsReadsPreserveTheLastKnownHostnameAndDeviceLabels() throws Exception {
+        var floppy = new FloppyDisk(BlockDevice.wrap(ByteBuffer.allocate(FloppyDisk.CAPACITY)));
+        attach(floppy.address(), new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()));
+        checkOpenOS("""
+                local fs = require("filesystem")
+                assert(fs.mount("%s", "/etc"))
+                local labels = dofile("/lib/core/device_labeling.lua")
+                local device = {address = "example", label = "saved"}
+                labels.saveRule({device}, "/etc/labels.lua")
+                labels.loadRules("/etc")
+                assert(labels.getDeviceLabel(device) == "saved")
+                local hostname = assert(loadfile("/bin/hostname.lua"))
+                hostname("saved")
+                assert(os.getenv("HOSTNAME") == "saved")
+                local message
+                io.stderr = {write = function(_, text) message = text end}
+                power(false)
+                assert(hostname("--update") == 1 and message:find("not enough energy"))
+                assert(os.getenv("HOSTNAME") == "saved")
+                local ok, reason = pcall(labels.loadRules, "/etc")
+                assert(not ok and reason:find("not enough energy"), tostring(reason))
+                assert(labels.getDeviceLabel(device) == "saved")
+                """.formatted(floppy.address()));
+    }
 }

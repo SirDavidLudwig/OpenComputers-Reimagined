@@ -15,21 +15,21 @@ end
 function lib.loadRules(root_dir)
   checkArg(1, root_dir, "string", "nil")
   root_dir = (root_dir or rules_path)
-  lib.rules = {}
-  lib.rules[fs_key(root_dir, auto_rules)] = {}
+  local rules = {[fs_key(root_dir, auto_rules)] = {}}
 
   for file in fs.list(root_dir) do
     if file:match("%.lua$") then
       local path = fs_key(root_dir, file)
       local file_handle = io.open(path)
       if file_handle then
-        local load_rule = load("return {" .. file_handle:read("*a") .. "}")
+        local data, reason = file_handle:read("*a")
         file_handle:close()
+        local load_rule = load("return {" .. assert(data, reason) .. "}")
         if load_rule then
           local ok, rule = pcall(load_rule)
           if ok and type(rule) == "table" then
             local irule = {}
-            lib.rules[path] = irule
+            rules[path] = irule
             for _,v in ipairs(rule) do
               if type(v) == "table" then
                 table.insert(irule, v)
@@ -41,17 +41,19 @@ function lib.loadRules(root_dir)
       end
     end
   end
+  lib.rules = rules
 end
 
 function lib.saveRule(rule_set, path)
   checkArg(1, rule_set, "table")
   checkArg(2, path, "string")
-  local file = io.open(path, "w")
-  if not file then return end -- fs may be read only, totally fine, this just won't persist
-  for index, irule in ipairs(rule_set) do
-    file:write(require("serialization").serialize(irule), ",\n")
-  end
-  file:close()
+  return fs.internal.writeFile(path, function(file)
+    for _, irule in ipairs(rule_set) do
+      local ok, reason = file:write(require("serialization").serialize(irule) .. ",\n")
+      if not ok then return nil, reason end
+    end
+    return true
+  end)
 end
 
 function lib.saveRules(rules)

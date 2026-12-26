@@ -64,18 +64,16 @@ local function loadConfig()
     uncut = {{"control", "u"}}
   }
   -- Generate config file if it didn't exist.
-  if not config then
+  if not config and not fs.exists("/etc/edit.cfg") then
     local root = fs.get("/")
     if root and not root.isReadOnly() then
       fs.makeDirectory("/etc")
-      local f = io.open("/etc/edit.cfg", "w")
-      if f then
-        local serialization = require("serialization")
-        for k, v in pairs(env) do
-          f:write(k.."="..tostring(serialization.serialize(v, math.huge)).."\n")
-        end
-        f:close()
+      local serialization = require("serialization")
+      local lines = {}
+      for k, v in pairs(env) do
+        lines[#lines + 1] = k.."="..tostring(serialization.serialize(v, math.huge)).."\n"
       end
+      fs.internal.writeFile("/etc/edit.cfg", function(f) return f:write(table.concat(lines)) end)
     end
   end
   return env
