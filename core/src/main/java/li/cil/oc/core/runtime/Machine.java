@@ -217,7 +217,7 @@ public final class Machine implements CallContext, AutoCloseable {
         var budget = context.budget();
         if (powerLost) throw new IllegalStateException("not enough energy");
         var alarm = new CompletableFuture<Void>();
-        var interrupt = alarm.orTimeout(5, TimeUnit.SECONDS).exceptionally(timeout -> {
+        var interrupt = alarm.orTimeout(ExecutionBudget.WORKER_TIMEOUT_SECONDS, TimeUnit.SECONDS).exceptionally(timeout -> {
             budget.abort();
             thread.interrupt();
             return null;
@@ -229,7 +229,7 @@ public final class Machine implements CallContext, AutoCloseable {
                 // Never deliver a late interrupt to the next machine on this worker.
                 interrupt.join();
                 Thread.interrupted();
-                throw new TimeoutException("Computer worker exceeded 5 seconds");
+                throw new TimeoutException("Computer worker exceeded " + ExecutionBudget.WORKER_TIMEOUT_SECONDS + " seconds");
             }
         }
     }

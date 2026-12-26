@@ -2,7 +2,11 @@ package li.cil.oc.core.lua;
 
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
+
+import static li.cil.oc.core.runtime.ExecutionBudget.WORKER_TIMEOUT_SECONDS;
 
 /**
  * Lua 5.3 cannot yield through a debug hook. Park the native stack at the hook instead.
@@ -11,33 +15,49 @@ import java.util.function.Supplier;
 final class NativeSlices implements AutoCloseable {
     private final Semaphore cpu = new Semaphore(0);
     private final Semaphore owner = new Semaphore(0);
-    private final Thread worker;
+    private final FutureTask<Void> worker;
     private FutureTask<?> request;
     private Throwable failure;
     private boolean paused;
-    private boolean closing;
+    private volatile boolean closing, abandoned;
+    private Runnable dispose;
 
     NativeSlices(Runnable resume) {
-        worker = Thread.ofPlatform().daemon().name("OpenComputers Lua").start(() -> {
-            try {
-                while (!closing) {
-                    cpu.acquireUninterruptibly();
-                    if (closing) break;
-                    resume.run();
-                    owner.release();
-                }
-            } catch (Throwable error) {
-                failure = error;
+        worker = new FutureTask<>(() -> {
+            while (!closing) {
+                cpu.acquireUninterruptibly();
+                if (closing) break;
+                try { resume.run(); }
+                catch (Throwable error) { failure = error; }
                 owner.release();
             }
+            // This is the only thread that can know the native stack has unwound.
+            if (dispose != null) dispose.run();
+            return null;
         });
+        Thread.ofPlatform().daemon().name("OpenComputers Lua").start(worker);
+    }
+
+    boolean stopped() { return closing || abandoned; }
+
+    void checkRunning() {
+        if (stopped()) throw new IllegalStateException("Native Lua worker stopped");
     }
 
     /** Run until the Lua resume returns or its instruction budget expires. */
     void advance() {
+        checkRunning();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WORKER_TIMEOUT_SECONDS);
         do {
             cpu.release();
-            owner.acquireUninterruptibly();
+            try {
+                if (!owner.tryAcquire(deadline - System.nanoTime(), TimeUnit.NANOSECONDS))
+                    throw new TimeoutException("Native Lua worker timed out");
+            } catch (InterruptedException | TimeoutException timeout) {
+                abandoned = true;
+                if (timeout instanceof InterruptedException) Thread.currentThread().interrupt();
+                throw new IllegalStateException("Native Lua worker did not return", timeout);
+            }
             if (failure != null) throw new IllegalStateException("Native Lua worker failed", failure);
             if (request == null) return;
             request.run();
@@ -48,20 +68,21 @@ final class NativeSlices implements AutoCloseable {
     boolean paused() { return paused; }
 
     boolean pause() {
-        if (closing) return false;
+        if (stopped()) return false;
         paused = true;
         owner.release();
         cpu.acquireUninterruptibly();
         paused = false;
-        return !closing;
+        return !stopped();
     }
 
     <T> T onOwner(Supplier<T> action) {
-        if (closing) throw new IllegalStateException("Machine stopping");
+        checkRunning();
         var call = new FutureTask<>(action::get);
         request = call;
         owner.release();
         cpu.acquireUninterruptibly();
+        checkRunning();
         if (call.state() == java.util.concurrent.Future.State.FAILED) {
             var cause = call.exceptionNow();
             if (cause instanceof RuntimeException error) throw error;
@@ -70,14 +91,20 @@ final class NativeSlices implements AutoCloseable {
         return call.resultNow();
     }
 
-    @Override public void close() {
+    @Override public void close() { shutdown(null); }
+
+    void shutdown(Runnable dispose) {
+        if (closing) return;
+        this.dispose = dispose;
         closing = true;
         cpu.release();
-        boolean interrupted = false;
-        while (worker.isAlive()) {
-            try { worker.join(); }
-            catch (InterruptedException e) { interrupted = true; }
+        if (abandoned) return;
+        try {
+            worker.get(WORKER_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException | TimeoutException failure) {
+            throw new IllegalStateException("Native Lua shutdown failed", failure);
         }
-        if (interrupted) Thread.currentThread().interrupt();
     }
 }

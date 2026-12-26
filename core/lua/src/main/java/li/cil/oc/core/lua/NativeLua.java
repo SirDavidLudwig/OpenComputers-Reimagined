@@ -108,6 +108,7 @@ final class NativeLua implements Architecture {
     private static final int FORMAT = 0x45525301;
 
     @Override public byte[] snapshot() throws IOException {
+        if (runner != null && runner.stopped()) throw new IOException("Native Lua worker stopped");
         // Eris requires a Lua yield, not a suspended Java hook. Finish only to the next
         // request and carry its remaining cost forward before allowing host effects.
         if (runner != null && runner.paused()) {
@@ -115,6 +116,8 @@ final class NativeLua implements Architecture {
             try {
                 runner.advance();
                 resultPending = true;
+            } catch (IllegalStateException failure) {
+                throw new IOException("Native Lua checkpoint failed", failure);
             } finally {
                 checkpointing = false;
             }
@@ -174,7 +177,13 @@ final class NativeLua implements Architecture {
     double cpuTime() { return budget.cpuTime(); }
 
     private int host(LuaState state) {
-        Object result = switch (state.toString(1)) {
+        String operation = state.toString(1);
+        if (runner != null && runner.stopped()) {
+            if (!"count".equals(operation)) throw new IllegalStateException("Native Lua worker stopped");
+            state.pushInteger(2);
+            return 1;
+        }
+        Object result = switch (operation) {
             case "count" -> {
                 var status = budget.charge(250);
                 if (!checkpointing && budget.takeSlice() && !runner.pause()) yield 2;
@@ -321,6 +330,7 @@ final class NativeLua implements Architecture {
     }
 
     @Override public ExecutionResult resume() {
+        if (runner != null) runner.checkRunning();
         if (lua == null) return (ExecutionResult.HostCall) this::boot;
         boolean run = !resultPending;
         while (true) {
@@ -383,7 +393,8 @@ final class NativeLua implements Architecture {
     }
 
     @Override public void close() {
-        releaseWorker();
-        if (lua != null) lua.close();
+        if (lua == null) return;
+        if (runner == null) runner = new NativeSlices(this::runLua);
+        runner.shutdown(lua::close);
     }
 }

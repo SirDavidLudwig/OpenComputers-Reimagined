@@ -4,6 +4,7 @@ import li.cil.oc.core.ComputerConfig;
 
 /** One virtual CPU shared by every thread and coroutine in an architecture. */
 public final class ExecutionBudget {
+    public static final int WORKER_TIMEOUT_SECONDS = 5;
     public enum Watchdog { OK, TIMEOUT, ABORT }
 
     private final int slice;
