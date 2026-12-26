@@ -20,7 +20,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Map.entry;
 
 /** Guest filesystem callbacks for memory media and OCF1 volumes. Mounted files stay on the block device. */
-public final class MemoryFileSystem {
+public final class MemoryFileSystem implements Callback.DirectCost {
     private static final int ENTRY_COST = 512;
     private static final int MAX_PATH = 1024;
     private static final int MAX_HANDLES = 16;
@@ -53,10 +53,12 @@ public final class MemoryFileSystem {
             entry("open", direct(4, "Open r, w or a", (d,c,a) -> d.open(c, path(a, 0),
                     a.isDefined(1) ? a.checkString(1) : "r"))),
             entry("close", direct("Release descriptor", (d,c,a) -> d.close(c, a.checkInteger(0)))),
-            entry("read", direct(15, "Read bytes", (d,c,a) -> d.read(d.handle(c,a), a.checkInteger(1)))),
-            entry("write", new Callback<>("Write bytes", (d,c,a) -> d.write(d.handle(c,a), a.checkByteArray(1)))),
+            entry("read", direct(15, "Read bytes", (d,c,a) -> d.read(c, d.handle(c,a), a.checkInteger(1)))),
+            entry("write", new Callback<MemoryFileSystem>("Write bytes", 0, Callback.Access.METHOD,
+                    (d,c,a) -> d.write(c, d.handle(c,a), a.checkByteArray(1)),
+                    d -> d.drive == null ? 0 : d.drive.performance().fileWrites())),
             entry("seek", direct("Seek set, cur or end", (d,c,a) ->
-                    d.seek(d.handle(c,a), a.checkString(1), a.checkInteger(2))))
+                    d.seek(c, d.handle(c,a), a.checkString(1), a.checkInteger(2))))
     ));
 
     private static Callback<MemoryFileSystem> direct(String doc, Callback.Handler<MemoryFileSystem> handler) {
@@ -110,6 +112,8 @@ public final class MemoryFileSystem {
     private int nextId;
     private int used;
     private VolumeStorage volume;
+    private Drive drive;
+    private int firstSector;
     private UUID volumeId;
     private boolean dirty;
 
@@ -268,7 +272,40 @@ public final class MemoryFileSystem {
         return result(true);
     }
 
-    private Object[] seek(Handle h, String whence, int offset) {
+    void attach(Drive drive, int first) {
+        this.drive = drive;
+        firstSector = first - 1;
+    }
+
+    @Override
+    public double directCost(String method, Arguments args, double standard) {
+        if (drive == null) return standard;
+        return switch (method) {
+            case "read" -> standard + transferCost(Math.clamp(args.checkInteger(1), 0, MAX_READ), false);
+            case "write" -> transferCost(args.checkByteArray(1).length, true);
+            case "seek" -> 1.0 / drive.performance().fileReads();
+            default -> standard;
+        };
+    }
+
+    // A file call covers at most one 2 KiB chunk per charge, subject to the underlying sector rate.
+    private double transferCost(int bytes, boolean writing) {
+        var speed = drive.performance();
+        int chunks = Math.max(1, Math.ceilDiv(bytes, MAX_READ));
+        int sectors = Math.ceilDiv(bytes, Drive.SECTOR);
+        return Math.max((double) chunks / (writing ? speed.fileWrites() : speed.fileReads()),
+                (double) sectors / (writing ? speed.sectorWrites() : speed.sectorReads()));
+    }
+
+    private void transferred(CallContext caller, File file, int start, int bytes, boolean writing) {
+        if (drive == null) return;
+        // Deferred calls run outside the direct budget. Large writes still occupy the caller.
+        int ticks = (int) Math.ceil(transferCost(bytes, writing)) - 1;
+        drive.complete(caller, firstSector + file.blocks.sector(start),
+                firstSector + file.blocks.sector(start + bytes - 1), ticks);
+    }
+
+    private Object[] seek(CallContext caller, Handle h, String whence, int offset) {
         if (h == null) return error("bad file descriptor");
         long base = switch (whence) {
             case "set" -> 0;
@@ -278,20 +315,25 @@ public final class MemoryFileSystem {
         };
         long next = base + offset;
         if (next < 0 || next > Integer.MAX_VALUE) return error("invalid offset");
+        if (drive != null && next < h.file.length()) {
+            int sector = firstSector + h.file.blocks.sector((int) next);
+            drive.complete(caller, sector, sector, 0);
+        }
         return result(h.position = (int) next);
     }
 
-    private Object[] read(Handle h, int count) {
+    private Object[] read(CallContext caller, Handle h, int count) {
         if (h == null || h.mode != 'r') return error("bad file descriptor");
         if (count < 0) throw new IllegalArgumentException("negative count");
         int n = Math.min(Math.min(MAX_READ, count), h.file.length() - h.position);
         if (n <= 0) return result(null);
         byte[] bytes = h.file.read(h.position, n);
+        transferred(caller, h.file, h.position, n, false);
         h.position += n;
         return result(bytes);
     }
 
-    private Object[] write(Handle h, byte[] bytes) {
+    private Object[] write(CallContext caller, Handle h, byte[] bytes) {
         if (h == null || h.mode == 'r') return error("bad file descriptor");
         if (bytes.length == 0) return result(true);
         var file = h.file;
@@ -306,6 +348,7 @@ public final class MemoryFileSystem {
             System.arraycopy(bytes, 0, file.data, start, bytes.length);
         }
         used += allocated(file.length()) - previous;
+        transferred(caller, file, start, bytes.length, true);
         h.position = (int) end;
         return result(true);
     }

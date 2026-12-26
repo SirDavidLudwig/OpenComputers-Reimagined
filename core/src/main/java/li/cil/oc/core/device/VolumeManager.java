@@ -58,6 +58,7 @@ public final class VolumeManager implements AutoCloseable {
             var fs = format ? MemoryFileSystem.format(range, args.isDefined(2) ? args.checkString(2) : null,
                     args.isDefined(3) && args.checkBoolean(3)) : MemoryFileSystem.mount(range);
             fs.flush();
+            fs.attach(drive, start);
             var node = network.addNode(fs.volumeId(), NEIGHBORS);
             node.attach(new Component<>(VOLUME, fs), NEIGHBORS);
             drive.claim(start, count, fs::flush);

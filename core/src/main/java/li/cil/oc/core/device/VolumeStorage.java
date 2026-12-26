@@ -66,6 +66,7 @@ final class VolumeStorage {
         }
 
         int length() { return length; }
+        int sector(int position) { return blocks.get(position / SECTOR).slot; }
 
         void truncate() {
             releaseFrom(0);

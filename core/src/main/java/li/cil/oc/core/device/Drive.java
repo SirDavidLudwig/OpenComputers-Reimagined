@@ -99,11 +99,16 @@ public final class Drive {
         head = position;
     }
 
+    DrivePerformance performance() { return performance; }
+
     private void complete(CallContext caller, int sector) {
-        int next = sector % tracks;
-        long ticks = performance.accessTicks();
-        if (Math.abs(next - head) > 128) ticks += performance.seekTicks();
-        head = next;
+        complete(caller, sector, sector, 0);
+    }
+
+    void complete(CallContext caller, int first, int last, int transferTicks) {
+        long ticks = (long) performance.accessTicks() + transferTicks;
+        if (Math.abs(first % tracks - head) > 128) ticks += performance.seekTicks();
+        head = last % tracks;
         if (ticks > 0) caller.pause((int) Math.min(Integer.MAX_VALUE, ticks));
     }
 
