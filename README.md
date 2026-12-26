@@ -37,7 +37,7 @@ Use JDK 25 or newer. On Windows, use `gradlew.bat`.
 
 Both consoles start with **Unlimited power** and a full 500-unit reserve. Open **Hardware → Power supply**, clear **Unlimited power** and choose **Apply power** to enable metering. Leave **Supply per tick** at 1 for normal use or set it to 0 to run on battery. Capacity must be positive. Both settings accept up to six decimal places and a maximum of 1,000,000.
 
-The reserve charges even while the computer is off. Increasing capacity or switching modes keeps the existing charge. Reducing capacity discards any excess. If the CPU runs out, wait for the reserve to recharge and select **Power on**. A fresh boot can need 50 units just to record a new boot disk.
+The reserve charges even while the computer is off. Increasing capacity or switching modes keeps the existing charge. Reducing capacity discards any excess. If the CPU runs out, wait for the reserve to recharge and select **Power on**. Starting a computer requires 5 units in reserve. Recording a new boot disk also needs 50 units.
 
 At the OpenOS Lua prompt, enter `=computer.energy(), computer.maxEnergy()`. Unlimited power reports `math.huge` for available energy and leaves the stored balance unchanged. Settings and charge survive host restarts. Older saves start in unlimited mode. Reboot a resumed old session to pick up the new Lua functions. Existing installations keep their own OpenOS files.
 
@@ -213,17 +213,21 @@ Use `try (var machine = runtime.createMachine("clock", computerId))` for a compu
 
 Every managed machine owns an [EnergyBuffer](core/src/main/java/li/cil/oc/core/runtime/EnergyBuffer.java). To start with a finite reserve, call `machine.power().configure(500, 500, false)` once before boot. On the host thread, call `machine.power().charge(offered)` before each tick, including while stopped. It returns the amount accepted. Live snapshots include the buffer. Hosts can use `EnergyBuffer.write` and `EnergyBuffer.read` for cold saves. The Minecraft case still runs with unlimited power.
 
+The core uses OpenComputers 1.16.5 default rates. Every 10 simulation ticks it samples CPU state and screen illumination. At 20 ticks per second, a continuously active computer uses 10 units per second at every CPU tier. A sleeping computer uses 1. A wake-up on the sample tick costs the active rate, and a device pause costs no CPU energy. A deferred call itself counts as active work.
+
 | Load | Energy units |
 | --- | --- |
-| CPU | 0.5 per active tick, including wake and device waits, or 0.05 per sleeping tick |
-| Screen | Up to 0.05, 0.125 or 0.5 per tick by tier, proportional to the lit fraction of the viewport |
-| GPU | Per 800 cells on screen, 2 for `set`, 1 for `fill`, 0.1 for clearing, 0.25 for `copy` and 0.25 / 15 for `bitblt` |
-| HDD and floppy | 0.1 per KiB read and 0.25 per KiB written, including zero-filled gaps |
+| CPU | 5 per active sample or 0.5 per sleeping sample |
+| Screen | Up to 0.5, 1.25 or 5 per sample by tier, proportional to the lit fraction of the viewport |
+| GPU | Per 800 requested cells before clipping, 2 for `set`, 1 for `fill`, 0.1 for clearing, 0.25 for `copy` and 0.25 / 15 for `bitblt` |
+| Managed filesystems, including floppies and `/tmp` | 0.1 per KiB returned by reads and 0.25 per KiB supplied to writes |
 | EEPROM | 50 per firmware or boot data write |
 
-The core bills the calling computer. RAM disks, filesystem metadata and writes to off-screen VRAM are free. Each shared screen draws once from the lowest-address running computer able to pay for its CPU tick. Hosts sharing screens should expose the same world tick to all their machines in a frame. A screen that lacks power goes dark and keeps its contents.
+File transfers are billed per byte. Seek gaps affect transfer time only. Raw byte and sector operations retain their call budgets and seek delays without a separate energy charge. Filesystem metadata and writes to off-screen VRAM are free.
 
-Devices call `caller.consumeEnergy(amount)` before committing a change. A denied operation returns `nil, "not enough energy"` to Lua. If the CPU cannot pay for a tick, the machine halts and releases its resources. Engines only expose the readings from their execution context.
+`machine.tick()` advances a local simulation clock that survives reboots and live saves. For a shared world, call `machine.tick(gameTick)` once per machine with the same game tick. Each screen draws once from the lowest-address running computer able to pay for its CPU sample. Switching a screen on immediately draws up to one fully lit sample. A screen that lacks power goes dark and keeps its contents.
+
+Devices call `caller.consumeEnergy(amount)` before committing a change. A denied operation returns `nil, "not enough energy"` to Lua. If the CPU cannot pay at a sample boundary, the machine halts and releases its resources. Engines only expose the readings from their execution context.
 
 ### Machine limits
 
@@ -323,7 +327,7 @@ Each card accepts 16 open ports in the range 1–65535. Use `open`, `close`, `is
 
 Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a factory such as `() -> new MemoryFileSystem(1024 * 1024)`. Create one component per physical device and keep it attached across reboots.
 
-- The EEPROM holds 4096 firmware bytes and 256 data bytes. `makeReadonly` checks the legacy CRC32 and permanently locks firmware and label. Boot data stays writable. Programming costs energy and uses the normal host call delay.
+- The EEPROM holds 4096 firmware bytes and 256 data bytes. `makeReadonly` checks the legacy CRC32 and permanently locks firmware and label. Boot data stays writable. Successful programming pauses the caller for 40 ticks for firmware or 20 ticks for boot data.
 - The in-memory disk charges 512 bytes per file or directory plus file contents. It uses slash paths, 16 numeric handles per caller and reads of up to 2048 bytes. Directory listings are sorted, with a trailing slash on directories. Removing a tree with open handles or replacing a destination by rename is refused. Machines release handles on shutdown. Raw callers must close them explicitly.
 - Use `chip.snapshot()` and `disk.snapshot()` on the host thread. Store the images atomically in host storage by device ID, separately from architecture snapshots. Cold boot with `Eeprom.restore(bytes)` and `MemoryFileSystem.restore(capacity, bytes)`. For live resumes also use `disk.writeHandles` and `disk.readHandles` with the owning machine. A damaged, incompatible or oversized image throws `IOException`. Keep the previous image on failure. The CRC detects accidental corruption only.
 

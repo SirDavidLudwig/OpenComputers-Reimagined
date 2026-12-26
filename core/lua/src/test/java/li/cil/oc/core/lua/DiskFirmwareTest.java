@@ -132,16 +132,17 @@ class DiskFirmwareTest {
     }
 
     private void expectBoot(String expected) throws Exception {
-        for (int i = 0; machine.state() == Machine.State.RUNNING && i < 200; i++) machine.tick();
+        for (int i = 0; running() && i < 200; i++) machine.tick();
         assertEquals(Machine.State.STOPPED, machine.state(), () -> String.valueOf(machine.lastError()));
         assertEquals(expected, new String((byte[]) chip.invoke("getData", machine)[0], UTF_8));
     }
 
+    private boolean running() {
+        return machine.state() == Machine.State.RUNNING || machine.state() == Machine.State.SLEEPING;
+    }
+
     private void runUntilHalted() {
-        for (int i = 0; i < 500; i++) {
-            if (machine.state() != Machine.State.RUNNING && machine.state() != Machine.State.SLEEPING) break;
-            machine.tick();
-        }
+        for (int i = 0; running() && i < 500; i++) machine.tick();
     }
 
     @ParameterizedTest
@@ -433,9 +434,9 @@ class DiskFirmwareTest {
         var fallback = new UUID(0, 1);
         attach(fallback, new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(2048)));
         writeInit(fallback, "error('ignored mounted volume')");
-        for (int i = 0; i < 100 && machine.state() == Machine.State.RUNNING; i++) {
+        for (int i = 0; i < 100 && running(); i++) {
             machine.tick();
-            if (machine.state() != Machine.State.RUNNING) break;
+            if (!running()) break;
             var image = machine.snapshot();
             var handles = new ByteArrayOutputStream();
             disk.storage.device().writeHandles(machine, new DataOutputStream(handles));

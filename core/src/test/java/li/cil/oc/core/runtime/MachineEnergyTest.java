@@ -2,6 +2,7 @@ package li.cil.oc.core.runtime;
 
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.network.Visibility;
 import li.cil.oc.core.runtime.ExecutionResult.HostCall;
 import li.cil.oc.core.runtime.ExecutionResult.Sleep;
@@ -298,6 +299,27 @@ class MachineEnergyTest {
             pc.tick(119);
             assertEquals(20, pc.energy());
             pc.tick(120);
+            assertEquals(15, pc.energy());
+        }
+    }
+
+    @Test
+    void eepromProgrammingPaysOnlyTheWriteCostDuringItsPause() throws Exception {
+        var runtime = runtime(ctx -> () -> new Sleep(0));
+        try (var pc = runtime.createMachine("test", id)) {
+            var eeprom = runtime.network().addNode(Visibility.NETWORK);
+            eeprom.attach(new Component<>(Eeprom.TYPE, new Eeprom()), Visibility.NEIGHBORS);
+            pc.node().connect(eeprom);
+            pc.power().configure(120, 120, false);
+            assertTrue(pc.start());
+            pc.node().invoke(eeprom.address(), "set", "program");
+            assertEquals(70, pc.energy());
+            advance(pc, 40);
+            assertEquals(70, pc.energy());
+            pc.node().invoke(eeprom.address(), "setData", "disk");
+            advance(pc, 20);
+            assertEquals(20, pc.energy());
+            advance(pc, 10);
             assertEquals(15, pc.energy());
         }
     }

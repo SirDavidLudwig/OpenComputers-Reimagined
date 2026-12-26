@@ -130,7 +130,8 @@ class LuaArchitectureTest {
                 assert(n == 50000)
                 chip.setData(chip.getData().."b")
                 """);
-        for (int i=0; i<60 && machine.state() != STOPPED; i++) {
+        // Both setData calls include twenty ticks of EEPROM programming.
+        for (int i = 0; i < 60 + 2 * 20 && machine.state() != STOPPED; i++) {
             var image = machine.snapshot();
             machine.stop();
             machine.restore(image);

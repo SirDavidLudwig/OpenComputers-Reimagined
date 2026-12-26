@@ -51,12 +51,15 @@ class EepromTest {
         var power = new EnergyBuffer();
         power.configure(100, 100, false);
         var caller = new CallContext() {
+            int paused;
+            public void pause(int ticks) { paused += ticks; }
             public boolean signal(String name, Object... args) { return false; }
             public boolean consumeEnergy(double amount) { return power.consume(amount); }
         };
         assertThrows(IllegalArgumentException.class, () -> chip.invoke("setData", caller, new byte[257]));
         chip.invoke("set", caller, "bios");
         assertEquals(50, power.stored());
+        assertEquals(40, caller.paused);
         var before = chip.device().snapshot();
         assertTrue(power.consume(1));
         for (var method : new String[]{"set", "setData"}) {
@@ -68,7 +71,9 @@ class EepromTest {
         chip.invoke("makeReadonly", caller, call("getChecksum")[0]);
         assertEquals("storage is readonly", chip.invoke("set", caller, "another")[1]);
         assertEquals(50, power.stored());
+        assertEquals(40, caller.paused);
         chip.invoke("setData", caller, "disk");
+        assertEquals(60, caller.paused);
         assertArrayEquals(new byte[]{'d','i','s','k'}, (byte[]) call("getData")[0]);
         assertEquals(0, power.stored());
     }

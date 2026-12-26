@@ -20,6 +20,7 @@ public final class Eeprom {
                 var code = bytes(a, SIZE);
                 if (!c.consumeEnergy(WRITE_COST)) return new Object[]{null, "not enough energy"};
                 d.code = code;
+                c.pause(40);
                 return null;
             }),
             "getSize", new Callback<>("Firmware capacity", (d,c,a) -> new Object[]{SIZE}),
@@ -28,6 +29,7 @@ public final class Eeprom {
                 var data = bytes(a, DATA_SIZE);
                 if (!c.consumeEnergy(WRITE_COST)) return new Object[]{null, "not enough energy"};
                 d.data = data;
+                c.pause(20);
                 return null;
             }),
             "getDataSize", new Callback<>("Boot data capacity", (d,c,a) -> new Object[]{DATA_SIZE}),
