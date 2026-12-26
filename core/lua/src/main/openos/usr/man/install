@@ -2,9 +2,19 @@ NAME
   install - installs files from a source filesystem to a target filesystem
 
 SYNOPSIS
+  install [INDEX]
   install [name] [OPTIONS]...
 
 DESCRIPTION
+  Boot the OpenOS floppy and run install with a blank hard drive. The installer checks the whole drive for data, creates one partition, formats it and copies OpenOS. Files on other mounts such as /tmp are excluded.
+
+  To use an existing partition, run fdisk to find its number, then run install INDEX. Use index 0 for a whole drive without a partition table. The selected area must be blank or contain an empty OCF1 filesystem. Other partitions are left alone.
+
+  A successful installation selects the new filesystem as the boot device. Run reboot to start the installed copy.
+
+MOUNTED FILESYSTEMS
+  With a name, options or no storage controller, install uses the mounted filesystem workflow below.
+
   install builds a list of candidate source and target mounted filesystems. If there are multiple candidates, the user is prompted for selections. By default, install copies all files from the source filesystem's root to the target filesystem's root path. The source filesystem can define label, boot, and reboot behavior via .prop and a fully custom install experience via .install which supercedes install running cp from source to target filesystems. Developers creating their own .install files for devices should respect environment variables set by install as per options it is given, such as the root path. This manual page details those environment variables.
 
 OPTIONS
@@ -101,7 +111,10 @@ The following can override settings defined in .prop in the source filesystem.
 
 EXAMPLES
   install
-    Searches all non rootfs filesystems to install from, and all non tmpfs filesystems to install to. Prompts the user for a selection, and copies. If .prop is defined in source, sets label and will prompt for reboot when completed.
+    Install OpenOS on a blank hard drive.
+
+  install 2
+    Install OpenOS on empty partition 2.
 
   install openos
     Searches candidates source filesystems that have .prop's that define label="OpenOS" and prompts the user to confirm install to candidate target filesystems.

@@ -1,4 +1,118 @@
 local computer = require("computer")
+local component = require("component")
+
+local function installDisk(index)
+  local partition = require("partition")
+  local disk = assert(partition.read())
+  local storage = disk.storage
+  local mounted = storage.volumes()
+  local sector = disk.drive.getSectorSize()
+  local entry
+  if index then
+    entry = assert(partition.range(disk, index))
+  else
+    assert(disk.kind == "blank" and #mounted == 0, "drive is not blank, specify an empty partition with install INDEX")
+    entry = {start = 2, count = disk.sectors - 1}
+  end
+
+  -- Walk the boot component directly so /tmp, /dev and other mounts are never copied.
+  local source = require("filesystem").get("/")
+  assert(source.size("/init.lua") > 0, "missing init.lua")
+  local entries, required = {}, 1
+  local function scan(path)
+    for _, name in ipairs(assert(source.list(path))) do
+      local file = path .. name
+      local directory = file:sub(-1) == "/"
+      required = required + math.ceil((#file + (directory and 5 or 6)) / sector)
+      if file ~= "/init.lua" then entries[#entries + 1] = file end
+      if directory then
+        scan(file)
+      else
+        required = required + math.ceil(source.size(file) / sector)
+      end
+    end
+  end
+  scan("/")
+  assert(required <= entry.count, "target is too small for OpenOS")
+
+  if not index then
+    print("Checking for existing data...")
+    local zero = string.rep("\0", sector)
+    for i = 2, disk.sectors do
+      assert(disk.drive.readSector(i) == zero, "drive is not blank")
+    end
+    assert(partition.init(disk))
+    assert(partition.add(disk, entry.count))
+  end
+
+  local address
+  for _, volume in ipairs(mounted) do
+    if volume.start == entry.start and volume.count == entry.count then address = volume.address end
+  end
+  if not address then
+    if disk.drive.readSector(entry.start):sub(1, 4) == "OCF1" then
+      address = assert(storage.mount(entry.start, entry.count))
+    else
+      -- Native formatting verifies the entire range and refuses to erase existing bytes.
+      address = assert(storage.format(entry.start, entry.count, "OpenOS"))
+    end
+  end
+  local target = assert(component.proxy(address))
+  assert(target.spaceUsed() == 0, "target is not empty")
+
+  local function copy(from, to)
+    local input, output
+    local ok, err = pcall(function()
+      input = assert(source.open(from, "r"))
+      output = assert(target.open(to, "w"))
+      while true do
+        local bytes, reason = source.read(input, 2048)
+        if not bytes then
+          assert(not reason, reason)
+          break
+        end
+        assert(target.write(output, bytes))
+      end
+    end)
+    if input then source.close(input) end
+    if output then target.close(output) end
+    assert(ok, err)
+  end
+
+  print("Installing OpenOS...")
+  for _, path in ipairs(entries) do
+    if path:sub(-1) == "/" then
+      assert(target.makeDirectory(path))
+    else
+      copy(path, path)
+    end
+  end
+  -- The EEPROM must not boot an interrupted copy.
+  copy("/init.lua", "/.init.tmp")
+  assert(target.rename("/.init.tmp", "/init.lua"))
+  assert(computer.setBootAddress(address), "could not set boot address")
+  print("Installation complete! Run reboot to boot from the hard drive.")
+end
+
+local args, flags = require("shell").parse(...)
+local usage = [[Usage: install         Partition and format a blank hard drive
+       install INDEX   Use an empty partition (0 for an unpartitioned drive)]]
+if flags.help or flags.h then
+  print(usage)
+  if flags.h then return end
+elseif component.isAvailable("storage") and (#args == 0 and not next(flags) or args[1] and args[1]:match("^%d+$")) then
+  if #args > 1 or next(flags) then
+    io.stderr:write(usage .. "\n")
+    return 1
+  end
+  local ok, reason = pcall(installDisk, args[1])
+  if not ok then
+    io.stderr:write("install: " .. tostring(reason) .. "\n")
+    return 1
+  end
+  return
+end
+
 local options
 
 do

@@ -1,0 +1,150 @@
+package li.cil.oc.standalone;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.zip.ZipInputStream;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.*;
+
+@Timeout(90)
+class HDDInstallTest {
+    @TempDir Path folder;
+
+    private static String screen(Computer pc) {
+        var display = pc.screen();
+        var text = new StringBuilder();
+        for (int i = 1; i <= display.height(); i++) text.append(display.line(i).stripTrailing()).append('\n');
+        return text.toString().stripTrailing();
+    }
+
+    private static String command(Computer pc, String command) {
+        if (command != null) {
+            pc.paste(command);
+            pc.key(true, 13, 28);
+            pc.key(false, 13, 28);
+        }
+        for (int i = 1; i <= 4000 && pc.running(); i++) {
+            pc.tick();
+            if (i % 10 != 0) continue;
+            String text = screen(pc);
+            if (!text.endsWith("/home #")) continue;
+            if (command == null) return text;
+            String prefix = "# " + command + "\n";
+            int index = text.lastIndexOf(prefix);
+            if (index >= 0) return text.substring(index + prefix.length());
+        }
+        return fail(pc.error() + "\n" + screen(pc));
+    }
+
+    private static void expect(Computer pc, String cmd, String expected) {
+        String result = command(pc, cmd);
+        assertTrue(result.contains(expected), result);
+        assertFalse(result.contains("stack traceback"), result);
+    }
+
+    @Test
+    void installsAllBundledFilesOnANewPartitionAndRefusesReinstallation() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            command(pc, null);
+            expect(pc, "install", "Installation complete!");
+            expect(pc, "fdisk", "1  2  2047");
+            expect(pc, "install 1", "not empty");
+        }
+        try (var store = new DiskStore(folder, 1024 * 1024)) {
+            var image = store.load(null);
+            assertEquals(0x4f435054, image.getInt(0));
+            assertEquals(0x4f434631, image.getInt(512));
+            var files = new HashMap<String, ByteBuffer>();
+            int end = 1024 + image.getInt(524);
+            image.position(1024);
+            while (image.position() < end) {
+                byte[] name = new byte[image.getShort()];
+                image.get(name);
+                int length = image.getInt();
+                image.position(Math.ceilDiv(image.position(), 512) * 512);
+                if (length >= 0) {
+                    files.put(new String(name, UTF_8), image.slice(image.position(), length));
+                    image.position(image.position() + Math.ceilDiv(length, 512) * 512);
+                }
+            }
+            try (var bundled = new ZipInputStream(getClass().getResourceAsStream("/li/cil/oc/core/lua/openos.zip"))) {
+                for (var entry = bundled.getNextEntry(); entry != null; entry = bundled.getNextEntry()) {
+                    if (!entry.isDirectory()) assertEquals(ByteBuffer.wrap(bundled.readAllBytes()),
+                            files.remove("/" + entry.getName()), entry.getName());
+                }
+            }
+            assertTrue(files.isEmpty(), files.keySet().toString());
+        }
+    }
+
+    @Test
+    void explicitPartitionCanBePreparedWithoutTouchingItsNeighbor() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            command(pc, null);
+            expect(pc, "fdisk init", "Initialized");
+            expect(pc, "fdisk add 48", "Added partition 1");
+            expect(pc, "fdisk add 1999", "Added partition 2");
+            expect(pc, "install", "specify");
+            expect(pc, "install 1", "too small");
+            expect(pc, "mkfs 1 keep", "Formatted");
+            expect(pc, "mount keep /data", "/home #");
+            expect(pc, "echo protected > /data/marker", "/home #");
+            expect(pc, "install 2", "Installation complete!");
+            expect(pc, "cat /data/marker", "protected\n");
+        }
+    }
+
+    @Test
+    void usageExplainsSafeTargets() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            command(pc, null);
+            expect(pc, "install --help", "partition");
+            expect(pc, "install 0 -f", "Usage");
+            expect(pc, "fdisk", "No partition table");
+        }
+    }
+
+    @Test
+    void populatedVolumeCanNeverBeOverwrittenByInstall() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            command(pc, null);
+            expect(pc, "mkfs 0 keep", "Formatted");
+            expect(pc, "mount keep /data", "/home #");
+            expect(pc, "echo private > /data/test", "/home #");
+            expect(pc, "install 0", "not empty");
+            expect(pc, "cat /data/test", "private\n");
+        }
+    }
+
+    @Test
+    void emptyFirstSectorDoesNotAuthorizePartitioningAnOccupiedDisk() throws Exception {
+        var contents = new byte[1024 * 1024];
+        contents[contents.length - 1] = 37;
+        Files.write(folder.resolve("drive.ocdisk"), contents);
+        try (var pc = Computer.open(folder, true)) {
+            command(pc, null);
+            expect(pc, "install", "not blank");
+            expect(pc, "fdisk", "No partition table");
+        }
+        try (var store = new DiskStore(folder, contents.length)) {
+            assertEquals(ByteBuffer.wrap(contents), store.load(null));
+        }
+    }
+
+    @Test
+    void installAcceptsAnEmptyUnpartitionedFilesystem() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            command(pc, null);
+            expect(pc, "mkfs 0", "Formatted");
+            expect(pc, "install 0", "Installation complete!");
+            expect(pc, "fdisk", "No partition table");
+        }
+    }
+}
