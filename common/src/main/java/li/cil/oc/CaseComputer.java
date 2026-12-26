@@ -23,7 +23,7 @@ import static net.minecraft.core.component.DataComponents.CUSTOM_DATA;
 
 /** Server-owned session. Only the item identities, firmware and world media outlive it. */
 final class CaseComputer implements AutoCloseable {
-    private final ComputerCaseEntity owner;
+    final ComputerCaseEntity owner;
     private final ComputerRuntime runtime;
     final Machine machine;
     final List<ScreenEntity> screens = new ArrayList<>();
@@ -55,7 +55,7 @@ final class CaseComputer implements AutoCloseable {
                 screens.add(screen);
             }
         }
-        for (var screen : screens) screen.refresh(this);
+        for (var screen : screens) screen.refresh();
     }
 
     Node neighbor() { return neighbor(UUID.randomUUID()); }

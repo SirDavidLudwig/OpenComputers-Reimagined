@@ -86,12 +86,12 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
         sync();
     }
 
-    void refresh(CaseComputer computer) {
+    void refresh() {
         for (var direction : Direction.values()) {
             var pos = worldPosition.relative(direction);
             if (worldPosition.equals(KeyboardBlock.screen(level, pos))) {
                 keyboards.computeIfAbsent(pos, key -> {
-                    var keyboard = new Keyboard(computer.neighbor());
+                    var keyboard = new Keyboard(session.neighbor());
                     keyboard.node().attach(new Component<>(Keyboard.TYPE, keyboard), NEIGHBORS);
                     return keyboard;
                 });
@@ -110,9 +110,7 @@ final class ScreenEntity extends BlockEntity implements ExtendedMenuDataProvider
     }
 
     Keyboard keyboard() {
-        var owner = computer();
-        if (session == null || owner == null || !owner.powered() || !session.screens.contains(this)
-                || !owner.address().equals(session.machine.node().address())) return null;
+        if (session == null || computer() != session.owner || !session.owner.powered()) return null;
         for (var entry : keyboards.entrySet())
             if (worldPosition.equals(KeyboardBlock.screen(level, entry.getKey()))) return entry.getValue();
         return null;
