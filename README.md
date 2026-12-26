@@ -4,16 +4,18 @@ An Architectury mod for Minecraft Java Edition 26.4.1 on Fabric and NeoForge. Mi
 
 ## Try the Computer Case in Minecraft
 
-Craft a **Computer Case** in survival or find it in the **OpenComputers** and **Redstone Blocks** creative tabs. With cheats enabled, use `/give @s opencomputers:computer_case`.
+Start with a **Tier 3 Computer Case** or a **Creative Computer Case**. Both have a floppy slot for the installer. Find the parts in the **OpenComputers** creative tab or craft the survival versions.
 
-1. Place the case. Its front faces you and the indicator starts dark.
-2. Use the case with an empty main hand to turn it on. The indicator turns green and the case emits light.
-3. Sneak and use the case to inspect its address and uptime. Repeat after a few seconds to see the uptime advance.
-4. Save and reopen the world. A powered case boots again with the same address and fresh uptime. Use it again to turn it off.
+1. Place the case and use it with an empty main hand. The number beside a socket is its maximum tier. Each RAM tier covers two sizes.
+2. Install a **Tier 2 CPU**, two **512 KiB** memory modules, a **Tier 2 graphics card**, an **EEPROM (Lua BIOS)**, a **1 MiB hard drive** and the **OpenOS Installer**. An optional wired network card fits a second card slot.
+3. Select **Power on**, then **Terminal**. At the `/home #` prompt, type `install` and press Enter. Wait for **Installation complete!** before turning off the computer.
+4. Press Esc to return to the case. Select **Power off**, remove the installer and power on again. Open the terminal and run `echo hello > note`. Power cycle the computer and run `cat note` to check persistence.
 
-Each powered case runs a private machine on the server. The built-in EEPROM boots Lua and waits for signals. Unloading the case closes its machine. Mining it with a pickaxe drops an empty case that gets a new address when placed.
+Sneak and use the case with an empty hand to toggle power directly. Turn off the computer to change parts. A missing part or failed boot shows a diagnostic below the buttons. Older empty cases need hardware to start. Tier 1 and 2 cases can boot an installed drive of a compatible tier. Mining a case drops its installed parts separately. A placed case gets a new address.
 
-The case has no component inventory or terminal yet. Use the standalone console below to run your own Lua programs.
+The server supplies a built-in screen and keyboard. The GPU controls resolution and color depth. Each case has a private component network and unlimited power. External screen blocks, cables between cases and connections to power mods are still pending. Unloading stops the machine. A lit case cold-boots when loaded again, so save your work before leaving.
+
+Hard drives and writable floppies use sparse files in `<world>/opencomputers/`. Back up this directory with the world. Disk items carry the media ID, so copying an item refers to the same disk. Only one running case can open it at a time. A missing or damaged disk prevents startup. The BIOS, its boot preference and any firmware changes travel on the EEPROM item. The installer is read-only and has a separate recipe that uses a disk platter to avoid consuming a writable floppy.
 
 ### Crafting
 
@@ -173,11 +175,12 @@ Use a JDK 25 or newer and open this directory as a Gradle project. The wrapper c
 ./gradlew -p core test
 ./gradlew :common:test
 ./gradlew :fabric:runGameTest
+./gradlew :fabric:runClientGameTest
 ./gradlew :fabric:runClient
 ./gradlew :neoforge:runClient
 ```
 
-The Fabric GameTest task runs the shared case in a temporary test world under `fabric/build/gametest/`. It checks registration, the creative tab, crafting and smelting, recipe unlocks, interaction, Lua boot, persistence and removal. Results are in `fabric/build/gametest.xml`.
+The Fabric GameTest task runs the shared case in a temporary test world under `fabric/build/gametest/`. It checks registration, the creative tab, crafting and smelting, recipe unlocks, interaction, Lua boot, persistence and removal. Results are in `fabric/build/gametest.xml`. The client test opens the inventory, starts OpenOS, edits a command with the arrow keys and checks the terminal output. It saves screenshots in `fabric/build/client-gametest/screenshots/`. To check NeoForge manually, follow the same assembly steps and verify the prompt, `install` progress and saved file after reboot.
 
 For a dedicated development server, use `:fabric:runServer` or `:neoforge:runServer`. Each loader has its own `run/` directory. On startup, look for `Initializing OpenComputers Reimagined` in the log.
 
