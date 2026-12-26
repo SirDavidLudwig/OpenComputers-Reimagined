@@ -57,11 +57,11 @@ public final class VolumeManager implements AutoCloseable {
             var range = drive.slice(start, count);
             var fs = format ? MemoryFileSystem.format(range, args.isDefined(2) ? args.checkString(2) : null,
                     args.isDefined(3) && args.checkBoolean(3)) : MemoryFileSystem.mount(range);
+            fs.flush();
             var node = network.addNode(fs.volumeId(), NEIGHBORS);
             node.attach(new Component<>(VOLUME, fs), NEIGHBORS);
             drive.claim(start, count, fs::flush);
             mounts.put(start, new Mount(drive, count, node, fs));
-            fs.flush();
             computer.connect(node);
             return new Object[]{node.address().toString()};
         } catch (IOException | IllegalArgumentException invalid) {
@@ -73,19 +73,19 @@ public final class VolumeManager implements AutoCloseable {
         var mount = mounts.get(start);
         if (mount == null) return new Object[]{null, "not mounted"};
         if (mount.fs.busy()) return new Object[]{null, "files are open"};
-        release(start, mounts.remove(start));
+        release(start, mount);
         return new Object[]{true};
     }
 
     private void release(int start, Mount mount) {
         mount.fs.flush();
+        mounts.remove(start);
         mount.drive.release(start);
         mount.node.remove();
     }
 
     @Override public void close() {
-        mounts.forEach(this::release);
-        mounts.clear();
+        for (int start : java.util.List.copyOf(mounts.keySet())) release(start, mounts.get(start));
     }
 
     // Restore devices before resuming Lua, then bind descriptors to the running machine.

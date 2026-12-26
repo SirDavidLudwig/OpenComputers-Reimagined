@@ -2,6 +2,7 @@ package li.cil.oc.core.runtime;
 
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Component;
+import li.cil.oc.core.device.BlockDevice;
 import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.device.Drive;
@@ -9,7 +10,11 @@ import li.cil.oc.core.device.VolumeManager;
 import li.cil.oc.core.network.Visibility;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -172,11 +177,52 @@ class VolumeTest {
         manager.device().writeMounts(new java.io.DataOutputStream(checkpoint));
         manager.device().close();
         var bad = java.util.Arrays.copyOf(checkpoint.toByteArray(), checkpoint.size() - 1);
-        assertThrows(java.io.IOException.class, () -> manager.device().readMounts(
+        assertThrows(IOException.class, () -> manager.device().readMounts(
                 new java.io.DataInputStream(new java.io.ByteArrayInputStream(bad))));
         assertNull(pc.device(id));
         assertArrayEquals(image, disk.image());
         assertEquals(id.toString(), call("mount", 2, 6));
         assertNotNull(call("mount", 8, 3));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void failedMediaWriteDoesNotOrphanTheRange(boolean duringFormat) throws Exception {
+        class Medium implements BlockDevice {
+            final BlockDevice data = BlockDevice.wrap(ByteBuffer.allocate(2048));
+            boolean fail;
+            public int capacity() { return data.capacity(); }
+            public void read(int offset, ByteBuffer dst) { data.read(offset, dst); }
+            public void write(int offset, ByteBuffer src) {
+                if (fail) throw new UncheckedIOException(new IOException("offline"));
+                data.write(offset, src);
+            }
+        }
+        var device = new Medium();
+        var node = runtime.network().addNode(Visibility.NETWORK);
+        node.attach(new Component<>(Drive.TYPE, new Drive(device)), Visibility.NEIGHBORS);
+        pc.node().connect(node);
+        var service = new Component<>(VolumeManager.TYPE, new VolumeManager(runtime.network(), pc.node(), node.address()));
+        if (!duringFormat) {
+            id = UUID.fromString((String)service.invoke("format", pc, 1, 4)[0]);
+            fs("setLabel", "dirty");
+        }
+        device.fail = true;
+        assertThrows(UncheckedIOException.class, () -> {
+            if (duringFormat) service.invoke("format", pc, 1, 4);
+            else service.invoke("unmount", pc, 1);
+        });
+        var views = (List<?>)service.invoke("volumes", pc)[0];
+        assertEquals(duringFormat ? 0 : 1, views.size());
+        device.fail = false;
+        if (duringFormat) {
+            assertNotNull(service.invoke("format", pc, 1, 4)[0]);
+        } else {
+            assertThrows(IllegalArgumentException.class, () -> pc.node().invoke(node.address(), "writeByte", 1, 1));
+            assertEquals(true, service.invoke("unmount", pc, 1)[0]);
+            assertNull(pc.device(id));
+            assertEquals(id.toString(), service.invoke("mount", pc, 1, 4)[0]);
+            assertEquals("dirty", fs("getLabel"));
+        }
     }
 }
