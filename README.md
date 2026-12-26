@@ -33,6 +33,21 @@ The original recipe set skips the intermediate Circuit Board. It remains availab
 
 Use JDK 25 or newer. On Windows, use `gradlew.bat`.
 
+### Computer case
+
+Power off and open **Hardware → Computer case**. Select parts, choose **Apply parts** and power on. Both consoles default to a Tier 3 case, a Tier 2 CPU, two 512 KiB modules, a Tier 2 graphics card, one wired card and EEPROM A. Older profiles keep their display tiers, disks, firmware and component addresses. Back up the complete save directory before upgrading if you might return to an older build.
+
+| Case | CPU limit | Maximum per RAM socket | Card tier limits | HDD tier limits | Floppy |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 256 KiB | 1, 1 | 1 | No |
+| 2 | 2 | 512 KiB | 2, 1 | 2, 1 | No |
+| 3 | 3 | 1024 KiB | 3, 2, 2 | 3, 2 | Yes |
+| Creative | Creative | 1024 KiB | 3, 3, 3 | 3, 3 | Yes |
+
+The standalone console reserves the first card slot for graphics and offers wired modems in the remaining slots. Both EEPROMs start with the disk BIOS. Each keeps its own address, firmware, boot data, label and write lock. You can save an incomplete assembly. Booting requires a CPU, memory, an EEPROM and, for these consoles, a GPU. The basic Lua console keeps its built-in system disk.
+
+OpenOS has three physical drives to choose from. A, B and C are Tier 1, 2 and 3 with 1, 2 and 4 MiB respectively. Each disk can occupy one compatible bay. Removing a disk keeps its file and moving it between bays preserves its address and partitions. Eject the floppy before switching to a case without a floppy slot.
+
 ### Power supply
 
 Both consoles start with **Unlimited power** and a full 500-unit reserve. Open **Hardware → Power supply**, clear **Unlimited power** and choose **Apply power** to enable metering. Leave **Supply per tick** at 1 for normal use or set it to 0 to run on battery. Capacity must be positive. Both settings accept up to six decimal places and a maximum of 1,000,000.
@@ -53,6 +68,8 @@ Open the private link printed by the host and wait for the `/home #` prompt on S
 2. Wait for **Installation complete!** Then run `reboot`. The EEPROM now selects the HDD, even with the installer inserted.
 3. To remove the installer, power off, choose **Hardware → Floppy disk → Empty drive**, and power on. Select **Data floppy** there to use a separate writable disk. Run `mount Floppy /data` and write files under `/data`.
 
+With two drives installed, run `fdisk drives` and match the address to the drive in **Hardware**. Supply a unique address prefix to the bundled tools, for example `fdisk --drive=abcd`, `mkfs 1 data --drive=abcd` or `install --drive=abcd`, substituting the prefix for the intended disk. A missing or ambiguous selection stops the operation. Existing OpenOS installations keep their old tools. Boot the updated installer for multi-drive operations on those computers.
+
 For an existing partition table, run `fdisk` and then `install 2` to use partition 2, for example. `install 0` targets a whole unpartitioned drive. An explicit target must be blank or contain an empty OCF1 filesystem. The installer copies the root filesystem and excludes other mounts, including temporary files. It publishes `/init.lua` last to avoid booting a partial copy. See `man install` for other modes.
 
 Existing saves keep their original system disk. To try the installer there, power off and insert **OpenOS installer**. This selects the floppy for boot and updates the previous stock BIOS if needed. Custom firmware is left alone. A locked legacy BIOS cannot be upgraded. You can also launch a new computer with `--args="--openos other-directory"`.
@@ -72,7 +89,7 @@ At `lua>`, try `6*7` and press **Ctrl+D** to return to the shell. To write a pro
 
 The installer contains [OpenOS](core/lua/src/main/openos) from the supplied OpenComputers 1.16.5 distribution ([license](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). It includes the original shell, programs, libraries and manuals. The long listing in `ls` uses a minimum column width for Cobalt when file dates are unknown.
 
-The standalone host keeps machine state in `standalone/run/openos/computer.bin`, the HDD in `drive.ocdisk` and one writable 512 KiB floppy in `floppy.ocdisk`. It creates the floppy on first insertion. Eject it before moving its file between stopped hosts. Both writable media are memory-mapped. The HDD reports 1 MiB to the guest. Its host file starts at 268 bytes and grows by 512 bytes per nonzero sector, even for writes at the end of the drive. The file never exceeds 1 MiB. Clearing sectors to zero reclaims their space at the next save. The host filesystem may round these sizes up to its allocation unit. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. OpenOS and the basic console reject each other's saves.
+The standalone host keeps machine state in `standalone/run/openos/computer.bin`, drives A, B and C in `drive.ocdisk`, `drive-2.ocdisk` and `drive-3.ocdisk` and one writable 512 KiB floppy in `floppy.ocdisk`. It creates the floppy on first insertion. Eject it before moving its file between stopped hosts. All writable media are memory-mapped. Drive A reports 1 MiB to the guest. Its host file starts at 268 bytes and grows by 512 bytes per nonzero sector, even for writes at the end of the drive. The file never exceeds 1 MiB. Clearing sectors to zero reclaims their space at the next save. The host filesystem may round these sizes up to its allocation unit. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. OpenOS and the basic console reject each other's saves.
 
 OpenOS runs on the installed virtual devices. Internet, redstone, user management and speaker output are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU, 1 MiB of guest RAM and a tier-one HDD. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
 
@@ -228,6 +245,19 @@ File transfers are billed per byte. Seek gaps affect transfer time only. Raw byt
 `machine.tick()` advances a local simulation clock that survives reboots and live saves. For a shared world, call `machine.tick(gameTick)` once per machine with the same game tick. Each screen draws once from the lowest-address running computer able to pay for its CPU sample. Switching a screen on immediately draws up to one fully lit sample. A screen that lacks power goes dark and keeps its contents.
 
 Devices call `caller.consumeEnergy(amount)` before committing a change. A denied operation returns `nil, "not enough energy"` to Lua. If the CPU cannot pay at a sample boundary, the machine halts and releases its resources. Engines only expose the readings from their execution context.
+
+### Installing hardware in a host
+
+Create each physical device once in the runtime network. Attach its component to a node with a persistent address and neighbor visibility. Pass those nodes to [ComputerCase](core/src/main/java/li/cil/oc/core/runtime/ComputerCase.java). The host supplies the device implementations and records their identities and contents. For example, with an EEPROM node named `chip` and a card node named `gpu`, install this layout before starting the machine.
+
+```java
+var parts = Map.of(
+    ComputerCase.Slot.EEPROM, new ComputerCase.Part(ComputerCase.Kind.EEPROM, 1, chip),
+    ComputerCase.Slot.CARD1, new ComputerCase.Part(ComputerCase.Kind.CARD, 2, gpu));
+machine.install(new ComputerCase(2, MachineHardware.Cpu.TWO, MachineHardware.Ram.K512, null, parts));
+```
+
+The machine validates the complete layout before changing connections. A null memory socket or omitted device is empty. To transfer hardware between stopped machines in a runtime, install the source layout without that part, then install the same part on the destination. External screens and cables stay connected. Recreate the saved layout and addresses before restoring a live checkpoint.
 
 ### Machine limits
 

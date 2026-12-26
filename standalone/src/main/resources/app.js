@@ -281,12 +281,22 @@ function hardware(view) {
   switcher(view);
   identify(el("address"), "computer", view.address);
   const addresses = Object.entries(view.devices);
+  const media = Object.entries(view.drives);
+  el("installHint").textContent = [
+    "Power off and install a hard drive to keep your work.",
+    "For a blank HDD, run install, then reboot.",
+    "Run fdisk drives to list addresses. Use install --drive=ADDRESS to select a blank disk."
+  ][media.length];
   el("count").textContent = addresses.length;
   el("hardware").replaceChildren();
   for (const [address, type] of addresses) {
     if (type === "screen" && address !== view.screens[selected]) continue;
     const floppy = address === view.floppyAddress;
     let name = names[type] || type;
+    if (type === "drive") {
+      const number = media.find(([,id]) => address === id)?.[0];
+      if (number) name = "Drive " + disks[number];
+    }
     if (floppy) name = "Floppy disk";
     else if (address === view.diskAddress) name = "System disk";
     else if (address === view.temporaryAddress) name = "Temporary drive";

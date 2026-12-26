@@ -138,7 +138,7 @@ final class ConsoleServer implements AutoCloseable {
                         Map<UUID, String> devices, Map<Integer, UUID> screens, int selected, int maxScreens,
                         int screenTier, int gpuTier, int width, int height,
                         int depth, boolean on, List<List<Run>> rows, boolean openOS, UUID diskAddress,
-                        String hardware, String floppy, UUID floppyAddress, UUID temporaryAddress,
+                        String hardware, Map<Integer, UUID> drives, String floppy, UUID floppyAddress, UUID temporaryAddress,
                         double energy, double capacity, double supply, boolean unlimited) {}
 
     private static double energyValue(String text) {
@@ -197,7 +197,7 @@ final class ConsoleServer implements AutoCloseable {
                 boolean on = pc.running() && screen.isOn();
                 return new View(pc.address(), pc.state(), pc.uptime(), pc.error(), pc.devices(),
                         screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.viewportWidth(), screen.viewportHeight(), screen.depth(), on, on ? rows(screen) : List.of(),
-                        pc.openOS, pc.diskAddress, pc.hardware(), pc.openOS ? pc.floppy() : null,
+                        pc.openOS, pc.diskAddress, pc.hardware(), pc.driveAddresses(), pc.openOS ? pc.floppy() : null,
                         pc.floppyAddress(), pc.temporaryAddress(), pc.energy(), pc.capacity(), pc.supply(), pc.unlimited());
             }
             default -> throw new IllegalArgumentException();

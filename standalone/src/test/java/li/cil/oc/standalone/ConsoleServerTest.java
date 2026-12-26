@@ -230,6 +230,9 @@ class ConsoleServerTest {
             assertEquals(204, request(client, endpoint, token, parts).statusCode());
             var view = JsonParser.parseString(request(client, home.resolve("/state"), token, null).body()).getAsJsonObject();
             assertEquals(parts, view.get("hardware").getAsString());
+            var drives = view.getAsJsonObject("drives");
+            assertEquals(2, drives.size());
+            assertEquals("drive", view.getAsJsonObject("devices").get(drives.get("3").getAsString()).getAsString());
             assertEquals("STOPPED", view.get("state").getAsString());
             assertFalse(view.get("devices").toString().contains("modem"));
         }

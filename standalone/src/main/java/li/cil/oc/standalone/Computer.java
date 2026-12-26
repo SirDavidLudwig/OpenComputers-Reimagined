@@ -422,6 +422,12 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     String hardware() { return hardware.encode(); }
 
+    Map<Integer, UUID> driveAddresses() {
+        var addresses = new TreeMap<Integer, UUID>();
+        drives.forEach((number, disk) -> addresses.put(number, disk.raw().address()));
+        return addresses;
+    }
+
     private <T> ComponentNetwork.Node part(String name, ComponentType<T> type, T device) {
         var node = runtime.network().addNode(address(name), NETWORK);
         node.attach(new Component<>(type, device), NEIGHBORS);
@@ -440,7 +446,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     private ComputerCase inventory(Hardware parts) {
         var slots = new EnumMap<Slot, Part>(Slot.class);
-        if (parts.chip() != 0) slots.put(Slot.EEPROM, new Part(Kind.EEPROM, 1, chips[parts.chip()-1]));
+        if (parts.chip() != 0) slots.put(Slot.EEPROM, new Part(Kind.EEPROM, 1, chips[parts.chip() - 1]));
         if (parts.gpu() != 0) slots.put(Slot.CARD1, new Part(Kind.CARD, parts.gpu(), gpuNode));
         if (parts.modems() > 0) slots.put(Slot.CARD2, new Part(Kind.CARD, 1, modems[0]));
         if (parts.modems() > 1) slots.put(Slot.CARD3, new Part(Kind.CARD, 1, modems[1]));
@@ -495,7 +501,6 @@ final class Computer implements RuntimeHost, AutoCloseable {
             });
         }
     }
-
 
     int screenTier() { return screenTier(1); }
     int screenTier(int slot) { return monitor(slot).tier().ordinal() + 1; }
