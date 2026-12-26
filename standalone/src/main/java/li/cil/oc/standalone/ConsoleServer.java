@@ -85,7 +85,7 @@ final class ConsoleServer implements AutoCloseable {
             }
             String method = switch (path) {
                 case "/state" -> "GET";
-                case "/screens", "/display", "/power", "/paste", "/down", "/up" -> "POST";
+                case "/screens", "/display", "/floppy", "/power", "/paste", "/down", "/up" -> "POST";
                 default -> null;
             };
             if (method == null) {
@@ -137,12 +137,14 @@ final class ConsoleServer implements AutoCloseable {
     private record View(String address, Machine.State state, long uptime, String error,
                         Map<UUID, String> devices, Map<Integer, UUID> screens, int selected, int maxScreens,
                         int screenTier, int gpuTier, int width, int height,
-                        int depth, boolean on, List<List<Run>> rows, boolean openOS, UUID diskAddress) {}
+                        int depth, boolean on, List<List<Run>> rows, boolean openOS, UUID diskAddress,
+                        String floppy, UUID floppyAddress, UUID temporaryAddress) {}
 
-    private View handle(String path, String query, String text) {
+    private View handle(String path, String query, String text) throws IOException {
         switch (path) {
             case "/power" -> pc.power(text);
             case "/paste" -> pc.paste(text);
+            case "/floppy" -> pc.floppy(text);
             case "/screens" -> {
                 String[] parts = text.split(" ", -1);
                 if (parts.length != 2) throw new IllegalArgumentException();
@@ -181,7 +183,8 @@ final class ConsoleServer implements AutoCloseable {
                 boolean on = pc.running() && screen.isOn();
                 return new View(pc.address(), pc.state(), pc.uptime(), pc.error(), pc.devices(),
                         screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.viewportWidth(), screen.viewportHeight(), screen.depth(), on, on ? rows(screen) : List.of(),
-                        pc.openOS, pc.diskAddress);
+                        pc.openOS, pc.diskAddress, pc.openOS ? pc.floppy() : null,
+                        pc.floppyAddress(), pc.temporaryAddress());
             }
             default -> throw new IllegalArgumentException();
         }

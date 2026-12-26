@@ -39,7 +39,17 @@ Use JDK 25 or newer. On Windows, use `gradlew.bat`.
 ./gradlew -p standalone run --args="--openos" --console=plain
 ```
 
-Open the private link printed by the host and wait for the `/home #` prompt on Screen 1. Try these commands, pressing Enter after each.
+Open the private link printed by the host and wait for the `/home #` prompt on Screen 1. New computers start with the read-only **OpenOS installer** in the floppy drive and a blank 1 MiB HDD. **Files in the installer’s `/home` disappear on reboot.** Install first if you want to keep your work.
+
+1. Run `install`. It checks the entire HDD for data, creates one partition, formats it and copies OpenOS. Allow about a minute at 20 ticks per second.
+2. Wait for **Installation complete!** Then run `reboot`. The EEPROM now selects the HDD, even with the installer inserted.
+3. To remove the installer, power off, choose **Hardware → Floppy disk → Empty drive**, and power on. Select **Data floppy** there to use a separate writable disk. Run `mount Floppy /data` and write files under `/data`.
+
+For an existing partition table, run `fdisk` and then `install 2` to use partition 2, for example. `install 0` targets a whole unpartitioned drive. An explicit target must be blank or contain an empty OCF1 filesystem. The installer copies the root filesystem and excludes other mounts, including temporary files. It publishes `/init.lua` last to avoid booting a partial copy. See `man install` for other modes.
+
+Existing saves keep their original system disk. To try the installer there, power off and insert **OpenOS installer**. This selects the floppy for boot and updates the previous stock BIOS if needed. Custom firmware is left alone. A locked legacy BIOS cannot be upgraded. You can also launch a new computer with `--args="--openos other-directory"`.
+
+Try these commands, pressing Enter after each.
 
 ```sh
 ls /bin
@@ -52,15 +62,15 @@ lua
 
 At `lua>`, try `6*7` and press **Ctrl+D** to return to the shell. To write a program, run `edit hello.lua`, type `print("Hello!")`, save with **Ctrl+S**, close with **Ctrl+W**, then run `lua hello.lua`. The shortcut buttons work even when the browser reserves those keys. Tab completes commands and Esc releases the keyboard. Pasted lines are joined with spaces so you can review them before pressing Enter.
 
-The first launch installs [OpenOS](core/lua/src/main/openos) from the supplied OpenComputers 1.16.5 distribution ([license](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). It includes the original shell, programs, libraries and manuals. The long listing in `ls` uses a minimum column width for Cobalt when file dates are unknown.
+The installer contains [OpenOS](core/lua/src/main/openos) from the supplied OpenComputers 1.16.5 distribution ([license](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). It includes the original shell, programs, libraries and manuals. The long listing in `ls` uses a minimum column width for Cobalt when file dates are unknown.
 
-OpenOS keeps its 1 MiB system disk in `standalone/run/openos/computer.bin`. A separate hard drive in `drive.ocdisk` starts blank and reports 1 MiB to the guest. Its host file starts at 268 bytes and grows by 512 bytes per nonzero sector, even for writes at the end of the drive. The file never exceeds 1 MiB. Clearing sectors to zero reclaims their space at the next save. The host filesystem may round these sizes up to its allocation unit. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. Use `--args="--openos other-directory"` for another computer. The two modes reject each other's saves.
+The standalone host keeps machine state in `standalone/run/openos/computer.bin`, the HDD in `drive.ocdisk` and one writable 512 KiB floppy in `floppy.ocdisk`. It creates the floppy on first insertion. Eject it before moving its file between stopped hosts. Both writable media are memory-mapped. The HDD reports 1 MiB to the guest. Its host file starts at 268 bytes and grows by 512 bytes per nonzero sector, even for writes at the end of the drive. The file never exceeds 1 MiB. Clearing sectors to zero reclaims their space at the next save. The host filesystem may round these sizes up to its allocation unit. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. OpenOS and the basic console reject each other's saves.
 
 OpenOS runs on the installed virtual devices. Internet, redstone, user management and speaker output are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU, 1 MiB of guest RAM and a tier-one HDD. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
 
 ### Using the blank hard drive
 
-Run these commands at the OpenOS prompt on a fresh computer. They create a 256 KiB partition, format it, and write a file. The remaining sectors stay free.
+For a data-only HDD, run these commands from the installer on a fresh computer before installing anything. They create a 256 KiB partition, format it, and write a file. The remaining sectors stay free.
 
 ```sh
 fdisk
@@ -73,7 +83,7 @@ cat /data/note
 ```
 
 - `fdisk add COUNT [START]` uses **sectors**, each 512 bytes. Sector 1 holds the optional [OCPT table](core/lua/src/main/openos/lib/partition.lua) with eight independent slots. Omit the start to use the first suitable gap. For a single volume without a table, run `mkfs 0 data` on a blank disk instead.
-- `mkfs` formats and attaches a filesystem. OpenOS discovers OCF1 volumes again at boot. Run `mount` to see their paths or repeat `mount data /data` for the custom path. `fdisk unmount 1` releases the volume after all files are closed. Use `fdisk mount 1` to reattach it.
+- `mkfs` formats and attaches a filesystem. OpenOS discovers OCF1 volumes again at boot. Run `mount` to see their paths or repeat `mount data /data` for the custom path. `fdisk unmount 1` releases a non-root volume after all files are closed. Use `fdisk mount 1` to reattach it.
 - **`mkfs 1 -f` erases the selected range.** Without force, formatting requires all bytes to be zero. `fdisk delete 1 --force` removes only the table entry. It leaves the data in place.
 - Stop the host and back up the entire save directory together. The checkpoint records the disk checksum, active mounts and open handles. The host recovers interrupted replacements using a temporary pending file and refuses to pair a saved machine with a missing or mismatched drive. Checksums detect accidental damage only.
 - On the first upgrade of a pre-drive save, the host adds the four disk tools as a group if there is room and none of their paths are in use. Reboot the guest after restoring a pre-drive live session for full discovery. Use a fresh save to try the tools if the old system disk is full or customized.
@@ -127,7 +137,7 @@ The bundled BIOS loads [the Lua console](standalone/src/main/resources/init.lua)
 - Gradle uses `standalone/run/computer.bin`. The host checkpoints the virtual disk, EEPROM and machine identity every 100 ticks, on power off and on normal exit. On native Lua the host also saves live sessions. See [live checkpoints](#live-checkpoints). Use `--args="other-run"` to launch a separate save. Back up the image before editing `/init.lua` or flashing the EEPROM. A damaged image or a locked save prevents startup.
 - To distribute the host, run `./gradlew -p standalone installDist`. Start `standalone/build/install/opencomputers-standalone/bin/opencomputers-standalone` (or its `.bat` launcher) with an optional data directory. The launcher defaults to `run/` under the current working directory.
 
-Run `./gradlew -p standalone test` to test the host and core independently of Minecraft. The optional browser test uses Node.js with Playwright and its Chromium browser installed. After `installDist`, run `node standalone/src/test/browser/console.cjs`. It uses temporary storage and checks mobile editing, keyboard events, command entry, power controls, independent screen views across tabs, a cold start, and the OpenOS shell and editor.
+Run `./gradlew -p standalone test` to test the host and core independently of Minecraft. The optional browser test uses Node.js with Playwright and its Chromium browser installed. After `installDist`, run `node standalone/src/test/browser/console.cjs`. It uses temporary storage and checks mobile editing, keyboard events, command entry, power controls, independent screen views across tabs, a cold start, the OpenOS shell and editor, installation, floppy ejection and booting from the HDD.
 
 ## Development
 
@@ -295,7 +305,7 @@ Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a fac
 
 ### Raw drives and filesystem drivers
 
-OpenOS resolves filenames and mount points. Its `io.open` calls `filesystem.open`, which delegates to the mounted driver. The driver interprets directories and file contents. The EEPROM firmware looks for `/init.lua` on a filesystem already available at boot. OpenOS handles partition discovery after boot.
+OpenOS resolves filenames and mount points. Its `io.open` calls `filesystem.open`, which delegates to the mounted driver. The driver interprets directories and file contents. The EEPROM firmware discovers OCF1 filesystems on whole drives and validated OCPT partitions before loading `/init.lua`. OpenOS also discovers volumes on startup for older firmware.
 
 The standalone host stores a sector bitmap, a checksum and only the nonzero sectors in `drive.ocdisk`. It uses raw bytes when packing would cost as much space as the whole disk. Existing full-size saves are readable and compact on their next save. Unpaired raw media imported into a new computer stays intact until a disk edit or subsequent paired save. The guest sees the same sector addresses and byte contents with either representation. The host memory-maps saved files and uses a private sparse working map while the computer runs. At each checkpoint it writes a replacement from the mapped sectors, so an interrupted save leaves the previous checkpoint recoverable. The operating system can cache pages. Java retains the file index and handles, and accesses file payloads through the block device. Checksumming and packing still scan the logical disk.
 
@@ -321,13 +331,14 @@ To build a different format, read and write an unmounted range directly from Lua
 
 Choose a profile when installing a drive, for example `new Drive(BlockDevice.wrap(mappedBuffer), DrivePerformance.HDD_ONE)`. The standalone host uses this profile for its 1 MiB drive. A host can use the same image with different hardware. Capacity comes from the backing medium.
 
-| HDD tier | Platters | Raw sectors R/W | Raw bytes R/W | File reads or seeks | File writes |
+| Medium | Platters | Raw sectors R/W | Raw bytes R/W | File reads or seeks | File writes |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| FLOPPY | 1 | 20 / 10 | 64 / 32 | 1 | 1 |
 | ONE | 2 | 30 / 15 | 80 / 40 | 4 | 2 |
 | TWO | 4 | 40 / 20 | 96 / 48 | 7 | 3 |
 | THREE | 8 | 50 / 25 | 112 / 56 | 10 | 4 |
 
-Each rate is the number of operations per unit of the calling computer's shared CPU/RAM budget. A tier-one file read costs 1/15 + 1/4. A seek costs 1/4. Writes charge for each started 2 KiB chunk, including any gap zeroed when extending the file. The slower of the file and sector rates sets the transfer cost. Calls over budget defer to the host. Large transfers scale with the caller's CPU/RAM budget and pause the caller for the remaining transfer ticks. Each computer has its own budget, including when several computers access one drive. The system disk and temporary filesystem keep their memory-backed behavior.
+Each rate is the number of operations per unit of the calling computer's shared CPU/RAM budget. A tier-one file read costs 1/15 + 1/4. A seek costs 1/4. Writes charge for each started 2 KiB chunk, including any gap zeroed when extending the file. The slower of the file and sector rates sets the transfer cost. Calls over budget defer to the host. Large transfers scale with the caller's CPU/RAM budget and pause the caller for the remaining transfer ticks. Each computer has its own budget, including when several computers access one drive. The immutable installer uses the floppy read and seek call limits without physical head movement. The writable floppy tracks its head. Legacy system disks and temporary filesystems remain memory-backed.
 
 Partitions share the physical drive's head. A successful raw byte or sector operation or a mounted data transfer moves it. Seeking to an existing file byte positions the head at that byte's backing sector. Positions repeat across platters. Distances over 128 tracks add two ticks on the HDD profiles. Flushes and checkpoint maintenance do not move the head. A live standalone save records its position and any outstanding wait. Older saves start at track zero.
 
@@ -353,7 +364,7 @@ For keyboard input, create a node, construct `new Keyboard(node)` and attach a `
 
 The optional `core/lua` library uses the base core, [OC-JNLua](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-jnlua) and Cobalt 0.9.10. Both Minecraft jars include the native bindings, Lua 5.3 libraries and Cobalt. For a standalone host, include the Lua module with its runtime dependencies and register `.architecture("lua", LuaArchitecture::new)`. Run `./gradlew -p core test` for both suites or `./gradlew -p core :test` for the base alone.
 
-A machine boots the first visible EEPROM and starts fresh on reboot. It passes the chip address to the firmware as its first argument. Flash `LuaArchitecture.diskFirmware()` through the EEPROM's `set` callback for the bundled [disk BIOS](core/lua/src/main/resources/li/cil/oc/core/lua/bios.lua). The BIOS uses EEPROM data for the preferred drive address. It tries that drive first, then other visible drives in address order. It loads `/init.lua` and remembers the drive after the script compiles. A missing boot file leaves the previous preference intact.
+A machine boots the first visible EEPROM and starts fresh on reboot. It passes the chip address to the firmware as its first argument. Flash `LuaArchitecture.diskFirmware()` through the EEPROM's `set` callback for the bundled [disk BIOS](core/lua/src/main/resources/li/cil/oc/core/lua/bios.lua). The BIOS uses EEPROM data for the preferred drive address. It tries that filesystem first, then mounted hard drive volumes, then other filesystems. Each group is sorted by address. Temporary storage is excluded. It loads `/init.lua` and remembers the drive after the script compiles. A missing boot file leaves the previous preference intact.
 
 With one screen, GPU and keyboard installed, try this as `/init.lua` to display a keystroke.
 
@@ -376,7 +387,7 @@ See [LuaArchitectureTest](core/lua/src/test/java/li/cil/oc/core/lua/LuaArchitect
 - `computer.address()`, `uptime()`, `pullSignal([seconds])`, `pushSignal(name, ...)` and `shutdown([reboot])` use a 20-tick second. Component calls, shutdown and waiting yield from the firmware coroutine. Binary strings cross the Java boundary as byte arrays, including flat table keys.
 - Use trusted firmware only. The engine omits host I/O, package loading and debug libraries. See [machine limits](#machine-limits) for scheduling and memory accounting. See [live checkpoints](#live-checkpoints) for resume support.
 
-To host OpenOS, attach `OpenOS.disk(capacity)` on first installation and restore the saved drive thereafter. Provide a fresh temporary filesystem each boot and construct `new LuaArchitecture(context, temporaryDiskAddress)`. This enables the guest clock, Unicode and traceback. On Lua 5.3, OpenOS supplies the bit32 library. Only the guest OS supplies file I/O, process and package APIs. See [Computer](standalone/src/main/java/li/cil/oc/standalone/Computer.java) for the host wiring.
+To host OpenOS, attach `OpenOS.installer()` as a filesystem alongside the raw drive and storage service. A writable floppy uses `new FloppyDisk(medium)` with an exact 512 KiB block device. Attach its `filesystem()` at its `address()` and call `flush()` before saving the medium. The constructor formats only all-zero media and otherwise expects OCF1. Hosts can still use `OpenOS.disk(capacity)` to provision an initial writable system directly. Provide a fresh temporary filesystem each boot and construct `new LuaArchitecture(context, temporaryDiskAddress)`. This enables the guest clock, Unicode and traceback. On Lua 5.3, OpenOS supplies the bit32 library. Only the guest OS supplies file I/O, process and package APIs. See [Computer](standalone/src/main/java/li/cil/oc/standalone/Computer.java) for the host wiring.
 
 ## Installation
 

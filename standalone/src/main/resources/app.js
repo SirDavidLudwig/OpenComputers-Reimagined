@@ -6,11 +6,11 @@ const commands = document.querySelectorAll("#commands button");
 const token = location.hash.slice(1);
 const names = {
   screen:"Screen", gpu:"Graphics card", keyboard:"Keyboard",
-  filesystem:"Hard drive", eeprom:"EEPROM", modem:"Wired modem"
+  drive:"Hard drive", storage:"Storage", filesystem:"Filesystem", eeprom:"EEPROM", modem:"Wired modem"
 };
 let openOS = false, active = false, clipboardTimer, inventory = "", previousFrame = "";
 let pending = Promise.resolve();
-let selected = 1, requested = 1, editing = false;
+let selected = 1, requested = 1, editing = false, swapping = false;
 
 function toast(message) {
   clearTimeout(clipboardTimer);
@@ -26,7 +26,8 @@ async function request(path, body) {
   });
   if (!response.ok) throw new Error(({
     403:"Use the full private link printed by the running host.",
-    409:"The computer is off.", 413:"Paste up to 4096 bytes at once."
+    409:path === "floppy" ? "Power off to change disks." : "The computer is off.",
+    413:"Paste up to 4096 bytes at once."
   })[response.status] || "Request failed (" + response.status + ").");
   return response.status === 200 ? response.json() : true;
 }
@@ -43,6 +44,7 @@ function enable(connected, running) {
   el("power").disabled = !connected;
   el("add").disabled = el("remove").disabled = !connected || editing;
   el("restart").disabled = !connected || !running;
+  el("floppy").disabled = !connected || running || swapping;
   el("power").lastElementChild.textContent = running ? "Power off" : "Power on";
   input.disabled = !connected || !running;
   for (const select of document.querySelectorAll("#hardware select")) select.disabled = !connected;
@@ -89,7 +91,11 @@ function icon(type) {
       for(let y=8;y<13;y+=2) for(let x=2;x<18;x+=3) box(x,y,2,1,dark);
       box(5,12,9,1,dark); box(16,8,2,1,"#ba5528");
       break;
-    case "filesystem":
+    case "floppy":
+      box(2,2,16,16,dark); box(3,3,14,14,"#357561"); box(6,2,8,6,steel); box(11,3,2,4,dark);
+      box(5,10,10,7,light); box(5,10,10,2,mint); box(7,14,6,1,steel);
+      break;
+    case "drive": case "filesystem":
       box(3,1,14,18,dark); box(4,2,12,14,steel); box(6,4,8,8,light);
       box(5,6,10,4,light); box(8,6,4,4,dark); box(9,7,2,2,steel);
       box(12,10,1,3,dark); box(13,12,1,3,dark); box(5,17,6,1,gold);
@@ -185,12 +191,13 @@ function switcher(view) {
 }
 
 function hardware(view) {
-  const key = JSON.stringify([view.devices, selected]);
+  const key = JSON.stringify([view.devices, view.floppyAddress, view.temporaryAddress, selected]);
   if (openOS !== view.openOS) {
     openOS = view.openOS;
     el("system").textContent = openOS ? "OpenOS" : "Lua console";
     input.setAttribute("aria-label", "Type in the " + (openOS ? "OpenOS terminal" : "Lua console"));
     el("shortcuts").hidden = !openOS;
+    el("floppySlot").hidden = !openOS;
     commands[0].textContent = openOS ? "lua" : "help";
     commands[1].textContent = openOS ? "components" : "devices";
   }
@@ -204,14 +211,18 @@ function hardware(view) {
   el("hardware").replaceChildren();
   for (const [address, type] of addresses) {
     if (type === "screen" && address !== view.screens[selected]) continue;
-    const name = type === "filesystem" && address !== view.diskAddress ? "Temporary drive" : names[type];
+    const floppy = address === view.floppyAddress;
+    let name = names[type] || type;
+    if (floppy) name = "Floppy disk";
+    else if (address === view.diskAddress) name = "System disk";
+    else if (address === view.temporaryAddress) name = "Temporary drive";
     const li = document.createElement("li");
     const label = document.createElement("strong");
     label.textContent = type === "screen" ? "Screen " + selected : name;
     const copy = document.createElement("button");
     copy.className = "copy";
     identify(copy, label.textContent, address);
-    li.append(icon(type), label, copy);
+    li.append(icon(floppy ? "floppy" : type), label, copy);
     if (type === "screen" || type === "gpu") li.append(selector(type, name));
     el("hardware").append(li);
   }
@@ -223,6 +234,11 @@ function render(view) {
   const running = ["SLEEPING","RUNNING"].includes(view.state);
   enable(true, running);
   hardware(view);
+  if (openOS && !swapping) {
+    if (el("floppy").value !== view.floppy) el("floppy").value = view.floppy;
+    el("floppyHint").hidden = !running;
+    el("installHint").hidden = view.floppy !== "installer";
+  }
   const pair = view.screenTier + " " + view.gpuTier;
   if (pair !== installed) {
     installed = pair;
@@ -277,6 +293,11 @@ async function poll() {
 }
 
 el("power").onclick = () => send("power", active ? "stop" : "start");
+el("floppy").onchange = async () => {
+  swapping = el("floppy").disabled = true;
+  await send("floppy", el("floppy").value);
+  swapping = false;
+};
 el("restart").onclick = () => send("power", "restart").then(() => input.focus());
 for (const button of commands) button.onclick = () => {
   requested = 1;

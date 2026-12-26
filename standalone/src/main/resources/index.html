@@ -55,6 +55,18 @@
       <aside>
         <section class="panel">
           <h2>Hardware <span id="count"></span></h2>
+          <div id="floppySlot" hidden>
+            <label for="floppy">Floppy disk</label>
+            <select id="floppy" aria-describedby="floppyHelp" disabled>
+              <option value="installer">OpenOS installer</option>
+              <option value="data">Data floppy</option>
+              <option value="empty">Empty drive</option>
+            </select>
+            <div id="floppyHelp">
+              <p id="floppyHint">Power off to change disks.</p>
+              <p id="installHint" hidden>For a blank HDD, run <code>install</code>, then <code>reboot</code>.</p>
+            </div>
+          </div>
           <ul id="hardware"></ul>
           <button id="remove" hidden>Remove screen</button>
           <div id="changes" hidden>

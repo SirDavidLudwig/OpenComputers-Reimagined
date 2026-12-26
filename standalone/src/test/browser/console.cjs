@@ -21,7 +21,7 @@ async function open(page, openOS = false) {
     if (link) {
       await page.goto(link[0]);
       await page.waitForFunction(prompt => document.getElementById("display").textContent.includes(prompt),
-        openOS ? "/home #" : "> █");
+        openOS ? "/home #" : "> █", {timeout:openOS ? 30000 : 10000});
       return;
     }
   }
@@ -174,6 +174,25 @@ async function test() {
     await line("144");
     assert.deepEqual(errors, []);
     console.log("OpenOS shell, Lua, keyboard shortcuts and editor passed");
+
+    const floppy = page.getByLabel("Floppy disk", {exact:true});
+    assert.equal(await floppy.inputValue(), "installer");
+    assert(await floppy.isDisabled());
+    await page.keyboard.insertText("install");
+    await page.keyboard.press("Enter");
+    await screen.getByText(/Installation complete!/).waitFor({timeout:120000});
+    await page.click("#power");
+    await page.getByText("Powered off", {exact:true}).waitFor();
+    await floppy.selectOption("empty");
+    await page.waitForFunction(() => !document.querySelector("#floppy").disabled &&
+      !document.querySelector("#hardware").textContent.includes("Floppy disk"));
+    await page.click("#power");
+    await page.waitForFunction(() => document.querySelector("#display").textContent.includes("/home #"),
+      null, {timeout:30000});
+    assert.equal(await floppy.inputValue(), "empty");
+    assert(!(await screen.textContent()).includes("/home is temporary"));
+    assert.deepEqual(errors, []);
+    console.log("OpenOS installation, floppy ejection and hard drive boot passed");
   } finally {
     await browser.close();
     await stop();

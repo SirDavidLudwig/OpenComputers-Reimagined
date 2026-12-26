@@ -85,12 +85,21 @@ li:last-child { padding-bottom:0 }
 li canvas { width:40px; height:40px; image-rendering:pixelated }
 li strong { font-size:14px; letter-spacing:-.01em; font-weight:600 }
 li .copy { margin-left:auto; font-size:12px }
-li select {
-  grid-column:2 / -1; margin-top:-6px; width:100%; border:1px solid var(--border);
+select {
+  width:100%; border:1px solid var(--border);
   border-radius:6px; background:#f3f6f2; font:12px var(--mono); color:#35443d;
   padding:5px; cursor:pointer;
 }
-li select:focus-visible { outline:2px solid #31966d; outline-offset:2px }
+select:focus-visible { outline:2px solid #31966d; outline-offset:2px }
+select:disabled { cursor:default; opacity:1 }
+li select { grid-column:2 / -1; margin-top:-6px }
+#floppySlot:not([hidden]) {
+  display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 10px; align-items:center;
+  margin-top:13px; border-top:1px solid #e7ebe6; padding-top:12px;
+}
+#floppySlot label { font-size:14px; font-weight:600 }
+#floppyHelp { grid-column:1 / -1; font-size:13px; line-height:1.4; color:var(--muted) }
+#floppySlot code { font:13px var(--mono); color:#24503f }
 #changes { margin-top:16px; border-top:1px solid var(--border); padding-top:14px }
 #limit { font-size:13px; color:var(--muted); margin-bottom:10px }
 #apply { width:100%; justify-content:center; background:#20382f; color:white; padding:9px }

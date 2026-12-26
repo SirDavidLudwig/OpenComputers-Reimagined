@@ -93,6 +93,52 @@ class ConsoleServerTest {
     }
 
     @Test
+    void swapsFloppiesOnlyOnAnAuthorizedPoweredOffOpenOSMachine() throws Exception {
+        try (var server = ConsoleServer.start(folder, true); var client = HttpClient.newHttpClient()) {
+            var home = server.url();
+            var token = "Bearer " + home.getFragment();
+            var floppy = home.resolve("/floppy");
+            var state = home.resolve("/state");
+            var live = JsonParser.parseString(request(client, state, token, null).body()).getAsJsonObject();
+            assertTrue(live.has("temporaryAddress"));
+            var temporary = live.get("temporaryAddress").getAsString();
+            assertEquals("filesystem", live.getAsJsonObject("devices").get(temporary).getAsString());
+            assertNotEquals(temporary, live.get("floppyAddress").getAsString());
+            assertEquals(409, request(client, floppy, token, "empty").statusCode());
+            assertEquals(204, request(client, home.resolve("/power"), token, "stop").statusCode());
+            assertEquals(403, request(client, floppy, null, "empty").statusCode());
+            assertEquals(405, request(client, floppy, token, null).statusCode());
+            assertEquals(400, request(client, floppy, token, "other").statusCode());
+            var initial = JsonParser.parseString(request(client, state, token, null).body()).getAsJsonObject();
+            assertEquals("installer", initial.get("floppy").getAsString());
+            for (String disk : new String[]{"empty", "data", "installer"}) {
+                assertEquals(204, request(client, floppy, token, disk).statusCode());
+                var view = JsonParser.parseString(request(client, state, token, null).body()).getAsJsonObject();
+                assertEquals(disk, view.get("floppy").getAsString());
+                assertEquals("STOPPED", view.get("state").getAsString());
+                if (disk.equals("empty")) {
+                    assertFalse(view.has("floppyAddress"));
+                } else {
+                    var address = view.get("floppyAddress").getAsString();
+                    assertEquals("filesystem", view.getAsJsonObject("devices").get(address).getAsString());
+                }
+            }
+        }
+    }
+
+    @Test
+    void basicConsoleHasNoFloppySlot() throws Exception {
+        try (var server = ConsoleServer.start(folder); var client = HttpClient.newHttpClient()) {
+            var home = server.url();
+            var token = "Bearer " + home.getFragment();
+            assertEquals(400, request(client, home.resolve("/floppy"), token, "data").statusCode());
+            var view = JsonParser.parseString(request(client, home.resolve("/state"), token, null).body()).getAsJsonObject();
+            assertFalse(view.has("floppy"));
+            assertFalse(view.has("floppyAddress"));
+        }
+    }
+
+    @Test
     void selectsOnlyTheRequestedScreenAndProtectsHardwareOperations() throws Exception {
         try (var server = ConsoleServer.start(folder); var client = HttpClient.newHttpClient()) {
             var home = server.url();
