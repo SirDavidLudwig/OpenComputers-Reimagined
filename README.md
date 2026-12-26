@@ -6,14 +6,17 @@ An Architectury mod for Minecraft Java Edition 26.4.1 on Fabric and NeoForge. Mi
 
 Start with a **Tier 3 Computer Case** or a **Creative Computer Case**. Both have a floppy slot for the installer. Find the parts in the **OpenComputers** creative tab or craft the survival versions.
 
-1. Place the case and use it with an empty main hand. Hover over a part to highlight compatible sockets. Roman numerals on empty sockets show their maximum tier. Each RAM tier covers two sizes.
-2. Install a **Tier 2 CPU**, two **512 KiB** memory modules, a **Tier 2 graphics card**, an **EEPROM (Lua BIOS)**, a **1 MiB hard drive** and the **OpenOS Installer**. An optional wired network card fits a second card slot.
-3. Click the green power switch next to the EEPROM. When the computer starts, click the triangular **Terminal** button on the left. At the `/home #` prompt, type `install` and press Enter. Wait for **Installation complete!** before turning off the computer.
-4. Press Esc to return to the case. Click the power switch to turn the computer off, remove the installer and power on again. Open the terminal and run `echo hello > note`. Power cycle the computer and run `cat note` to check persistence.
+1. Place the case. Put a **Tier 2 Screen** on top, facing you, and attach a **Keyboard** to the side or top of the screen. You can also place the keyboard on a solid block directly in front of the screen while facing it.
+2. Use the case with an empty main hand. Hover over a part to highlight compatible sockets. Roman numerals on empty sockets show their maximum tier. Each RAM tier covers two sizes.
+3. Install a **Tier 2 CPU**, two **512 KiB** memory modules, a **Tier 2 graphics card**, an **EEPROM (Lua BIOS)**, a **1 MiB hard drive** and the **OpenOS Installer**. An optional wired network card fits a second card slot.
+4. Click the green power switch next to the EEPROM. Press Esc and use the screen or keyboard with an empty main hand. At the `/home #` prompt, type `install` and press Enter. Wait for **Installation complete!** before turning off the computer.
+5. Press Esc and reopen the case. Click the power switch to turn the computer off, remove the installer and power on again. Open the terminal and run `echo hello > note`. Power cycle the computer and run `cat note` to check persistence.
 
 Sneak and use the case with an empty hand to toggle power directly. Turn off the computer to change parts. The case displays any boot error near the power switch. Older empty cases need hardware to start. Tier 1 and 2 cases can boot an installed drive of a compatible tier. Mining a case drops its installed parts separately. A placed case gets a new address.
 
-The case and terminal use the original 1.16.5 textures and Unscii font ([credits](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). The server supplies a built-in screen and keyboard. The GPU controls resolution and color depth. Each case has a private component network and unlimited power. External screen blocks, cables between cases and connections to power mods are still pending. Unloading stops the machine. A lit case cold-boots when loaded again, so save your work before leaving.
+The case and terminal use the original 1.16.5 textures and Unscii font ([credits](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). Existing cases now need physical peripherals for terminal access. Each screen connects to one adjacent case through its back, sides, top or bottom. Keep other cases clear of those faces. A case can drive multiple independent screens. Use the GPU’s `bind` method to select a screen by address. Without a keyboard the terminal is read-only.
+
+The lower of the screen and GPU tiers sets the maximum mode. Tier 1 supports 50 × 16 in black and white, Tier 2 supports 80 × 25 with 16 colors, and Tier 3 supports 160 × 50 with 256 colors. Each case has a private component network and unlimited power. Cables, multiblock screens and connections to power mods are still pending. Unloading stops the machine. A lit case cold-boots when loaded again, so save your work before leaving.
 
 Hard drives and writable floppies use sparse files in `<world>/opencomputers/`. Back up this directory with the world. Disk items carry the media ID, so copying an item refers to the same disk. Only one running case can open it at a time. A missing or damaged disk prevents startup. The BIOS, its boot preference and any firmware changes travel on the EEPROM item. The installer is read-only and has a separate recipe that uses a disk platter to avoid consuming a writable floppy.
 
@@ -29,7 +32,7 @@ The [recipes](common/src/main/resources/data/opencomputers/recipe) use the suppl
 
 The **OpenComputers** tab includes all 30 crafting materials. Grog and Chamelium currently serve as ingredients only. Nine Chamelium make a black block. Dye a block any of the 16 colors, split it back into nine Chamelium, or use four blocks with five ender pearls to make Artificial End Stone.
 
-The original recipe set skips the intermediate Circuit Board. It remains available in creative mode along with the creative-tier shells. Tablet and drone cases await their component bus and screen ingredients. Both survival tiers of microcontroller cases are craftable.
+The original recipe set skips the intermediate Circuit Board. It remains available in creative mode along with the creative-tier shells. Tablet and drone cases await their component bus ingredients. Both survival tiers of microcontroller cases are craftable.
 
 ## Run a standalone computer
 
@@ -180,7 +183,7 @@ Use a JDK 25 or newer and open this directory as a Gradle project. The wrapper c
 ./gradlew :neoforge:runClient
 ```
 
-The Fabric GameTest task runs the shared case in a temporary test world under `fabric/build/gametest/`. It checks registration, the creative tab, crafting and smelting, recipe unlocks, interaction, Lua boot, persistence and removal. Results are in `fabric/build/gametest.xml`. The client test opens the inventory, starts OpenOS, edits a command with the arrow keys and checks the terminal output. It saves screenshots in `fabric/build/client-gametest/screenshots/`. To check NeoForge manually, follow the same assembly steps and verify the prompt, `install` progress and saved file after reboot.
+The Fabric GameTest task runs the shared case in a temporary test world under `fabric/build/gametest/`. It checks registration, the creative tab, crafting and smelting, recipe unlocks, interaction, Lua boot, persistence and removal. Results are in `fabric/build/gametest.xml`. The client test opens the inventory, starts OpenOS, edits a command with the arrow keys and checks the terminal and in-world output. It saves screenshots in `fabric/build/client-gametest/screenshots/`. To check NeoForge manually, follow the same assembly steps and verify the prompt, `install` progress and saved file after reboot.
 
 For a dedicated development server, use `:fabric:runServer` or `:neoforge:runServer`. Each loader has its own `run/` directory. On startup, look for `Initializing OpenComputers Reimagined` in the log.
 

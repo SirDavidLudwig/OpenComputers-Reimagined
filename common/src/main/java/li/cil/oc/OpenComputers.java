@@ -157,6 +157,7 @@ public final class OpenComputers {
         if (Platform.getEnvironment() == dev.architectury.utils.Env.CLIENT) {
             CASE_MENU.listen(CaseScreen::register);
             TERMINAL_MENU.listen(TerminalScreen::register);
+            SCREEN_ENTITY.listen(ScreenRenderer::register);
         }
         var tabs = DeferredRegister.create(MOD_ID, Registries.CREATIVE_MODE_TAB);
         tabs.register("main", () -> CreativeTabRegistry.create(builder -> builder

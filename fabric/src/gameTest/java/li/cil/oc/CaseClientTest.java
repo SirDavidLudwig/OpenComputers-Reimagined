@@ -22,7 +22,7 @@ public class CaseClientTest implements FabricClientGameTest {
             world.getServer().runOnServer(server -> {
                 var player = connection.getServerPlayer();
                 var level = connection.getServerLevel();
-                var pos = player.blockPosition().east();
+                var pos = player.blockPosition().east(2);
                 var state = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:computer_case_3"))
                         .defaultBlockState();
                 level.setBlockAndUpdate(pos, state);
@@ -62,6 +62,28 @@ public class CaseClientTest implements FabricClientGameTest {
             context.getInput().typeChars("lua");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             awaitText(context, "lua>");
+            context.getInput().typeChars("local g=component.gpu; g.setBackground(0x00ff00); g.fill(1,15,80,5,' ')");
+            context.getInput().pressKey(InputConstants.KEY_RETURN);
+            context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.screen.display != null
+                    && menu.screen.display.cell(40, 16).background() != 0);
+            context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+            context.waitFor(mc -> mc.gui.screen() == null);
+            context.getInput().lookAt(context.computeOnClient(mc -> mc.player.blockPosition().east(2).above()));
+            context.waitTicks(5);
+            var panel = screenshot(context, "world-display");
+            int green = 0, yellow = 0;
+            for (int y = panel.getHeight() / 4; y < 3 * panel.getHeight() / 4; y++) {
+                for (int x = panel.getWidth() / 3; x < 2 * panel.getWidth() / 3; x++) {
+                    int rgb = panel.getRGB(x, y);
+                    int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+                    if (g > 150 && r < 90 && b < 90) green++;
+                    if (g > 160 && r > 160 && b < 90) yellow++;
+                }
+            }
+            if (green < 400 || yellow < 5)
+                throw new AssertionError("Missing in-world GPU fill or OpenOS text: " + green + ", " + yellow);
+            use(context, world, 2);
+            context.waitFor(mc -> mc.gui.screen() instanceof TerminalScreen);
             context.getInput().typeChars("component.screen.turnOff()");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.screen.display == null);
@@ -83,7 +105,7 @@ public class CaseClientTest implements FabricClientGameTest {
         world.getServer().runOnServer(server -> {
             var player = world.getConnection().getServerPlayer();
             var level = world.getConnection().getServerLevel();
-            var pos = player.blockPosition().east().above(height);
+            var pos = player.blockPosition().east(2).above(height);
             level.getBlockState(pos).useWithoutItem(level, player,
                     new BlockHitResult(player.position(), Direction.WEST, pos, false));
         });
