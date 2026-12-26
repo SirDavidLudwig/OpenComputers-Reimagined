@@ -1,5 +1,6 @@
 package li.cil.oc;
 
+import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.runtime.Machine;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -188,7 +189,10 @@ public class ComputerCaseGameTest {
 
     private static String text(ComputerCaseEntity pc) {
         var screen = pc.screen();
-        if (screen == null) return pc.error();
+        return screen == null ? pc.error() : text(screen);
+    }
+
+    private static String text(TextScreen screen) {
         var lines = new StringBuilder();
         for (int y = 1; y <= screen.viewportHeight(); y++) lines.append(screen.line(y).stripTrailing()).append('\n');
         return lines.toString().strip();
@@ -325,6 +329,58 @@ public class ComputerCaseGameTest {
                 "Worker result not published");
         pc.toggle();
         test.succeed();
+    }
+
+    @GameTest
+    public void concurrentOpenOSTerminals(GameTestHelper test) {
+        record Station(ComputerCaseEntity pc, Player player, TerminalMenu terminal, String token) {}
+        var stations = new java.util.ArrayList<Station>();
+        for (int i = 0; i < 64; i++) {
+            var pos = new BlockPos(i % 8, 1, i / 8);
+            var pc = place(test, pos, "computer_case_3");
+            var player = test.makeMockPlayer(GameType.SURVIVAL);
+            var at = test.absolutePos(pos);
+            player.setPos(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+            equip(menu(pc, player));
+            var display = (TerminalMenu) terminal(test, pos.above(), player, 2);
+            keyboard(test, pos.above(2));
+            pc.clock = () -> pc.uptime() * 50_000_000L;
+            stations.add(new Station(pc, player, display, "station" + i));
+            pc.toggle();
+        }
+        // GameTest fast-forwards time. Queue the entire batch before waiting on any worker.
+        int sentAt = 0;
+        for (int tick = 1; tick <= 500; tick++) {
+            for (var station : stations) station.pc.tick();
+            for (var station : stations) {
+                station.pc.awaitExecution();
+                test.assertTrue(station.pc.powered(), station.token + " stopped " + station.pc.error());
+            }
+            if (tick % 5 != 0) continue;
+            boolean ready = true;
+            for (var station : stations) {
+                var tag = station.terminal.screen.getUpdateTag(test.getLevel().registryAccess());
+                var screen = CaseFrame.decode(tag.getByteArray("display").orElseThrow());
+                String expected = sentAt == 0 ? "/home #" : "\n" + station.token + "\n/home #";
+                if (screen == null || !text(screen).endsWith(expected)) {
+                    if (tick == 500) test.fail(station.token + " stalled " + text(station.pc));
+                    ready = false;
+                    break;
+                }
+            }
+            if (!ready) continue;
+            if (sentAt == 0) {
+                sentAt = tick;
+                for (var station : stations) command(station.terminal, station.player, "echo " + station.token);
+            } else {
+                OpenComputers.LOGGER.info("64 OpenOS terminals ready at tick {}, all echoed in {} ticks",
+                        sentAt, tick - sentAt);
+                for (var station : stations) station.pc.toggle();
+                test.succeed();
+                return;
+            }
+        }
+        test.fail("Concurrent terminals never finished");
     }
 
     @GameTest
