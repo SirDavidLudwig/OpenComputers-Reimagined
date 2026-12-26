@@ -24,7 +24,7 @@ public final class Drive {
             entry("getPlatterCount", direct(64, "Platter count", (d,c,a) -> new Object[]{d.performance.platters()})),
             entry("readSector", new Callback<Drive>("Read one sector", READ_RATE, Callback.Access.METHOD, (d,c,a) -> {
                 int start = d.offset(integer(a, 0), SECTOR);
-                if (!d.access(c, start, SECTOR, false)) return noEnergy();
+                d.access(start, false);
                 byte[] result = d.read(start, SECTOR);
                 d.complete(c, start / SECTOR);
                 return new Object[]{result};
@@ -33,14 +33,14 @@ public final class Drive {
                 int start = d.offset(integer(a, 0), SECTOR);
                 byte[] value = a.checkByteArray(1);
                 if (value.length > SECTOR) throw new IllegalArgumentException("sector overflow");
-                if (!d.access(c, start, value.length, true)) return noEnergy();
+                d.access(start, true);
                 d.data.write(start, ByteBuffer.wrap(value));
                 d.complete(c, start / SECTOR);
                 return new Object[]{true};
             }, d -> d.performance.sectorWrites())),
             entry("readByte", new Callback<Drive>("Read an unsigned byte", 48, Callback.Access.METHOD, (d,c,a) -> {
                 int start = d.offset(integer(a, 0), 1);
-                if (!d.access(c, start, 1, false)) return noEnergy();
+                d.access(start, false);
                 int value = Byte.toUnsignedInt(d.read(start, 1)[0]);
                 d.complete(c, start / SECTOR);
                 return new Object[]{value};
@@ -49,7 +49,7 @@ public final class Drive {
                 int value = integer(a, 1);
                 if (value < 0 || value > 255) throw new IllegalArgumentException("invalid byte");
                 int start = d.offset(integer(a, 0), 1);
-                if (!d.access(c, start, 1, true)) return noEnergy();
+                d.access(start, true);
                 d.data.write(start, ByteBuffer.wrap(new byte[]{(byte) value}));
                 d.complete(c, start / SECTOR);
                 return new Object[]{true};
@@ -131,24 +131,13 @@ public final class Drive {
     private final ArrayList<Range> claimed = new ArrayList<>();
     private record Range(int start, int end, Runnable flush) {}
 
-    // Charge at the guest boundary. Volume maintenance also uses blocks but isn't a second transfer.
-    static boolean consumeEnergy(CallContext caller, int bytes, boolean write) {
-        return bytes == 0 || caller.consumeEnergy(bytes * (write ? 0.25 : 0.1) / 1024);
-    }
-
-    static Object[] noEnergy() { return new Object[]{null, "not enough energy"}; }
-
-    private boolean access(CallContext caller, int offset, int bytes, boolean write) {
-        Runnable flush = null;
+    private void access(int offset, boolean write) {
         for (var range : claimed) {
             if (offset < range.start || offset >= range.end) continue;
             if (write) throw new IllegalArgumentException("drive range in use");
-            flush = range.flush;
-            break;
+            range.flush.run();
+            return;
         }
-        if (!consumeEnergy(caller, bytes, write)) return false;
-        if (flush != null) flush.run();
-        return true;
     }
 
     private int rangeStart(int first, int count) {

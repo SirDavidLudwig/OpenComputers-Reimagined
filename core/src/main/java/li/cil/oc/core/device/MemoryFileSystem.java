@@ -25,6 +25,8 @@ public final class MemoryFileSystem implements Callback.DirectCost {
     private static final int MAX_PATH = 1024;
     private static final int MAX_HANDLES = 16;
     private static final int MAX_READ = 2048;
+    private static final double READ_COST_PER_BYTE = 0.1 / 1024;
+    private static final double WRITE_COST_PER_BYTE = 0.25 / 1024;
     public static final ComponentType<MemoryFileSystem> TYPE = new ComponentType<>("filesystem", Map.ofEntries(
             entry("getLabel", new Callback<>("Disk label", (d,c,a) -> result(d.label))),
             entry("setLabel", new Callback<>("Replace label", (d,c,a) -> {
@@ -53,7 +55,7 @@ public final class MemoryFileSystem implements Callback.DirectCost {
             entry("open", direct(4, "Open r, w or a", (d,c,a) -> d.open(c, path(a, 0),
                     a.isDefined(1) ? a.checkString(1) : "r"))),
             entry("close", direct("Release descriptor", (d,c,a) -> d.close(c, a.checkInteger(0)))),
-            entry("read", readCallback(15, false)),
+            entry("read", direct(15, "Read bytes", (d,c,a) -> d.read(c, d.handle(c,a), a.checkInteger(1)))),
             entry("write", new Callback<MemoryFileSystem>("Write bytes", 0, Callback.Access.METHOD,
                     (d,c,a) -> d.write(c, d.handle(c,a), a.checkByteArray(1)),
                     d -> d.drive == null ? 0 : d.drive.performance().fileWrites())),
@@ -67,10 +69,6 @@ public final class MemoryFileSystem implements Callback.DirectCost {
 
     private static Callback<MemoryFileSystem> direct(int limit, String doc, Callback.Handler<MemoryFileSystem> handler) {
         return new Callback<>(doc, limit, Callback.Access.METHOD, handler);
-    }
-
-    static Callback<MemoryFileSystem> readCallback(int limit, boolean bundledFloppy) {
-        return direct(limit, "Read bytes", (d,c,a) -> d.read(c, d.handle(c,a), a.checkInteger(1), bundledFloppy));
     }
 
     private static final class File {
@@ -336,12 +334,12 @@ public final class MemoryFileSystem implements Callback.DirectCost {
         return result(h.position = (int) next);
     }
 
-    private Object[] read(CallContext caller, Handle h, int count, boolean bundledFloppy) {
+    private Object[] read(CallContext caller, Handle h, int count) {
         if (h == null || h.mode != 'r') return error("bad file descriptor");
         if (count < 0) throw new IllegalArgumentException("negative count");
         int n = Math.min(Math.min(MAX_READ, count), h.file.length() - h.position);
         if (n <= 0) return result(null);
-        if ((volume != null || bundledFloppy) && !Drive.consumeEnergy(caller, n, false)) return Drive.noEnergy();
+        if (!caller.consumeEnergy(n * READ_COST_PER_BYTE)) return error("not enough energy");
         byte[] bytes = h.file.read(h.position, n);
         transferred(caller, h.file, h.position, n, false);
         h.position += n;
@@ -355,9 +353,10 @@ public final class MemoryFileSystem implements Callback.DirectCost {
         int start = h.mode == 'a' ? file.length() : h.position;
         long end = (long) start + bytes.length;
         if (end - allocated(file.length()) > capacity - used) return error("not enough space");
+        // Filling a seek gap takes drive time, but only the guest's payload costs energy.
+        if (!caller.consumeEnergy(bytes.length * WRITE_COST_PER_BYTE)) return error("not enough energy");
         int transferStart = Math.min(start, file.length());
         int transferredBytes = (int) end - transferStart;
-        if (volume != null && !Drive.consumeEnergy(caller, transferredBytes, true)) return Drive.noEnergy();
         int previous = allocated(file.length());
         dirty = true;
         if (file.blocks != null) file.blocks.transfer(start, bytes, true);
