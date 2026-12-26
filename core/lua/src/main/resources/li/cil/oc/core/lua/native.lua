@@ -1,5 +1,5 @@
 -- Only this bootstrap sees the debug hooks, persistence controls and Java bridge.
-local host, boot, environment, secret, seed = ...
+local host, boot, environment, secret, seed, patterns = ...
 eris.settings("spkey", secret)
 local setmeta, getmeta = debug.setmetatable, getmetatable
 local sethook, traceback, raise = debug.sethook, debug.traceback, error
@@ -82,23 +82,14 @@ function string.format(fmt, value, ...)
   end
   return format(fmt, value, ...)
 end
--- Lua 5.3's gmatch iterator owns an opaque C buffer that Eris cannot save.
-local find, sub = string.find, string.sub
-function string.gmatch(s, pattern)
-  if sub(pattern, 1, 1) == "^" then pattern = "%"..pattern end
-  local pos, last = 1
-  return function()
-    while pos <= #s + 1 do
-      local match = pack(find(s, pattern, pos))
-      if not match[1] then return end
-      if match[2] ~= last then
-        last, pos = match[2], match[2] + 1
-        if match.n == 2 then return sub(s, match[1], last) end
-        return unpack(match, 3, match.n)
-      end
-      pos = pos + 1
-    end
-  end
+-- Old images refer to the C functions by their public names. Resolve those
+-- references to the guarded functions, including captured method aliases.
+for _, name in ipairs({"find", "match", "gsub", "gmatch"}) do
+  permanent("native."..name, string[name])
+end
+assert(load(patterns, "=patterns"))()
+for _, name in ipairs({"find", "match", "gsub", "gmatch"}) do
+  permanent("string."..name, string[name])
 end
 -- Lua 5.3 uses the process RNG. Keep a private xorshift64* state in the saved closure.
 local integer, check = math.tointeger, assert

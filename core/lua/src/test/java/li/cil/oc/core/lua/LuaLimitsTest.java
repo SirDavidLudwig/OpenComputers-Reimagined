@@ -282,6 +282,80 @@ class LuaLimitsTest {
         }
     }
 
+    static Stream<Arguments> patternCalls() {
+        return Stream.of("s:find(p)", "s:match(p)", "s:gmatch(p)()", "s:gsub(p, 'ok')")
+                .flatMap(call -> Stream.of(false, true).map(nativeEngine -> Arguments.of(nativeEngine, call)));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.MethodSource("patternCalls")
+    void patternBacktrackingSpendsCpuEvenOnShortInputs(boolean nativeEngine, String call) throws Exception {
+        this.nativeEngine = nativeEngine;
+        runtime = runtime(new ComputerConfig(1, 256, 2));
+        // A finite search that completes quickly even on an unguarded VM.
+        try (var pc = boot(new MachineHardware(ONE, K512),
+                "local s, p = ('a'):rep(14), ('a?'):rep(12)..'b'; " + call)) {
+            run(pc, 15);
+            assertEquals(CRASHED, pc.state());
+            assertTrue(pc.lastError().getMessage().contains("too long without yielding"), pc.lastError().toString());
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void longPatternSearchesYieldAndResumeWithExactCaptures(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
+        try (var pc = boot(new MachineHardware(ONE, K512), """
+                local s = ("x"):rep(6000) .. " [id=42]!"
+                local a, b, id, n = s:find("%f[%[]%[(%a+)=(%d+)%]")
+                assert(a == 6002 and b == 6008 and id == "id" and n == "42")
+                """)) {
+            run(pc, 4);
+            assertEquals(RUNNING, pc.state());
+            if (nativeEngine) {
+                var image = pc.snapshot();
+                pc.stop();
+                pc.restore(image);
+            }
+            stopped(pc, 96);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void guardedPatternsKeepLuaSemantics(boolean nativeEngine) throws Exception {
+        this.nativeEngine = nativeEngine;
+        try (var pc = boot(new MachineHardware(TWO, K512), """
+                local pad = (" "):rep(512)
+                local s = pad .. "ababa (a(b)c) 123 ab"
+                assert(s:match("^(a.-b)%1a", 513) == "ab")
+                assert(s:match("%b()") == "(a(b)c)")
+                assert(s:match("(%d+)%s+%a+$", -6) == "123")
+                assert(s:match("()(%a+)%s*$", -2) == #s-1)
+                assert(s:find("a(b", 1, true) == 520)
+                assert(not s:find("^ab", #s + 2))
+                assert(not pcall(string.match, s, "[unfinished"))
+                assert(not pcall(string.match, s, "%1"))
+                local iter = (pad .. "a12 b34"):gmatch("(%a)(%d+)")
+                local a, b = iter()
+                assert(a == "a" and b == "12")
+                a, b = iter()
+                assert(a == "b" and b == "34" and iter() == nil)
+                assert((pad .. "^ab"):gmatch("^%a+")() == "^ab")
+                local out, count = s:gsub("(%a+)%s*(%d+)", "%%-%0-%2-%1")
+                assert(out == s and count == 0)
+                out, count = (pad .. "a1b2"):gsub("(%a)(%d)", "%%-%0-%2-%1", 1)
+                assert(out == pad .. "%-a1-1-ab2" and count == 1)
+                assert((pad .. "a1b2"):gsub("(%a)%d", {a="yes", b=false}) == pad .. "yesb2")
+                assert((pad .. "a1b2"):gsub("(%a)(%d)", function(k,v) return v..k end) == pad .. "1a2b")
+                assert((pad .. "z"):gsub("^()", "!") == "!" .. pad .. "z")
+                assert((pad .. "aa"):gsub("a*$", "-") == pad .. "-")
+                assert((pad .. string.char(0) .. "]"):match("%z([]])") == "]")
+                """)) {
+            stopped(pc, 100);
+        }
+    }
+
     static Stream<Arguments> watchdogPrograms() {
         return Stream.of(
                 "while true do end",

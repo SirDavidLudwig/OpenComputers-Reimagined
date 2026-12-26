@@ -103,6 +103,8 @@ final class CobaltArchitecture implements Architecture {
         }));
         state.globals().rawset("component", component);
         LuaValue environment = temporaryDisk == null ? NIL : openOSEnvironment(computer);
+        var patterns = LoadState.load(state, new ByteArrayInputStream(LuaArchitecture.resource("patterns.lua")), "=patterns", state.globals());
+        LuaThread.run(new LuaThread(state, patterns), NONE);
         var bootstrap = LoadState.load(state, new ByteArrayInputStream(LuaArchitecture.resource("boot.lua")), "=boot", state.globals());
         thread = new LuaThread(state, bootstrap);
         memory.start(thread);
