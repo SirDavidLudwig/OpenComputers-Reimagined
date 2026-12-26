@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "cic",
+    " P "
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "c": "opencomputers:microchip_2",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:ram_3"
+  }
+}

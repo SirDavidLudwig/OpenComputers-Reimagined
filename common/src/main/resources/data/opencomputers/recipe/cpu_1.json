@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iri",
+    "CUC",
+    "iAi"
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "r": "#c:dusts/redstone",
+    "C": "opencomputers:microchip_1",
+    "U": "opencomputers:control_unit",
+    "A": "opencomputers:alu"
+  },
+  "result": {
+    "id": "opencomputers:cpu_1"
+  }
+}

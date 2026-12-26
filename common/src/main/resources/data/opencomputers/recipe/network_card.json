@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "cC",
+    " B"
+  ],
+  "key": {
+    "C": "opencomputers:microchip_1",
+    "B": "opencomputers:card_base",
+    "c": "minecraft:copper_ingot"
+  },
+  "result": {
+    "id": "opencomputers:network_card"
+  }
+}

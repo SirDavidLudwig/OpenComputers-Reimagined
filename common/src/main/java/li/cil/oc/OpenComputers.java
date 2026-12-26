@@ -35,14 +35,42 @@ public final class OpenComputers {
     private static final DeferredRegister<BlockEntityType<?>> ENTITIES =
             DeferredRegister.create(MOD_ID, Registries.BLOCK_ENTITY_TYPE);
 
-    private static final RegistrySupplier<ComputerCaseBlock> CASE = BLOCKS.register(CASE_ID,
-            () -> new ComputerCaseBlock(BlockBehaviour.Properties.of()
-                    .setId(ResourceKey.create(Registries.BLOCK, CASE_ID))
-                    .strength(3.5f).sound(BlockSoundSets.METAL).requiresCorrectToolForDrops()
-                    .lightLevel(state -> state.getValue(BlockStateProperties.LIT) ? 5 : 0)));
-    private static final RegistrySupplier<BlockItem> CASE_ITEM = blockItem(CASE);
+    private static final List<RegistrySupplier<ComputerCaseBlock>> CASES = List.of(
+            computerCase("computer_case", 1), computerCase("computer_case_2", 2),
+            computerCase("computer_case_3", 3), computerCase("computer_case_creative", 4));
     static final RegistrySupplier<BlockEntityType<ComputerCaseEntity>> CASE_ENTITY = ENTITIES.register(CASE_ID,
-            () -> new BlockEntityType<>(ComputerCaseEntity::new, Set.of(CASE.get())));
+            () -> new BlockEntityType<>(ComputerCaseEntity::new, Set.of(
+                    CASES.get(0).get(), CASES.get(1).get(), CASES.get(2).get(), CASES.get(3).get())));
+
+    private static RegistrySupplier<ComputerCaseBlock> computerCase(String name, int tier) {
+        var id = Identifier.fromNamespaceAndPath(MOD_ID, name);
+        var block = BLOCKS.register(id, () -> new ComputerCaseBlock(BlockBehaviour.Properties.of()
+                .setId(ResourceKey.create(Registries.BLOCK, id))
+                .strength(3.5f).sound(BlockSoundSets.METAL).requiresCorrectToolForDrops()
+                .lightLevel(state -> state.getValue(BlockStateProperties.LIT) ? 5 : 0), tier));
+        blockItem(block);
+        return block;
+    }
+
+    private static void part(String name, HardwareItem.Type type, int model) {
+        var id = Identifier.fromNamespaceAndPath(MOD_ID, name);
+        ITEMS.register(id, () -> new HardwareItem(new Item.Properties()
+                .setId(ResourceKey.create(Registries.ITEM, id)), type, model));
+    }
+
+    private static void registerHardware() {
+        for (int i = 1; i <= 3; i++) {
+            part("cpu_" + i, HardwareItem.Type.CPU, i);
+            part("graphics_card_" + i, HardwareItem.Type.GPU, i);
+            part("hard_drive_" + i, HardwareItem.Type.HDD, i);
+        }
+        for (int i = 1; i <= 6; i++) part("ram_" + i, HardwareItem.Type.RAM, i);
+        part("cpu_creative", HardwareItem.Type.CPU, 4);
+        part("eeprom", HardwareItem.Type.EEPROM, 1);
+        part("network_card", HardwareItem.Type.MODEM, 1);
+        part("floppy_disk", HardwareItem.Type.FLOPPY, 1);
+        part("openos_disk", HardwareItem.Type.INSTALLER, 1);
+    }
 
     private OpenComputers() {}
 
@@ -90,17 +118,18 @@ public final class OpenComputers {
 
     public static void init() {
         registerMaterials();
+        registerHardware();
         BLOCKS.register();
         ITEMS.register();
         ENTITIES.register();
         var tabs = DeferredRegister.create(MOD_ID, Registries.CREATIVE_MODE_TAB);
         tabs.register("main", () -> CreativeTabRegistry.create(builder -> builder
                 .title(Component.translatable("itemGroup.opencomputers"))
-                .icon(() -> CASE_ITEM.get().getDefaultInstance())
+                .icon(() -> CASES.get(0).get().asItem().getDefaultInstance())
                 .displayItems((parameters, output) -> ITEMS.forEach(item -> output.accept(item.get())))));
         tabs.register();
         CreativeTabRegistry.appendStack(ResourceKey.create(Registries.CREATIVE_MODE_TAB,
-                Identifier.withDefaultNamespace("redstone_blocks")), () -> CASE_ITEM.get().getDefaultInstance());
+                Identifier.withDefaultNamespace("redstone_blocks")), () -> CASES.get(0).get().asItem().getDefaultInstance());
         LOGGER.info("Initializing OpenComputers Reimagined for Minecraft {}", Platform.getMinecraftVersion());
     }
 }

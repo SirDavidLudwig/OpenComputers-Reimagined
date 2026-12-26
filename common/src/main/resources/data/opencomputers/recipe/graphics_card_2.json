@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "CAM",
+    " B "
+  ],
+  "key": {
+    "C": "opencomputers:microchip_2",
+    "B": "opencomputers:card_base",
+    "A": "opencomputers:alu",
+    "M": "opencomputers:ram_3"
+  },
+  "result": {
+    "id": "opencomputers:graphics_card_2"
+  }
+}

@@ -1,0 +1,40 @@
+package li.cil.oc;
+
+import com.google.gson.JsonParser;
+import org.junit.jupiter.api.Test;
+
+import javax.imageio.ImageIO;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class HardwareResourcesTest {
+    @Test void everyPartHasAnIconNameAndSurvivalRecipeExceptCreativeHardware() throws Exception {
+        String assets = "/assets/opencomputers/";
+        var names = JsonParser.parseReader(new InputStreamReader(getClass().getResourceAsStream(
+                assets + "lang/en_us.json"), StandardCharsets.UTF_8)).getAsJsonObject();
+        for (String part : """
+                cpu_1 cpu_2 cpu_3 cpu_creative ram_1 ram_2 ram_3 ram_4 ram_5 ram_6
+                graphics_card_1 graphics_card_2 graphics_card_3 network_card eeprom
+                hard_drive_1 hard_drive_2 hard_drive_3 floppy_disk openos_disk
+                computer_case_2 computer_case_3 computer_case_creative
+                """.strip().split("\\s+")) {
+            boolean block = part.startsWith("computer_case");
+            assertTrue(names.has((block ? "block." : "item.") + "opencomputers." + part), part);
+            assertNotNull(getClass().getResource(assets + "items/" + part + ".json"), part);
+            if (block) {
+                assertNotNull(getClass().getResource(assets + "blockstates/" + part + ".json"));
+                assertNotNull(getClass().getResource("/data/opencomputers/loot_table/blocks/" + part + ".json"));
+            } else {
+                assertNotNull(getClass().getResource(assets + "models/item/" + part + ".json"));
+                try (var in = getClass().getResourceAsStream(assets + "textures/item/" + part + ".png")) {
+                    assertNotNull(in, part);
+                    assertNotNull(ImageIO.read(in), part);
+                }
+            }
+            assertEquals(!part.endsWith("creative"),
+                    getClass().getResource("/data/opencomputers/recipe/" + part + ".json") != null, part);
+        }
+    }
+}

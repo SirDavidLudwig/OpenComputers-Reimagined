@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "grg",
+    "CUC",
+    "gAg"
+  ],
+  "key": {
+    "g": "#c:nuggets/gold",
+    "r": "#c:dusts/redstone",
+    "C": "opencomputers:microchip_2",
+    "U": "opencomputers:control_unit",
+    "A": "opencomputers:alu"
+  },
+  "result": {
+    "id": "opencomputers:cpu_2"
+  }
+}

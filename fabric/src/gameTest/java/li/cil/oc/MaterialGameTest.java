@@ -139,6 +139,23 @@ public class MaterialGameTest {
     }
 
     @GameTest
+    public void caseHardware(GameTestHelper test) {
+        var chip = item("microchip_1");
+        var pcb = item("printed_circuit_board");
+        craft(test, "cpu_1", 1, 3, IRON_NUGGET, REDSTONE, IRON_NUGGET, chip, item("control_unit"), chip,
+                IRON_NUGGET, item("alu"), IRON_NUGGET);
+        craft(test, "ram_1", 1, 3, chip, IRON_NUGGET, chip, AIR, pcb, AIR);
+        craft(test, "graphics_card_1", 1, 3, chip, item("alu"), item("ram_1"), AIR, item("card_base"), AIR);
+        craft(test, "computer_case_3", 1, 3, DIAMOND, item("microchip_3"), DIAMOND, IRON_BARS, CHEST,
+                IRON_BARS, DIAMOND, pcb, DIAMOND);
+        for (String name : List.of("hard_drive_1", "hard_drive_2", "hard_drive_3", "network_card",
+                "openos_disk", "floppy_disk", "eeprom", "cpu_creative")) {
+            test.assertTrue(item(name).getDefaultMaxStackSize() == 1, name + " must be a single part");
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void recipeBook(GameTestHelper test) {
         var level = test.getLevel();
         var recipes = level.recipeAccess().getRecipes().stream().map(holder -> holder.id())

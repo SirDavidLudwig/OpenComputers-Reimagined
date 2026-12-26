@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "CDd",
+    "PDp",
+    "CDd"
+  ],
+  "key": {
+    "d": "minecraft:diamond",
+    "p": "minecraft:piston",
+    "D": "opencomputers:disk_platter",
+    "P": "opencomputers:printed_circuit_board",
+    "C": "opencomputers:microchip_3"
+  },
+  "result": {
+    "id": "opencomputers:hard_drive_3"
+  }
+}

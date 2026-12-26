@@ -1,0 +1,6 @@
+{
+  "parent": "opencomputers:block/computer_case",
+  "textures": {
+    "trim": "minecraft:block/gold_block"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gTg",
+    "pCp",
+    "grg"
+  ],
+  "key": {
+    "g": "#c:nuggets/gold",
+    "p": "minecraft:paper",
+    "r": "minecraft:redstone_torch",
+    "T": "opencomputers:transistor",
+    "C": "opencomputers:microchip_1"
+  },
+  "result": {
+    "id": "opencomputers:eeprom"
+  }
+}

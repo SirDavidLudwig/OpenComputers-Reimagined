@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ili",
+    "pDp",
+    "ipi"
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "p": "minecraft:paper",
+    "l": "minecraft:lever",
+    "D": "opencomputers:disk_platter"
+  },
+  "result": {
+    "id": "opencomputers:floppy_disk"
+  }
+}

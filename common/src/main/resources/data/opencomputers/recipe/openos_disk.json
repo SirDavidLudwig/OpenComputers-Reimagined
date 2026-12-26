@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ibi",
+    "pDp",
+    "ipi"
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "p": "minecraft:paper",
+    "b": "minecraft:book",
+    "D": "opencomputers:disk_platter"
+  },
+  "result": {
+    "id": "opencomputers:openos_disk"
+  }
+}

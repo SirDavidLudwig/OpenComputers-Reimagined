@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gCg",
+    "bcb",
+    "gPg"
+  ],
+  "key": {
+    "g": "#c:ingots/gold",
+    "c": "#c:chests",
+    "b": "minecraft:iron_bars",
+    "C": "opencomputers:microchip_2",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:computer_case_2"
+  }
+}

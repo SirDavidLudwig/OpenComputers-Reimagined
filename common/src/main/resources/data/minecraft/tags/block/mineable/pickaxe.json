@@ -17,6 +17,9 @@
     "opencomputers:green_chamelium",
     "opencomputers:red_chamelium",
     "opencomputers:black_chamelium",
-    "opencomputers:artificial_end_stone"
+    "opencomputers:artificial_end_stone",
+    "opencomputers:computer_case_2",
+    "opencomputers:computer_case_3",
+    "opencomputers:computer_case_creative"
   ]
 }

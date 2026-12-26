@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "CDg",
+    "PDp",
+    "CDg"
+  ],
+  "key": {
+    "g": "#c:ingots/gold",
+    "p": "minecraft:piston",
+    "D": "opencomputers:disk_platter",
+    "P": "opencomputers:printed_circuit_board",
+    "C": "opencomputers:microchip_2"
+  },
+  "result": {
+    "id": "opencomputers:hard_drive_2"
+  }
+}

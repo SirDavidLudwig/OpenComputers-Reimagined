@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "drd",
+    "CUC",
+    "dAd"
+  ],
+  "key": {
+    "d": "opencomputers:diamond_chip",
+    "r": "#c:dusts/redstone",
+    "C": "opencomputers:microchip_3",
+    "U": "opencomputers:control_unit",
+    "A": "opencomputers:alu"
+  },
+  "result": {
+    "id": "opencomputers:cpu_3"
+  }
+}

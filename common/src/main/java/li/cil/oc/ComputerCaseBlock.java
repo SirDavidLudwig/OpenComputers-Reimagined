@@ -20,8 +20,11 @@ import net.minecraft.world.phys.BlockHitResult;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
 final class ComputerCaseBlock extends HorizontalDirectionalBlock implements EntityBlock {
-    ComputerCaseBlock(Properties properties) {
+    final int tier;
+
+    ComputerCaseBlock(Properties properties, int tier) {
         super(properties);
+        this.tier = tier;
         registerDefaultState(defaultBlockState().setValue(FACING, Direction.NORTH).setValue(LIT, false));
     }
 
