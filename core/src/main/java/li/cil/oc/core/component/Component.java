@@ -7,6 +7,11 @@ public final class Component<T> {
     private final ComponentType<T> type;
     private final T device;
 
+    /** A device with a continuous load, billed by the connected machine each tick. */
+    public interface PowerConsumer {
+        void updatePower(CallContext caller);
+    }
+
     public interface DeviceInfo {
         java.util.Map<String, String> deviceInfo();
     }

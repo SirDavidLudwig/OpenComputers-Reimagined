@@ -17,6 +17,10 @@ import java.util.UUID;
 public final class Machine implements CallContext, AutoCloseable {
     public enum State { STOPPED, RUNNING, SLEEPING, CRASHED, CLOSED }
 
+    private static final double RUN_COST = 0.5;
+    private static final double SLEEP_COST = RUN_COST * 0.1;
+    private final EnergyBuffer power = new EnergyBuffer();
+
     private final RuntimeHost host;
     private final String name;
     private final Architecture.Factory factory;
@@ -47,6 +51,11 @@ public final class Machine implements CallContext, AutoCloseable {
         var current = context;
         return state == State.RUNNING && current != null && current.pauseTicks() > 0 ? State.SLEEPING : state;
     }
+    public EnergyBuffer power() { return power; }
+    @Override public double energy() { return power.unlimited() ? Double.POSITIVE_INFINITY : power.stored(); }
+    @Override public double maxEnergy() { return power.capacity(); }
+    @Override public boolean consumeEnergy(double amount) { return power.consume(amount); }
+
     public Exception lastError() { return lastError; }
 
     @Override
@@ -92,7 +101,9 @@ public final class Machine implements CallContext, AutoCloseable {
         }
     }
 
-    public boolean start() {
+    public boolean start() { return start(false); }
+
+    private boolean start(boolean restoring) {
         if (busy || engine != null || state == State.CLOSED) return false;
         busy = true;
         lastError = null;
@@ -101,6 +112,7 @@ public final class Machine implements CallContext, AutoCloseable {
             if (hardware.cpu() == MachineHardware.Cpu.NONE) throw new IllegalStateException("no CPU");
             checkComponents();
             if (hardware.memory().isEmpty()) throw new IllegalStateException("no RAM");
+            if (!restoring && energy() < RUN_COST) throw new IllegalStateException("not enough energy");
             engine = Objects.requireNonNull(factory.open(context), "Architecture factory returned null");
             state = State.RUNNING;
             return true;
@@ -121,7 +133,11 @@ public final class Machine implements CallContext, AutoCloseable {
         try {
             checkComponents();
             context.advanceClock();
-            if (state == State.SLEEPING && --delay > 0 && !context.hasSignals()) return;
+            boolean sleeping = state == State.SLEEPING && --delay > 0 && !context.hasSignals();
+            double cost = sleeping && context.pauseTicks() == 0 ? SLEEP_COST : RUN_COST;
+            if (!consumeEnergy(cost)) throw new IllegalStateException("not enough energy");
+            node.powerComponents(caller -> caller instanceof Machine machine && machine.engine != null);
+            if (sleeping) return;
             state = State.RUNNING;
             if (context.pauseTicks() > 0) return;
             context.beginTick(pending != null);
@@ -164,12 +180,13 @@ public final class Machine implements CallContext, AutoCloseable {
 
     private static final int FORMAT = 0x4f434d01;
     private static final int PAUSED = 0x4f434d02;
+    private static final int POWERED = 0x4f434d03;
 
     /** Capture live execution between ticks. The host saves device state alongside this image. */
     public byte[] snapshot() throws IOException {
         if (busy || engine == null) throw new IOException("Expected a running machine between ticks");
         int pause = context.pauseTicks();
-        return DeviceImage.encode(pause > 0 ? PAUSED : FORMAT, out -> {
+        return DeviceImage.encode(POWERED, out -> {
             out.writeUTF(name);
             out.writeUTF(node.address().toString());
             out.writeUTF(hardware.cpu().name());
@@ -178,7 +195,8 @@ public final class Machine implements CallContext, AutoCloseable {
             out.writeInt(config.yieldTimeoutTicks());
             out.writeLong(context.uptimeTicks());
             out.writeInt(state == State.SLEEPING ? delay : 0);
-            if (pause > 0) out.writeInt(pause);
+            out.writeInt(pause);
+            power.write(out);
             out.writeBoolean(pending != null);
             // Finishing a non-yieldable library call for Eris can enqueue a signal.
             byte[] continuation = engine.snapshot();
@@ -192,32 +210,39 @@ public final class Machine implements CallContext, AutoCloseable {
     /** Restore a trusted image into a stopped machine with the same identity and hardware. */
     public void restore(byte[] image) throws IOException {
         if (busy || engine != null || state == State.CLOSED) throw new IOException("Expected a stopped machine");
-        boolean paused = image.length >= 4 && java.nio.ByteBuffer.wrap(image).getInt() == PAUSED;
-        var in = DeviceImage.open(paused ? PAUSED : FORMAT, image);
+        int version = image.length < 4 ? 0 : java.nio.ByteBuffer.wrap(image).getInt();
+        if (version != FORMAT && version != PAUSED && version != POWERED)
+            throw new IOException("Unknown machine image");
+        var in = DeviceImage.open(version, image);
         if (!name.equals(in.readUTF()) || !node.address().toString().equals(in.readUTF())
                 || !hardware.cpu().name().equals(in.readUTF()) || hardware.memoryBytes() != in.readInt()
                 || hardware.callBudget() != in.readDouble() || config.yieldTimeoutTicks() != in.readInt())
             throw new IOException("Machine identity or hardware changed");
         long uptime = in.readLong();
         int sleep = in.readInt();
-        int pause = paused ? in.readInt() : 0;
-        if (paused && pause < 1) throw new IOException("Invalid device pause");
+        int pause = version == FORMAT ? 0 : in.readInt();
+        if (pause < 0 || (version == PAUSED && pause == 0)) throw new IOException("Invalid device pause");
+        var savedPower = version == POWERED ? EnergyBuffer.read(in) : null;
         boolean deferred = in.readBoolean();
         int count = in.readInt();
         if (uptime < 0 || sleep < 0 || (deferred && sleep > 0) || count < 0 || count > config.maxSignalQueueSize())
             throw new IOException("Invalid machine state");
         var signals = new ArrayList<Signal>();
         for (int i = 0; i < count; i++) signals.add(Signal.read(in, hardware.memoryBytes()));
-        if (!start()) throw new IOException("Cannot start machine", lastError);
+        double oldCapacity = power.capacity(), oldCharge = power.stored();
+        boolean oldMode = power.unlimited();
+        if (savedPower != null) power.configure(savedPower.capacity(), savedPower.stored(), savedPower.unlimited());
         try {
+            if (!start(true)) throw new IOException("Cannot start machine", lastError);
             context.restore(uptime, signals);
-            if (paused) context.pause(pause);
+            if (pause > 0) context.pause(pause);
             delay = sleep;
             state = sleep > 0 ? State.SLEEPING : State.RUNNING;
             pending = engine.restore(in.readAllBytes(), deferred);
             if ((pending != null) != deferred) throw new IOException("Invalid pending host call");
         } catch (Exception error) {
-            finish(error);
+            if (engine != null) finish(error);
+            power.configure(oldCapacity, oldCharge, oldMode);
             throw new IOException("Cannot resume machine", error);
         }
     }

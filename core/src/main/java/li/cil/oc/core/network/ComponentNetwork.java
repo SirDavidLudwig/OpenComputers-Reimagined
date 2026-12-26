@@ -241,6 +241,22 @@ public final class ComponentNetwork {
             return components().containsKey(address) ? nodes.get(address).component.device() : null;
         }
 
+        /** A shared device draws from the lowest-address active computer that can see it. */
+        public void powerComponents(Predicate<CallContext> active) {
+            for (var id : components().keySet()) {
+                if (!(device(id) instanceof Component.PowerConsumer consumer)) continue;
+                boolean owner = true;
+                for (var peer : nodes.values()) {
+                    if (peer.address.compareTo(address) < 0 && peer.caller != null &&
+                            peer.visible.containsKey(id) && active.test(peer.caller)) {
+                        owner = false;
+                        break;
+                    }
+                }
+                if (owner) consumer.updatePower(caller);
+            }
+        }
+
         public void emitFrom(UUID source, String name, Object... args) {
             resolve(source);
             nodes.get(source).emit(name, args);

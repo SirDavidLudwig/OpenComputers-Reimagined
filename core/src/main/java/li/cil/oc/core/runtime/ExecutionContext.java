@@ -57,6 +57,9 @@ public final class ExecutionContext implements CallContext {
     }
 
     public ExecutionBudget budget() { return executionBudget; }
+    @Override public double energy() { checkOpen(); return caller.energy(); }
+    @Override public double maxEnergy() { checkOpen(); return caller.maxEnergy(); }
+    @Override public boolean consumeEnergy(double amount) { checkOpen(); return caller.consumeEnergy(amount); }
     @Override public double callBudget() { return callBudget; }
     public ComputerConfig config() { return config; }
     public MachineHardware hardware() { return hardware; }

@@ -3,6 +3,12 @@ package li.cil.oc.core.component;
 /** Services provided by the computer making this call, not by the device. */
 @FunctionalInterface
 public interface CallContext {
+    default double energy() { return Double.POSITIVE_INFINITY; }
+    default double maxEnergy() { return 500; }
+
+    /** Debit before committing a device operation. Unmetered host calls always succeed. */
+    default boolean consumeEnergy(double amount) { return true; }
+
     /** Direct-call units available each tick, before any calls have been made. */
     default double callBudget() { return 1; }
 
