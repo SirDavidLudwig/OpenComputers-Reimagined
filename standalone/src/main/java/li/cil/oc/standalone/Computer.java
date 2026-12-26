@@ -74,6 +74,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private final Eeprom chip;
     private final MemoryFileSystem disk;
     private final Drive drive;
+    private final ByteBuffer medium;
     private final DiskStore store;
     private final VolumeManager volumes;
     private final ComputerRuntime runtime;
@@ -95,22 +96,25 @@ final class Computer implements RuntimeHost, AutoCloseable {
     static Computer open(Path folder, boolean openOS) throws Exception {
         Files.createDirectories(folder);
         var lock = FileChannel.open(folder.resolve("computer.lock"), CREATE, WRITE);
+        var store = openOS ? new DiskStore(folder, CAPACITY) : null;
         try {
             try {
                 if (lock.tryLock() == null) throw new IOException("Computer is already open");
             } catch (OverlappingFileLockException e) {
                 throw new IOException("Computer is already open", e);
             }
-            return new Computer(folder.resolve("computer.bin"), lock, openOS);
-        } catch (Exception e) {
+            return new Computer(folder.resolve("computer.bin"), lock, store);
+        } catch (Exception | Error e) {
+            if (store != null) store.close();
             lock.close();
             throw e;
         }
     }
 
-    private Computer(Path file, FileChannel lock, boolean openOS) throws Exception {
+    private Computer(Path file, FileChannel lock, DiskStore store) throws Exception {
         this.file = file;
-        this.openOS = openOS;
+        this.store = store;
+        this.openOS = store != null;
         this.lock = lock;
         byte[] live = null;
         boolean hasPages = false;
@@ -179,13 +183,13 @@ final class Computer implements RuntimeHost, AutoCloseable {
         attach(Eeprom.TYPE, chip);
         diskAddress = attach(MemoryFileSystem.TYPE, disk).address();
         if (openOS) {
-            store = new DiskStore(file.getParent(), CAPACITY);
-            drive = new Drive(store.load(driveCrc));
+            medium = store.load(driveCrc);
+            drive = new Drive(medium);
             var raw = attach(Drive.TYPE, drive);
             volumes = new VolumeManager(runtime.network(), machine.node(), raw.address());
             attach(VolumeManager.TYPE, volumes);
         } else {
-            store = null;
+            medium = null;
             drive = null;
             volumes = null;
         }
@@ -451,7 +455,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var crc = new CRC32();
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
         boolean live = running() && LuaArchitecture.supportsSnapshots();
-        byte[] medium = openOS ? drive.image() : null;
+        if (openOS) drive.flush();
         out.writeInt(openOS ? (live ? LIVE_DRIVE_OS : OPEN_OS_DRIVE) : (live ? LIVE_GPU : FORMAT));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
@@ -473,7 +477,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         out.writeInt((int) crc.getValue());
         byte[] image = bytes.toByteArray();
         if (image.length > MAX_IMAGE) throw new IOException("Oversized computer image");
-        if (Arrays.equals(saved, image)) return;
+        if (Arrays.equals(saved, image) && (!openOS || !store.needsCompaction())) return;
         if (openOS) store.stage(medium);
         Path temp = Files.createTempFile(file.getParent(), "computer-", ".tmp");
         try {
@@ -495,7 +499,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     @Override
     public void close() throws IOException {
-        try (lock) {
+        try (lock; store) {
             try { saveDevices(); }
             finally { machine.close(); }
         }

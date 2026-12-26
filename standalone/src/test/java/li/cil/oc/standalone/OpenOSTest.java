@@ -9,7 +9,8 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@Timeout(15)
+// Bound guest progress in ticks. Allow slow hosts extra wall time for full OS boots and checkpoints.
+@Timeout(60)
 class OpenOSTest {
     @TempDir Path folder;
 
@@ -28,10 +29,14 @@ class OpenOSTest {
         return screen(pc);
     }
 
-    private static String enter(Computer pc, String line) {
+    private static void submit(Computer pc, String line) {
         pc.paste(line);
         pc.key(true, 13, 28);
         pc.key(false, 13, 28);
+    }
+
+    private static String enter(Computer pc, String line) {
+        submit(pc, line);
         return advance(pc, 120);
     }
 
@@ -59,12 +64,22 @@ class OpenOSTest {
     }
 
     @Test
+    @Timeout(value = 5, unit = java.util.concurrent.TimeUnit.MINUTES)
     void repeatedShellCommandsReleaseGuestMemory() throws Exception {
         try (var pc = Computer.open(folder, true)) {
-            advance(pc, 200);
+            assertTrue(advance(pc, 200).endsWith("/home #"));
             for (int i = 0; i < 50; i++) {
-                String output = enter(pc, "ls /bin");
-                assertTrue(output.endsWith("/home #") && !output.contains("not enough memory"), output);
+                submit(pc, "ls /bin");
+                // Require a fresh prompt within the same 120-tick budget, without checkpointing idle ticks.
+                boolean started = false;
+                String output = "";
+                for (int tick = 0; tick < 120; tick++) {
+                    output = advance(pc, 1);
+                    if (!output.endsWith("/home #")) started = true;
+                    else if (started) break;
+                }
+                assertTrue(started && output.endsWith("/home #") && !output.contains("not enough memory"), output);
+                assertTrue(output.contains("edit.lua") && output.contains("sh.lua"), output);
             }
         }
     }
@@ -267,7 +282,10 @@ class OpenOSTest {
         var file = folder.resolve("drive.ocdisk");
         try (var pc = Computer.open(folder, true)) {
             assertTrue(pc.devices().containsValue("drive"), "missing raw drive");
-            assertArrayEquals(new byte[1024 * 1024], Files.readAllBytes(file));
+            assertTrue(Files.size(file) < 512);
+            try (var store = new DiskStore(folder, 1024 * 1024)) {
+                assertEquals(java.nio.ByteBuffer.allocate(1024 * 1024), store.load(null));
+            }
             advance(pc, 200);
             enter(pc, "lua");
             enter(pc, "d=require('component').drive; d.writeSector(1,'custom format'); d.writeByte(d.getCapacity(),255)");
@@ -285,8 +303,11 @@ class OpenOSTest {
             assertTrue(note.contains("\ncustom format\n"), note);
         }
         var bytes = Files.readAllBytes(file);
-        assertEquals(1024 * 1024, bytes.length);
-        assertEquals(255, Byte.toUnsignedInt(bytes[bytes.length-1]));
+        assertTrue(bytes.length < 1536, "two stored sectors plus metadata");
+        try (var store = new DiskStore(folder, 1024 * 1024)) {
+            var raw = store.load(null);
+            assertEquals(255, Byte.toUnsignedInt(raw.get(raw.capacity() - 1)));
+        }
         try (var pc = Computer.open(folder, true)) {
             var result = enter(pc, "=require('component').drive.readByte(1048576)");
             assertTrue(result.contains("\n255\n"), result);

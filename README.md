@@ -54,7 +54,7 @@ At `lua>`, try `6*7` and press **Ctrl+D** to return to the shell. To write a pro
 
 The first launch installs [OpenOS](core/lua/src/main/openos) from the supplied OpenComputers 1.16.5 distribution ([license](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). It includes the original shell, programs, libraries and manuals. The long listing in `ls` uses a minimum column width for Cobalt when file dates are unknown.
 
-OpenOS keeps its 1 MiB system disk in `standalone/run/openos/computer.bin`. A separate 1 MiB hard drive starts blank in `drive.ocdisk`. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. Use `--args="--openos other-directory"` for another computer. The two modes reject each other's saves.
+OpenOS keeps its 1 MiB system disk in `standalone/run/openos/computer.bin`. A separate hard drive in `drive.ocdisk` starts blank and reports 1 MiB to the guest. Its host file starts at 268 bytes and grows by 512 bytes per nonzero sector, even for writes at the end of the drive. The file never exceeds 1 MiB. Clearing sectors to zero reclaims their space at the next save. The host filesystem may round these sizes up to its allocation unit. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. Use `--args="--openos other-directory"` for another computer. The two modes reject each other's saves.
 
 OpenOS runs on the installed virtual devices. Internet, redstone, user management and speaker output are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU and 1 MiB of guest RAM. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
 
@@ -294,7 +294,11 @@ Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a fac
 
 ### Raw drives and filesystem drivers
 
-[Drive](core/src/main/java/li/cil/oc/core/device/Drive.java) exposes bytes and sectors. It has no partition parser. Create a blank medium with `new Drive(sectors)` or reload `new Drive(image)` from an exact multiple of 512 bytes. `drive.image()` flushes mounted data and returns a copy. The host controls when to persist it. Bind one storage service to each attached drive. Close its volume manager on shutdown and before disconnecting or replacing that drive so the filesystem nodes and write locks are released.
+OpenOS resolves filenames and mount points. Its `io.open` calls `filesystem.open`, which delegates to the mounted driver. The driver interprets directories and file contents. The EEPROM firmware looks for `/init.lua` on a filesystem already available at boot. OpenOS handles partition discovery after boot.
+
+The standalone host stores a sector bitmap, a checksum and only the nonzero sectors in `drive.ocdisk`. It uses raw bytes when packing would cost as much space as the whole disk. Existing full-size saves are readable and compact on their next save. Unpaired raw media imported into a new computer stays intact until a disk edit or subsequent paired save. The guest sees the same sector addresses and byte contents with either representation. The host memory-maps saved files and uses a private sparse working map while the computer runs. At each checkpoint it writes a replacement from the mapped sectors, so an interrupted save leaves the previous checkpoint recoverable. The operating system can cache pages. Java retains the file index and handles, and accesses file payloads through the block device. Checksumming and packing still scan the logical disk.
+
+[Drive](core/src/main/java/li/cil/oc/core/device/Drive.java) exposes bytes and sectors. It has no partition parser. Hosts can wrap a writable mapped buffer with `new Drive(buffer)` or implement [BlockDevice](core/src/main/java/li/cil/oc/core/device/BlockDevice.java) to supply another medium. `new Drive(device, readRate, writeRate)` sets independent sector-call rates per unit of CPU budget. The default raw sector rates are 10 reads and 5 writes. Call `drive.flush()` before persisting the medium. The in-memory constructors and `drive.image()` are for tests and explicit full-image import/export. Bind one storage service to each attached drive. Close its volume manager on shutdown and before disconnecting or replacing that drive so the filesystem nodes and write locks are released.
 
 | Lua component | Operations |
 | --- | --- |
@@ -308,7 +312,7 @@ From the OpenOS Lua prompt, inspect the first block without changing it.
 local d = require("component").drive; print(d.getCapacity(), d.readSector(1):sub(1, 4))
 ```
 
-[VolumeManager](core/src/main/java/li/cil/oc/core/device/VolumeManager.java) accepts any contiguous range of at least two sectors. It excludes overlapping mounts and raw writes while allowing raw reads. The built-in OCF1 format reserves the first sector for the volume identity, label, size and CRC. Directory entries, names and file data consume whole sectors. The implementation packs records in path order when flushing modified volumes. It is intended for small, memory-resident disks.
+[VolumeManager](core/src/main/java/li/cil/oc/core/device/VolumeManager.java) accepts any contiguous range of at least two sectors. It excludes overlapping mounts and raw writes while allowing raw reads. The built-in OCF1 format reserves the first sector for the volume identity, label, size and CRC. Directory entries, names and file data consume whole sectors. The implementation packs records in path order when flushing modified volumes. It swaps sectors in place, including when a rename moves a file with an open handle.
 
 To build a different format, read and write an unmounted range directly from Lua. A driver can supply a table with a unique `address` and filesystem methods to `require("filesystem").mount(driver, "/custom")`. The [standalone test](standalone/src/test/java/li/cil/oc/standalone/OpenOSTest.java) reads a file through a Lua-only driver. The supplied boot script leaves unknown formats alone.
 

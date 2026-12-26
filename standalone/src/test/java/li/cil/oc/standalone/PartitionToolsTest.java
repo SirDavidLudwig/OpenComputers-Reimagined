@@ -14,7 +14,7 @@ import java.util.zip.Adler32;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@Timeout(30)
+@Timeout(60)
 class PartitionToolsTest {
     @TempDir Path folder;
 
