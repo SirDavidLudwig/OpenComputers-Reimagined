@@ -140,4 +140,70 @@ class DriveTest {
         assertThrows(IllegalArgumentException.class, () -> card.invoke("writeSector", HOST, 1, new byte[513]));
         assertEquals(42, card.invoke("readByte", HOST, 1)[0]);
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"1,2,30,15,80,40", "2,4,40,20,96,48", "3,8,50,25,112,56"})
+    void hardDiskTiersSetPlatterAndRawCallRates(int tier, int platters, int reads, int writes,
+                                              int byteReads, int byteWrites) throws Exception {
+        var media = BlockDevice.wrap(ByteBuffer.allocate(2048 * Drive.SECTOR));
+        var profiles = new DrivePerformance[]{DrivePerformance.HDD_ONE, DrivePerformance.HDD_TWO, DrivePerformance.HDD_THREE};
+        var card = new Component<>(Drive.TYPE, new Drive(media, profiles[tier - 1]));
+        var methods = card.type().methods();
+        assertAll(
+                () -> assertEquals(platters, card.invoke("getPlatterCount", HOST)[0]),
+                () -> assertEquals(reads, methods.get("readSector").directLimit()),
+                () -> assertEquals(writes, methods.get("writeSector").directLimit()),
+                () -> assertEquals(byteReads, methods.get("readByte").directLimit()),
+                () -> assertEquals(byteWrites, methods.get("writeByte").directLimit()));
+    }
+
+    private static final class Clock implements CallContext {
+        int ticks;
+        public void pause(int ticks) { this.ticks += ticks; }
+        public boolean signal(String name, Object... args) { return false; }
+    }
+
+    @Test
+    void byteAndSectorAccessShareOneHeadAndOnlyLongSeeksPause() throws Exception {
+        var clock = new Clock();
+        var drive = new Drive(BlockDevice.wrap(ByteBuffer.allocate(2048 * Drive.SECTOR)), DrivePerformance.HDD_ONE);
+        var card = new Component<>(Drive.TYPE, drive);
+        card.invoke("readSector", clock, 129); // Exactly 128 tracks.
+        card.invoke("writeByte", clock, (1024 + 128) * Drive.SECTOR + 1, 7); // Same track, next platter.
+        assertEquals(0, clock.ticks);
+        card.invoke("readByte", clock, 257 * Drive.SECTOR + 1);
+        assertEquals(2, clock.ticks);
+        drive.claim(1, 2, () -> {});
+        assertThrows(IllegalArgumentException.class, () -> card.invoke("writeSector", clock, 1, "x"));
+        assertThrows(IllegalArgumentException.class, () -> card.invoke("readSector", clock, 2049));
+        assertEquals(2, clock.ticks);
+        card.invoke("writeSector", clock, 3, "abc");
+        assertEquals(4, clock.ticks);
+        card.invoke("readSector", clock, 900);
+        assertEquals(6, clock.ticks);
+        assertEquals(899, drive.headPosition());
+        assertThrows(IllegalArgumentException.class, () -> drive.restoreHeadPosition(-1));
+        assertThrows(IllegalArgumentException.class, () -> drive.restoreHeadPosition(1024));
+        assertEquals(899, drive.headPosition());
+        drive.restoreHeadPosition(0);
+        card.invoke("readSector", clock, 1);
+        assertEquals(6, clock.ticks);
+    }
+
+    @Test
+    void customLatencyCanBeIndependentOfSeekDistance() throws Exception {
+        var clock = new Clock();
+        var media = BlockDevice.wrap(ByteBuffer.allocate(1024 * Drive.SECTOR));
+        var profile = new DrivePerformance(60, 30, 128, 64, 15, 6, 1, 1, 0);
+        var card = new Component<>(Drive.TYPE, new Drive(media, profile));
+        card.invoke("getCapacity", clock);
+        assertEquals(0, clock.ticks);
+        card.invoke("readSector", clock, 1);
+        assertEquals(1, clock.ticks);
+        card.invoke("writeByte", clock, 1024 * Drive.SECTOR, 12);
+        assertEquals(2, clock.ticks);
+        assertThrows(IllegalArgumentException.class, () -> new DrivePerformance(1,1,1,1,1,0,1,0,0));
+        assertThrows(IllegalArgumentException.class, () -> new DrivePerformance(1,1,1,1,1,1,0,0,0));
+        assertThrows(IllegalArgumentException.class, () -> new DrivePerformance(1,1,1,1,1,1,1,0,-1));
+    }
 }

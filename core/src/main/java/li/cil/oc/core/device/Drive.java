@@ -2,11 +2,13 @@ package li.cil.oc.core.device;
 
 import li.cil.oc.core.component.Arguments;
 import li.cil.oc.core.component.Callback;
+import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.ComponentType;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.Objects;
 
 import static java.util.Map.entry;
 import static java.util.Objects.checkFromIndexSize;
@@ -19,38 +21,45 @@ public final class Drive {
     public static final ComponentType<Drive> TYPE = new ComponentType<>("drive", Map.ofEntries(
             entry("getCapacity", direct(64, "Size in bytes", (d,c,a) -> new Object[]{d.data.capacity()})),
             entry("getSectorSize", direct(64, "Bytes per sector", (d,c,a) -> new Object[]{SECTOR})),
-            entry("getPlatterCount", direct(64, "Platter count", (d,c,a) -> new Object[]{1})),
+            entry("getPlatterCount", direct(64, "Platter count", (d,c,a) -> new Object[]{d.performance.platters()})),
             entry("readSector", new Callback<Drive>("Read one sector", READ_RATE, Callback.Access.METHOD, (d,c,a) -> {
                 int start = d.offset(integer(a, 0), SECTOR);
                 d.access(start, false);
-                return new Object[]{d.read(start, SECTOR)};
-            }, d -> d.readRate)),
+                byte[] result = d.read(start, SECTOR);
+                d.complete(c, start / SECTOR);
+                return new Object[]{result};
+            }, d -> d.performance.sectorReads())),
             entry("writeSector", new Callback<Drive>("Overwrite up to one sector", WRITE_RATE, Callback.Access.METHOD, (d,c,a) -> {
                 int start = d.offset(integer(a, 0), SECTOR);
                 byte[] value = a.checkByteArray(1);
                 if (value.length > SECTOR) throw new IllegalArgumentException("sector overflow");
                 d.access(start, true);
                 d.data.write(start, ByteBuffer.wrap(value));
+                d.complete(c, start / SECTOR);
                 return new Object[]{true};
-            }, d -> d.writeRate)),
-            entry("readByte", direct(48, "Read an unsigned byte", (d,c,a) -> {
+            }, d -> d.performance.sectorWrites())),
+            entry("readByte", new Callback<Drive>("Read an unsigned byte", 48, Callback.Access.METHOD, (d,c,a) -> {
                 int start = d.offset(integer(a, 0), 1);
                 d.access(start, false);
-                return new Object[]{Byte.toUnsignedInt(d.read(start, 1)[0])};
-            })),
-            entry("writeByte", direct(24, "Write an unsigned byte", (d,c,a) -> {
+                int value = Byte.toUnsignedInt(d.read(start, 1)[0]);
+                d.complete(c, start / SECTOR);
+                return new Object[]{value};
+            }, d -> d.performance.byteReads())),
+            entry("writeByte", new Callback<Drive>("Write an unsigned byte", 24, Callback.Access.METHOD, (d,c,a) -> {
                 int value = integer(a, 1);
                 if (value < 0 || value > 255) throw new IllegalArgumentException("invalid byte");
                 int start = d.offset(integer(a, 0), 1);
                 d.access(start, true);
                 d.data.write(start, ByteBuffer.wrap(new byte[]{(byte) value}));
+                d.complete(c, start / SECTOR);
                 return new Object[]{true};
-            }))
+            }, d -> d.performance.byteWrites()))
     ), 1);
 
     private final BlockDevice data;
-    private final int readRate;
-    private final int writeRate;
+    private final DrivePerformance performance;
+    private final int tracks;
+    private int head;
 
     public Drive(int sectors) {
         if (sectors <= 0 || sectors > Integer.MAX_VALUE / SECTOR) throw new IllegalArgumentException("invalid capacity");
@@ -71,14 +80,32 @@ public final class Drive {
     }
 
     public Drive(BlockDevice data, int readRate, int writeRate) {
+        this(data, new DrivePerformance(readRate, writeRate, 48, 24, readRate, writeRate, 1, 0, 0));
+    }
+
+    public Drive(BlockDevice data, DrivePerformance performance) {
         if (data.capacity() <= 0 || data.capacity() % SECTOR != 0) throw new IllegalArgumentException("invalid drive length");
-        if (readRate < 1 || writeRate < 1) throw new IllegalArgumentException("invalid sector rate");
         this.data = data;
-        this.readRate = readRate;
-        this.writeRate = writeRate;
+        this.performance = Objects.requireNonNull(performance);
+        tracks = Math.ceilDiv(sectors(), performance.platters());
     }
 
     public int sectors() { return data.capacity() / SECTOR; }
+
+    public int headPosition() { return head; }
+
+    public void restoreHeadPosition(int position) {
+        if (position < 0 || position >= tracks) throw new IllegalArgumentException("invalid head position");
+        head = position;
+    }
+
+    private void complete(CallContext caller, int sector) {
+        int next = sector % tracks;
+        long ticks = performance.accessTicks();
+        if (Math.abs(next - head) > 128) ticks += performance.seekTicks();
+        head = next;
+        if (ticks > 0) caller.pause((int) Math.min(Integer.MAX_VALUE, ticks));
+    }
 
     public void flush() {
         for (var range : claimed) range.flush.run();
