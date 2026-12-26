@@ -3,6 +3,7 @@ package li.cil.oc.core.lua;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.device.MemoryFileSystem;
+import li.cil.oc.core.device.FloppyDisk;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -27,6 +28,12 @@ public final class OpenOS {
         } catch (IOException unavailable) {
             return disk;
         }
+    }
+
+    public static Component<MemoryFileSystem> installer() throws Exception {
+        var disk = disk(FloppyDisk.CAPACITY);
+        new Component<>(MemoryFileSystem.TYPE, disk).invoke("setLabel", (n,a) -> false, "OpenOS Installer");
+        return new Component<>(FloppyDisk.READ_ONLY, disk);
     }
 
     public static MemoryFileSystem disk(int capacity) throws Exception {

@@ -3,6 +3,7 @@ package li.cil.oc.core.device;
 /** Operations per unit of CPU/RAM call budget. Latency is measured in simulated ticks. */
 public record DrivePerformance(int sectorReads, int sectorWrites, int byteReads, int byteWrites,
                                int fileReads, int fileWrites, int platters, int accessTicks, int seekTicks) {
+    public static final DrivePerformance FLOPPY = new DrivePerformance(20, 10, 64, 32, 1, 1, 1, 0, 2);
     public static final DrivePerformance HDD_ONE = new DrivePerformance(30, 15, 80, 40, 4, 2, 2, 0, 2);
     public static final DrivePerformance HDD_TWO = new DrivePerformance(40, 20, 96, 48, 7, 3, 4, 0, 2);
     public static final DrivePerformance HDD_THREE = new DrivePerformance(50, 25, 112, 56, 10, 4, 8, 0, 2);
