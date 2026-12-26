@@ -7,7 +7,7 @@
   "key": {
     "C": "opencomputers:microchip_1",
     "B": "opencomputers:card_base",
-    "c": "minecraft:copper_ingot"
+    "c": "opencomputers:cable"
   },
   "result": {
     "id": "opencomputers:network_card"

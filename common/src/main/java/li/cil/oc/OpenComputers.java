@@ -98,6 +98,9 @@ public final class OpenComputers {
                     BlockPos.STREAM_CODEC));
 
     private static void registerHardware() {
+        var cable = Identifier.fromNamespaceAndPath(MOD_ID, "cable");
+        blockItem(BLOCKS.register(cable, () -> new CableBlock(BlockBehaviour.Properties.of()
+                .setId(ResourceKey.create(Registries.BLOCK, cable)).strength(0.5f).noOcclusion().sound(BlockSoundSets.METAL))));
         var id = Identifier.fromNamespaceAndPath(MOD_ID, "keyboard");
         blockItem(BLOCKS.register(id, () -> new KeyboardBlock(BlockBehaviour.Properties.of()
                 .setId(ResourceKey.create(Registries.BLOCK, id)).strength(0.5f).noOcclusion().sound(BlockSoundSets.METAL))));

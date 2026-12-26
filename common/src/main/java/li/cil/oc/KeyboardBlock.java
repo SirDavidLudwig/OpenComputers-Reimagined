@@ -41,6 +41,11 @@ final class KeyboardBlock extends FaceAttachedHorizontalDirectionalBlock {
         return super.canSurvive(state, level, pos);
     }
 
+    static boolean port(BlockState state, Direction side) {
+        var normal = getConnectedDirection(state);
+        return side != normal && (!normal.getAxis().isVertical() || side != state.getValue(FACING).getOpposite());
+    }
+
     static BlockPos screen(Level level, BlockPos pos) {
         if (!level.isLoaded(pos)) return null;
         var state = level.getBlockState(pos);

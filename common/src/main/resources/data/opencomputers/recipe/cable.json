@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [" i ", "iri", " i "],
+  "key": {
+    "i": "minecraft:iron_nugget",
+    "r": "minecraft:redstone"
+  },
+  "result": { "id": "opencomputers:cable", "count": 4 }
+}
