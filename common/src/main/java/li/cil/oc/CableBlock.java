@@ -38,7 +38,7 @@ final class CableBlock extends PipeBlock implements EntityBlock {
         return switch (state.getBlock()) {
             case CableBlock ignored -> true;
             case ComputerCaseBlock ignored -> side != state.getValue(FACING);
-            case ScreenBlock ignored -> side != state.getValue(FACING) || other.getBlock() instanceof KeyboardBlock;
+            case ScreenBlock ignored -> side != ScreenBlock.front(state) || other.getBlock() instanceof KeyboardBlock;
             case KeyboardBlock ignored -> KeyboardBlock.port(state, side);
             default -> false;
         };

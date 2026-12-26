@@ -132,18 +132,9 @@ public class CaseClientTest implements FabricClientGameTest {
             if (lamps < 3) throw new AssertionError("Missing full-bright power and disk lights");
             context.getInput().lookAt(context.computeOnClient(mc -> mc.player.blockPosition().east(2).above()));
             context.waitTicks(5);
-            var panel = screenshot(context, "world-display");
-            int green = 0, yellow = 0;
-            for (int y = panel.getHeight() / 4; y < 3 * panel.getHeight() / 4; y++) {
-                for (int x = panel.getWidth() / 3; x < 2 * panel.getWidth() / 3; x++) {
-                    int rgb = panel.getRGB(x, y);
-                    int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
-                    if (g > 150 && r < 90 && b < 90) green++;
-                    if (g > 160 && r > 160 && b < 90) yellow++;
-                }
-            }
-            if (green < 400 || yellow < 5)
-                throw new AssertionError("Missing in-world GPU fill or OpenOS text: " + green + ", " + yellow);
+            checkDisplay(screenshot(context, "world-display"));
+            checkFlatDisplay(context, world, Direction.UP, Direction.SOUTH);
+            checkFlatDisplay(context, world, Direction.DOWN, Direction.EAST);
             use(context, world, 2);
             context.waitFor(mc -> mc.gui.screen() instanceof TerminalScreen);
             checkTextInput(context, true);
@@ -198,6 +189,40 @@ public class CaseClientTest implements FabricClientGameTest {
                     menu.screen.display.cell(1, 1).background() == 0x0000ff);
             context.takeScreenshot("ram-removed");
         }
+    }
+
+    private static void checkFlatDisplay(ClientGameTestContext context, TestSingleplayerContext world,
+                                         Direction pitch, Direction yaw) {
+        var pos = context.computeOnClient(mc -> mc.player.blockPosition().relative(yaw.getOpposite(), 2)
+                .above(pitch == Direction.UP ? -1 : 4));
+        world.getServer().runOnServer(server -> {
+            var level = world.getConnection().getServerLevel();
+            var source = world.getConnection().getServerPlayer().blockPosition().east(2).above();
+            var screen = (ScreenEntity) level.getBlockEntity(source);
+            level.setBlockAndUpdate(pos, screen.getBlockState().setValue(ScreenBlock.PITCH, pitch)
+                    .setValue(ScreenBlock.FACING, yaw));
+            var copy = (ScreenEntity) level.getBlockEntity(pos);
+            copy.display = CaseFrame.decode(CaseFrame.snapshot(screen.display), ((ScreenBlock) screen.getBlockState().getBlock()).tier);
+            copy.sync();
+        });
+        context.waitFor(mc -> mc.level.getBlockEntity(pos) instanceof ScreenEntity screen && screen.display != null);
+        context.getInput().lookAt(pos);
+        context.waitTicks(5);
+        checkDisplay(screenshot(context, "world-display-" + pitch.getName()));
+    }
+
+    private static void checkDisplay(BufferedImage panel) {
+        int green = 0, yellow = 0, greenY = 0, yellowY = 0;
+        for (int y = panel.getHeight() / 4; y < 3 * panel.getHeight() / 4; y++) {
+            for (int x = panel.getWidth() / 3; x < 2 * panel.getWidth() / 3; x++) {
+                int rgb = panel.getRGB(x, y);
+                int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+                if (g > 150 && r < 90 && b < 90) { green++; greenY += y; }
+                if (g > 160 && r > 160 && b < 90) { yellow++; yellowY += y; }
+            }
+        }
+        if (green < 400 || yellow < 5 || greenY / green <= yellowY / yellow)
+            throw new AssertionError("Missing or inverted in-world GPU fill and OpenOS text: " + green + ", " + yellow);
     }
 
     private static void clickPower(ClientGameTestContext context, String action) {

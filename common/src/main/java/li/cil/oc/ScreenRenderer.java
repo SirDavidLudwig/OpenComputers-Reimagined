@@ -20,7 +20,7 @@ import static net.minecraft.util.LightCoordsUtil.FULL_BRIGHT;
 final class ScreenRenderer implements BlockEntityRenderer<ScreenEntity, ScreenRenderer.State> {
     static final class State extends BlockEntityRenderState {
         TextScreen display;
-        Direction facing;
+        Direction yaw, pitch;
     }
 
     static void register(BlockEntityType<ScreenEntity> type) {
@@ -33,7 +33,8 @@ final class ScreenRenderer implements BlockEntityRenderer<ScreenEntity, ScreenRe
                                              ModelFeatureRenderer.CrumblingOverlay overlay) {
         BlockEntityRenderer.super.extractRenderState(entity, state, partialTick, camera, overlay);
         state.display = entity.display;
-        state.facing = entity.getBlockState().getValue(ScreenBlock.FACING);
+        state.yaw = entity.getBlockState().getValue(ScreenBlock.FACING);
+        state.pitch = entity.getBlockState().getValue(ScreenBlock.PITCH);
     }
 
     @Override public int getViewDistance() { return 16; }
@@ -46,7 +47,8 @@ final class ScreenRenderer implements BlockEntityRenderer<ScreenEntity, ScreenRe
         float scale = 0.74f / Math.max(width, height);
         pose.pushPose();
         pose.translate(0.5, 0.5, 0.5);
-        pose.rotateDegrees(Axis.YP, -state.facing.toYRot());
+        pose.rotateDegrees(Axis.YP, -state.yaw.toYRot());
+        pose.rotateDegrees(Axis.XP, -90 * state.pitch.getStepY());
         pose.translate(0, 0, 0.502);
         pose.scale(scale, -scale, scale);
         pose.translate(-width / 2f, -height / 2f, 0);

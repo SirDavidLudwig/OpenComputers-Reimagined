@@ -22,6 +22,8 @@ The green light on the front of the case shows power. The smaller light flashes 
 
 Try `computer.beep(880, 0.25)` or `computer.beep(".-")` at the OpenOS Lua prompt in either host. Numeric tones accept 20–2000 Hz, pause the computer for 0.05–5 seconds and default to 440 Hz for 0.1 seconds. Patterns play asynchronously and accept up to 32 dots and dashes. Reboot a computer suspended on an older runtime to load the new speaker API.
 
+Look straight ahead when placing an upright screen. Look down to place a screen with the glass facing up, or up to place one with the glass facing down. Turn before placing to choose which way the text reads.
+
 The lower of the screen and GPU tiers sets the maximum mode. Tier 1 supports 50 × 16 in black and white, Tier 2 supports 80 × 25 with 16 colors, and Tier 3 supports 160 × 50 with 256 colors. Cases default to unlimited power. Multiblock screens and connections to power mods are still pending.
 
 ### Connecting computers

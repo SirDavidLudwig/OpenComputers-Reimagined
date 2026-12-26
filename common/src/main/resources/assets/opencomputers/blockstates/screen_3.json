@@ -1,19 +1,16 @@
 {
   "variants": {
-    "facing=north": {
-      "model": "opencomputers:block/screen_3"
-    },
-    "facing=east": {
-      "model": "opencomputers:block/screen_3",
-      "y": 90
-    },
-    "facing=south": {
-      "model": "opencomputers:block/screen_3",
-      "y": 180
-    },
-    "facing=west": {
-      "model": "opencomputers:block/screen_3",
-      "y": 270
-    }
+    "facing=north,pitch=north": {"model": "opencomputers:block/screen_3"},
+    "facing=east,pitch=north": {"model": "opencomputers:block/screen_3", "y": 90},
+    "facing=south,pitch=north": {"model": "opencomputers:block/screen_3", "y": 180},
+    "facing=west,pitch=north": {"model": "opencomputers:block/screen_3", "y": 270},
+    "facing=north,pitch=up": {"model": "opencomputers:block/screen_3", "x": 270},
+    "facing=east,pitch=up": {"model": "opencomputers:block/screen_3", "x": 270, "y": 90},
+    "facing=south,pitch=up": {"model": "opencomputers:block/screen_3", "x": 270, "y": 180},
+    "facing=west,pitch=up": {"model": "opencomputers:block/screen_3", "x": 270, "y": 270},
+    "facing=north,pitch=down": {"model": "opencomputers:block/screen_3", "x": 90},
+    "facing=east,pitch=down": {"model": "opencomputers:block/screen_3", "x": 90, "y": 90},
+    "facing=south,pitch=down": {"model": "opencomputers:block/screen_3", "x": 90, "y": 180},
+    "facing=west,pitch=down": {"model": "opencomputers:block/screen_3", "x": 90, "y": 270}
   }
 }

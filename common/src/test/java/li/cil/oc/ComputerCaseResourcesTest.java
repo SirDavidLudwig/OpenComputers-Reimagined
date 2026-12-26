@@ -86,7 +86,21 @@ class ComputerCaseResourcesTest {
         String assets = "assets/opencomputers/";
         for (String name : new String[]{"screen_1", "screen_2", "screen_3", "keyboard"}) {
             var variants = json(assets + "blockstates/" + name).getAsJsonObject("variants");
-            assertEquals(name.equals("keyboard") ? 12 : 4, variants.size());
+            assertEquals(12, variants.size());
+            if (name.startsWith("screen")) {
+                int yaw = 0;
+                for (String facing : new String[]{"north", "east", "south", "west"}) {
+                    for (String pitch : new String[]{"north", "up", "down"}) {
+                        var variant = variants.getAsJsonObject("facing=" + facing + ",pitch=" + pitch);
+                        assertNotNull(variant, name + " " + facing + " " + pitch);
+                        assertEquals("opencomputers:block/" + name, variant.get("model").getAsString());
+                        assertEquals(yaw, variant.has("y") ? variant.get("y").getAsInt() : 0);
+                        int tilt = pitch.equals("up") ? 270 : pitch.equals("down") ? 90 : 0;
+                        assertEquals(tilt, variant.has("x") ? variant.get("x").getAsInt() : 0);
+                    }
+                    yaw += 90;
+                }
+            }
             assertTrue(json(assets + "models/block/" + name).has("textures"));
             assertEquals("opencomputers:block/" + name,
                     json(assets + "items/" + name).getAsJsonObject("model").get("model").getAsString());

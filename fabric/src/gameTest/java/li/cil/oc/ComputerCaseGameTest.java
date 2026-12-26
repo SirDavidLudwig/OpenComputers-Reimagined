@@ -15,7 +15,9 @@ import static net.minecraft.world.level.block.FaceAttachedHorizontalDirectionalB
 import static net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
@@ -23,11 +25,16 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.PipeBlock;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -257,6 +264,59 @@ public class ComputerCaseGameTest {
     private static void keyboard(GameTestHelper test, BlockPos pos) {
         test.setBlock(pos, BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:keyboard"))
                 .defaultBlockState().setValue(FACE, AttachFace.FLOOR));
+    }
+
+    @GameTest
+    public void screenPlacement(GameTestHelper test) {
+        var player = near(test);
+        var level = test.getLevel();
+        var pos = test.absolutePos(POS.above());
+        var blocks = level.registryAccess().lookupOrThrow(Registries.BLOCK);
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.EAST, pos, false);
+        var wire = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:cable")).defaultBlockState();
+        var keyboard = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:keyboard")).defaultBlockState();
+        for (var side : Direction.values()) level.setBlockAndUpdate(pos.relative(side), wire);
+        for (int tier = 1; tier <= 3; tier++) {
+            var block = (ScreenBlock) BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:screen_" + tier));
+            var item = block.asItem().getDefaultInstance();
+            for (var heading : Direction.Plane.HORIZONTAL) {
+                player.setYRot(heading.toYRot());
+                for (int angle : new int[]{0, 80, -80}) {
+                    player.setXRot(angle);
+                    var state = block.getStateForPlacement(new BlockPlaceContext(player, InteractionHand.MAIN_HAND, item, hit));
+                    var front = angle == 0 ? heading.getOpposite() : angle > 0 ? Direction.UP : Direction.DOWN;
+                    test.assertTrue(state.getValue(FACING) == heading.getOpposite(), "Lost screen heading: " + state);
+                    level.setBlockAndUpdate(pos, state);
+                    var screen = (ScreenEntity) level.getBlockEntity(pos);
+                    for (var side : Direction.values()) {
+                        var cable = (WiredEntity) level.getBlockEntity(pos.relative(side));
+                        var arm = PipeBlock.PROPERTY_BY_DIRECTION.get(side.getOpposite());
+                        test.assertTrue(cable.getBlockState().getValue(arm) == (side != front)
+                                && cable.port.canReach(screen.address()) == (side != front), "Bad cable on " + side + ": " + state);
+                        var face = switch (side) {
+                            case UP -> AttachFace.FLOOR;
+                            case DOWN -> AttachFace.CEILING;
+                            default -> AttachFace.WALL;
+                        };
+                        var mount = keyboard.setValue(FACE, face);
+                        if (face == AttachFace.WALL) mount = mount.setValue(FACING, side);
+                        test.assertTrue(mount.canSurvive(level, pos.relative(side)) == (side != front),
+                                "Bad keyboard mount on " + side + ": " + state);
+                    }
+                    var rotated = state.rotate(Rotation.CLOCKWISE_90);
+                    var turned = angle == 0 ? front.getClockWise() : front;
+                    test.assertTrue(!CableBlock.connects(rotated, turned, wire)
+                            && rotated.getValue(FACING) == heading.getOpposite().getClockWise(), "Bad rotation: " + rotated);
+                    var saved = NbtUtils.writeBlockState(state);
+                    test.assertTrue(NbtUtils.readBlockState(blocks, saved) == state, "Orientation lost on save");
+                    if (angle == 0) {
+                        saved.getCompound("properties").orElseThrow().remove("pitch");
+                        test.assertTrue(NbtUtils.readBlockState(blocks, saved) == state, "Old screen changed orientation");
+                    }
+                }
+            }
+        }
+        test.succeed();
     }
 
     @GameTest

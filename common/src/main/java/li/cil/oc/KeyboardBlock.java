@@ -44,7 +44,7 @@ final class KeyboardBlock extends FaceAttachedHorizontalDirectionalBlock impleme
     @Override protected boolean canSurvive(BlockState state, LevelReader level, BlockPos pos) {
         var direction = getConnectedDirection(state);
         var support = level.getBlockState(pos.relative(direction.getOpposite()));
-        if (support.getBlock() instanceof ScreenBlock && support.getValue(FACING) == direction) return false;
+        if (support.getBlock() instanceof ScreenBlock && ScreenBlock.front(support) == direction) return false;
         return super.canSurvive(state, level, pos);
     }
 
