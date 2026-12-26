@@ -138,6 +138,11 @@ class PartitionToolsTest {
             enter(pc, "lua a.lua", "/home #");
             enter(pc, "fdisk unmount 1", "not mounted");
             enter(pc, "fdisk delete 1 --force", "mounted");
+            enter(pc, "echo 'assert(require(\"component\").storage.format(130,8))' > b.lua", "/home #");
+            enter(pc, "lua b.lua", "/home #");
+            enter(pc, "fdisk add 16 130", "mounted");
+            enter(pc, "fdisk add 16", "Added partition 2");
+            enter(pc, "fdisk", "2  138  16");
         }
     }
 

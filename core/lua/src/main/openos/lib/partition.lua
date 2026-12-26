@@ -111,12 +111,14 @@ function partition.add(disk, count, start)
     end
   end
   if not slot then return nil, "partition table full" end
+  local mounted = disk.storage.volumes()
   if not start then
+    for _, entry in ipairs(mounted) do ordered[#ordered + 1] = entry end
     table.sort(ordered, function(a, b) return a.start < b.start end)
     start = 2
     for _, entry in ipairs(ordered) do
       if count <= entry.start - start then break end
-      start = entry.start + entry.count
+      start = math.max(start, entry.start + entry.count)
     end
     if count > disk.sectors - start + 1 then return nil, "no free range large enough" end
   else
@@ -124,7 +126,7 @@ function partition.add(disk, count, start)
   end
   local ok, reason = validate(disk, start, count)
   if not ok then return nil, reason end
-  if overlaps(disk.storage.volumes(), start, count) then return nil, "range is mounted" end
+  if overlaps(mounted, start, count) then return nil, "range is mounted" end
   ok, reason = save(disk, slot, {start = start, count = count})
   if ok then return slot end
   return nil, reason
