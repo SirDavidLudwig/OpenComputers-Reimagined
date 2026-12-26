@@ -4,9 +4,11 @@ import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.device.BlockDevice;
 import li.cil.oc.core.device.DeviceImage;
 import li.cil.oc.core.device.DisplayTier;
 import li.cil.oc.core.device.Drive;
+import li.cil.oc.core.device.DrivePerformance;
 import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.device.GraphicsCard;
 import li.cil.oc.core.device.Keyboard;
@@ -59,7 +61,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int LIVE_GPU = 0x4f435307;
     private static final int LIVE_GPU_OS = 0x4f435308;
     private static final int OPEN_OS_DRIVE = 0x4f435309;
-    private static final int LIVE_DRIVE_OS = 0x4f43530a;
+    private static final int LIVE_DRIVE_HEAD_OS = 0x4f43530b;
     private static final int MAX_IMAGE = 24 * CAPACITY;
     private MemoryFileSystem temporary;
     private final ComponentNetwork.Node modemNode;
@@ -119,6 +121,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         byte[] live = null;
         boolean hasPages = false;
         Integer driveCrc = null;
+        int head = 0;
         var tiers = new TreeMap<Integer, DisplayTier>();
         tiers.put(1, DisplayTier.TWO);
         if (Files.notExists(file)) {
@@ -141,13 +144,14 @@ final class Computer implements RuntimeHost, AutoCloseable {
             }
             try (var in = new DataInputStream(new ByteArrayInputStream(saved, 0, saved.length - Integer.BYTES))) {
                 int version = in.readInt();
-                if (version < LEGACY || version > LIVE_DRIVE_OS) throw new IOException("Unknown computer image");
+                if (version < LEGACY || version > LIVE_DRIVE_HEAD_OS) throw new IOException("Unknown computer image");
                 hasPages = version >= LIVE_GPU;
                 if ((version == OPEN_OS || version == LIVE_OS || version == LIVE_GPU_OS || version >= OPEN_OS_DRIVE) != openOS) {
                     throw new IOException("Save belongs to " + (openOS ? "the Lua console" : "OpenOS"));
                 }
                 id = new UUID(in.readLong(), in.readLong());
                 if (version >= OPEN_OS_DRIVE) driveCrc = in.readInt();
+                if (version >= LIVE_DRIVE_HEAD_OS) head = in.readInt();
                 if (version >= SINGLE_SCREEN) {
                     try {
                         tiers.put(1, tier(in.readUnsignedByte()));
@@ -184,7 +188,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         diskAddress = attach(MemoryFileSystem.TYPE, disk).address();
         if (openOS) {
             medium = store.load(driveCrc);
-            drive = new Drive(medium);
+            drive = new Drive(BlockDevice.wrap(medium), DrivePerformance.HDD_ONE);
             var raw = attach(Drive.TYPE, drive);
             volumes = new VolumeManager(runtime.network(), machine.node(), raw.address());
             attach(VolumeManager.TYPE, volumes);
@@ -203,6 +207,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         modemNode.attach(new Component<>(WiredModem.TYPE, new WiredModem(modemNode)), NEIGHBORS);
         if (live == null) power("start");
         else try {
+            if (openOS) drive.restoreHeadPosition(head);
             restoreLive(new DataInputStream(new ByteArrayInputStream(live)), hasPages, driveCrc != null);
         } catch (Exception e) {
             machine.close();
@@ -456,10 +461,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
         boolean live = running() && LuaArchitecture.supportsSnapshots();
         if (openOS) drive.flush();
-        out.writeInt(openOS ? (live ? LIVE_DRIVE_OS : OPEN_OS_DRIVE) : (live ? LIVE_GPU : FORMAT));
+        out.writeInt(openOS ? (live ? LIVE_DRIVE_HEAD_OS : OPEN_OS_DRIVE) : (live ? LIVE_GPU : FORMAT));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
         if (openOS) out.writeInt(DiskStore.checksum(medium));
+        if (openOS && live) out.writeInt(drive.headPosition());
         out.writeByte(screenTier());
         out.writeByte(gpuTier());
         out.writeByte(screens.size() - 1);

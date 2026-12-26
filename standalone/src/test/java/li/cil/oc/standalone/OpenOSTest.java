@@ -278,6 +278,22 @@ class OpenOSTest {
     }
 
     @Test
+    void tierOneDiskRetainsHeadPositionAcrossLiveResume() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            advance(pc, 200);
+            enter(pc, "lua");
+            var result = enter(pc, "d=require('component').drive; d.readSector(513); print(d.getPlatterCount())");
+            assertTrue(result.contains("\n2\n"), result);
+        }
+        try (var pc = Computer.open(folder, true)) {
+            // Sector 1537 shares sector 513's head position on the second platter.
+            var result = enter(pc, "os.sleep(0); local now=computer.uptime; local a=now(); d.readSector(1537); " +
+                    "local b=now(); d.readSector(1); print(a==b and now()>b)");
+            assertTrue(result.contains("\ntrue\n"), result);
+        }
+    }
+
+    @Test
     void blankDiskAcceptsAnUnknownFormatAndSurvivesReboots() throws Exception {
         var file = folder.resolve("drive.ocdisk");
         try (var pc = Computer.open(folder, true)) {

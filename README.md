@@ -56,7 +56,7 @@ The first launch installs [OpenOS](core/lua/src/main/openos) from the supplied O
 
 OpenOS keeps its 1 MiB system disk in `standalone/run/openos/computer.bin`. A separate hard drive in `drive.ocdisk` starts blank and reports 1 MiB to the guest. Its host file starts at 268 bytes and grows by 512 bytes per nonzero sector, even for writes at the end of the drive. The file never exceeds 1 MiB. Clearing sectors to zero reclaims their space at the next save. The host filesystem may round these sizes up to its allocation unit. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. Use `--args="--openos other-directory"` for another computer. The two modes reject each other's saves.
 
-OpenOS runs on the installed virtual devices. Internet, redstone, user management and speaker output are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU and 1 MiB of guest RAM. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
+OpenOS runs on the installed virtual devices. Internet, redstone, user management and speaker output are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU, 1 MiB of guest RAM and a tier-one HDD. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
 
 ### Using the blank hard drive
 
@@ -209,7 +209,7 @@ var machine = runtime.createMachine("lua", computerId, hardware);
 
 - A machine needs a CPU and at least one RAM module. Each physical drive or independent filesystem costs one quarter of a component, rounded down after summing. The storage service and mounted views share the drive’s allocation. The machine checks its limit at startup and on every tick, including while asleep.
 - The shared direct-call budget is the average of the CPU and every RAM module's budget, following OpenComputers 1.16.5. Modules of 192 or 256 KiB contribute 0.5 each, 384 or 512 KiB contribute 1 each, and 768 or 1,024 KiB contribute 1.5 each. A direct call costs one divided by its callback limit. A call that exceeds the remaining budget waits for a host call.
-- A filesystem open costs 1/4 of a budget and a read costs 1/15. GPU rates follow the installed card even on a lower-tier screen. For tiers one through three the rates per unit budget are 64/128/256 text writes, 16/32/64 copies, 32/64/128 fills or color changes and 2/8/16 palette updates.
+- A filesystem open costs 1/4 of a budget. A read costs 1/15 plus any [drive transfer cost](#drive-performance). GPU rates follow the installed card even on a lower-tier screen. For tiers one through three the rates per unit budget are 64/128/256 text writes, 16/32/64 copies, 32/64/128 fills or color changes and 2/8/16 palette updates.
 - Run `lshw -s -p` in OpenOS to see the CPU model and the original mod’s nominal clock rating. The rates in the table above are specific to this rewrite. `os.clock()` measures virtual CPU seconds. `computer.uptime()` includes time asleep.
 - Both engines pause CPU-bound Lua code at the tier budget. All coroutines share a single counter. Native Lua reports every 250 instructions and parks the native stack on a dedicated thread while the host advances other machines. Positive sleeps and shutdown release that thread. Component callbacks and host clock reads stay on the tick owner.
 - After 100 slices of work without a guest wait or deferred host call, Lua raises `too long without yielding`. This represents five seconds of virtual CPU time at 20 ticks per second. Hosts can change the threshold with `new ComputerConfig(threads, queueSize, yieldTimeoutTicks)`. A program that keeps looping through protected calls gets ten more slices to unwind. Forced pauses and ordinary child coroutine yields never reset this timer. `computer.pullSignal(0)` yields to the host.
@@ -298,7 +298,7 @@ OpenOS resolves filenames and mount points. Its `io.open` calls `filesystem.open
 
 The standalone host stores a sector bitmap, a checksum and only the nonzero sectors in `drive.ocdisk`. It uses raw bytes when packing would cost as much space as the whole disk. Existing full-size saves are readable and compact on their next save. Unpaired raw media imported into a new computer stays intact until a disk edit or subsequent paired save. The guest sees the same sector addresses and byte contents with either representation. The host memory-maps saved files and uses a private sparse working map while the computer runs. At each checkpoint it writes a replacement from the mapped sectors, so an interrupted save leaves the previous checkpoint recoverable. The operating system can cache pages. Java retains the file index and handles, and accesses file payloads through the block device. Checksumming and packing still scan the logical disk.
 
-[Drive](core/src/main/java/li/cil/oc/core/device/Drive.java) exposes bytes and sectors. It has no partition parser. Hosts can wrap a writable mapped buffer with `new Drive(buffer)` or implement [BlockDevice](core/src/main/java/li/cil/oc/core/device/BlockDevice.java) to supply another medium. `new Drive(device, readRate, writeRate)` sets independent sector-call rates per unit of CPU budget. The default raw sector rates are 10 reads and 5 writes. Call `drive.flush()` before persisting the medium. The in-memory constructors and `drive.image()` are for tests and explicit full-image import/export. Bind one storage service to each attached drive. Close its volume manager on shutdown and before disconnecting or replacing that drive so the filesystem nodes and write locks are released.
+[Drive](core/src/main/java/li/cil/oc/core/device/Drive.java) exposes bytes and sectors. It has no partition parser. Hosts can wrap a writable mapped buffer with `new Drive(buffer)` or implement [BlockDevice](core/src/main/java/li/cil/oc/core/device/BlockDevice.java) to supply another medium. `new Drive(device, readRate, writeRate)` sets independent sector-call rates per unit of CPU budget. The default raw sector rates are 10 reads and 5 writes. See [drive performance](#drive-performance) for tiered disks. Call `drive.flush()` before persisting the medium. The in-memory constructors and `drive.image()` are for tests and explicit full-image import/export. Bind one storage service to each attached drive. Close its volume manager on shutdown and before disconnecting or replacing that drive so the filesystem nodes and write locks are released.
 
 | Lua component | Operations |
 | --- | --- |
@@ -315,6 +315,22 @@ local d = require("component").drive; print(d.getCapacity(), d.readSector(1):sub
 [VolumeManager](core/src/main/java/li/cil/oc/core/device/VolumeManager.java) accepts any contiguous range of at least two sectors. It excludes overlapping mounts and raw writes while allowing raw reads. The built-in OCF1 format reserves the first sector for the volume identity, label, size and CRC. Directory entries, names and file data consume whole sectors. The implementation packs records in path order when flushing modified volumes. It relocates sectors on the medium, including when a rename moves a file with an open handle.
 
 To build a different format, read and write an unmounted range directly from Lua. A driver can supply a table with a unique `address` and filesystem methods to `require("filesystem").mount(driver, "/custom")`. The [standalone test](standalone/src/test/java/li/cil/oc/standalone/OpenOSTest.java) reads a file through a Lua-only driver. The supplied boot script leaves unknown formats alone.
+
+### Drive performance
+
+Choose a profile when installing a drive, for example `new Drive(BlockDevice.wrap(mappedBuffer), DrivePerformance.HDD_ONE)`. The standalone host uses this profile for its 1 MiB drive. A host can use the same image with different hardware. Capacity comes from the backing medium.
+
+| HDD tier | Platters | Raw sectors R/W | Raw bytes R/W | File reads or seeks | File writes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ONE | 2 | 30 / 15 | 80 / 40 | 4 | 2 |
+| TWO | 4 | 40 / 20 | 96 / 48 | 7 | 3 |
+| THREE | 8 | 50 / 25 | 112 / 56 | 10 | 4 |
+
+Each rate is the number of operations per unit of the calling computer's shared CPU/RAM budget. A tier-one file read costs 1/15 + 1/4. A seek costs 1/4. Writes charge for each started 2 KiB chunk, so a single large write cannot bypass the drive rate. The slower of the file and sector rates sets the transfer cost. Calls over budget defer to the host. Transfers spanning multiple budget units also pause the caller for each additional unit, rounded up. The system disk and temporary filesystem keep their memory-backed behavior.
+
+Partitions share the physical drive's head. A successful raw byte or sector operation or a mounted data transfer moves it. Seeking to an existing file byte positions the head at that byte's backing sector. Positions repeat across platters. Distances over 128 tracks add two ticks on the HDD profiles. Flushes and checkpoint maintenance do not move the head. A live standalone save records its position and any outstanding wait. Older saves start at track zero.
+
+[DrivePerformance](core/src/main/java/li/cil/oc/core/device/DrivePerformance.java) also accepts custom rates, access latency and seek latency. Set seek latency to zero for nonmechanical media. The machine waits in simulated ticks, keeps incoming signals queued and resumes with the completed result. An architecture that uses `tryInvoke` must end its slice when `context.pauseTicks() > 0`.
 
 ## Virtual display and input
 
