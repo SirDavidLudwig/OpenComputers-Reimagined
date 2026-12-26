@@ -91,7 +91,8 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     }
 
     private void report(Exception failure) {
-        error = failure instanceof IOException ? "Disk or EEPROM unavailable"
+        error = checkpoint != null && uptime == 0 ? "Cannot resume checkpoint"
+                : failure instanceof IOException ? "Disk or EEPROM unavailable"
                 : failure.getMessage() == null ? "Computer failed" : failure.getMessage();
         OpenComputers.LOGGER.warn("Computer {} at {} failed", address, worldPosition, failure);
     }

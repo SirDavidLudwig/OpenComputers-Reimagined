@@ -382,6 +382,7 @@ public class ComputerCaseGameTest {
         level.setBlockEntity(restored);
         restored.tick();
         test.assertTrue(!restored.powered() && !restored.error().isBlank(), "Silent cold boot after damage");
+        test.assertTrue(restored.error().contains("checkpoint"), restored.error());
         test.assertTrue(Files.size(file) == 2, "Damaged checkpoint overwritten");
         restored.toggle();
         restored.tick();
@@ -414,8 +415,7 @@ public class ComputerCaseGameTest {
         test.assertTrue(text(pc).contains("/tmp/session"), "Lost display");
         command(terminal, player, "=a+1,f:read(),component.modem.isOpen(333)");
         for (int i = 0; i < 100; i++) pc.tick();
-        test.assertTrue(text(pc).contains("43") && text(pc).contains("retained") &&
-                text(pc).contains("true") && text(pc).endsWith("lua>"), text(pc));
+        test.assertTrue(text(pc).replaceAll("\\s+", " ").endsWith("43 \"retained\" true lua>"), text(pc));
         pc.toggle();
         pc.toggle();
         pc.tick();
