@@ -563,7 +563,7 @@ public class ComputerCaseGameTest {
         var diskId = from.getSlot(7).getItem().get(DataComponents.CUSTOM_DATA).copyTag().getStringOr("oc_id", "");
         var folder = test.getLevel().getServer().getWorldPath(LevelResource.ROOT).resolve("opencomputers");
         try {
-            Files.write(folder.resolve(UUID.fromString(diskId) + ".ocdisk"), new byte[]{1, 2});
+            Files.write(folder.resolve("disks").resolve(UUID.fromString(diskId) + ".ocdisk"), new byte[]{1, 2});
         } catch (IOException e) { throw new AssertionError(e); }
         from.clickMenuButton(player, 0);
         test.assertFalse(source.error().isEmpty(), "Disk failure not reported");

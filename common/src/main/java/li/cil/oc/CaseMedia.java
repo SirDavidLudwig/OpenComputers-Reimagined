@@ -19,26 +19,48 @@ final class CaseMedia implements AutoCloseable {
     private final DiskStore store;
     private final FileChannel lock;
 
-    CaseMedia(Path folder, UUID id, int capacity, boolean fresh) throws IOException {
+    CaseMedia(Path root, UUID id, int capacity, boolean fresh) throws IOException {
+        Files.createDirectories(root);
+        if (!Files.isDirectory(root, NOFOLLOW_LINKS)) throw new IOException("Invalid computer folder");
+        var folder = root.resolve("disks");
         Files.createDirectories(folder);
         if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) throw new IOException("Invalid disk folder");
         String name = id + ".ocdisk";
         store = new DiskStore(folder, capacity, name);
-        lock = FileChannel.open(folder.resolve(id + ".lock"), CREATE, WRITE, NOFOLLOW_LINKS);
+        lock = acquire(folder.resolve(id + ".lock"));
         try {
-            // Lock a separate file because commits replace the disk itself.
-            try {
-                if (lock.tryLock() == null) throw new IOException("Disk in use");
-            } catch (OverlappingFileLockException busy) {
-                throw new IOException("Disk in use", busy);
+            var old = root.resolve(name);
+            var disk = folder.resolve(name);
+            if (!Files.notExists(old, NOFOLLOW_LINKS)) {
+                if (fresh || !Files.isRegularFile(old, NOFOLLOW_LINKS) || !Files.notExists(disk, NOFOLLOW_LINKS))
+                    throw new IOException("Conflicting or invalid legacy disk: " + id);
+                var oldLock = root.resolve(id + ".lock");
+                try (var held = acquire(oldLock)) {
+                    Files.move(old, disk);
+                }
+                Files.deleteIfExists(oldLock);
             }
-            if (fresh ? Files.exists(folder.resolve(name), NOFOLLOW_LINKS)
-                    : !Files.isRegularFile(folder.resolve(name), NOFOLLOW_LINKS))
+            if (fresh ? !Files.notExists(disk, NOFOLLOW_LINKS) : !Files.isRegularFile(disk, NOFOLLOW_LINKS))
                 throw new IOException("Missing or invalid disk");
             bytes = store.load(null);
             if (fresh) save();
         } catch (IOException | RuntimeException | Error failure) {
             close();
+            throw failure;
+        }
+    }
+
+    // Commits replace the disk image, so the lock must live on a separate file.
+    private static FileChannel acquire(Path path) throws IOException {
+        var channel = FileChannel.open(path, CREATE, WRITE, NOFOLLOW_LINKS);
+        try {
+            if (channel.tryLock() == null) throw new IOException("Disk in use");
+            return channel;
+        } catch (OverlappingFileLockException busy) {
+            channel.close();
+            throw new IOException("Disk in use", busy);
+        } catch (IOException | RuntimeException | Error failure) {
+            channel.close();
             throw failure;
         }
     }
