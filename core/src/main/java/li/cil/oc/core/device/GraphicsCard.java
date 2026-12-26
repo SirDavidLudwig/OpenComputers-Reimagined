@@ -40,29 +40,29 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
             })),
             entry("getScreen", new Callback<>("Bound screen address", 64, Callback.Access.METHOD, (d,c,a) ->
                     d.screen(c) == null ? unbound() : new Object[]{d.address.toString()})),
-            entry("maxResolution", operation("Maximum dimensions", (g,s,a) ->
+            entry("maxResolution", operation("Maximum dimensions", (g,s,c,a) ->
                     g.active == 0 ? new Object[]{g.width(s), g.height(s)} : new Object[]{s.width, s.height})),
-            entry("getResolution", operation("Current dimensions", (g,s,a) -> new Object[]{s.width, s.height})),
-            entry("getViewport", operation("Visible dimensions", (g,s,a) ->
+            entry("getResolution", operation("Current dimensions", (g,s,c,a) -> new Object[]{s.width, s.height})),
+            entry("getViewport", operation("Visible dimensions", (g,s,c,a) ->
                     new Object[]{s.viewportWidth(), s.viewportHeight()})),
             entry("setViewport", direct("Crop the visible area", (g,c,a) -> g.resize(c, a, true))),
             entry("setResolution", direct("Resize", (g,c,a) -> g.resize(c, a, false))),
-            entry("maxDepth", operation("Maximum color depth", (g,s,a) -> new Object[]{g.depth(s)})),
-            entry("getDepth", operation("Current color depth", (g,s,a) -> new Object[]{s.depth()})),
-            entry("setDepth", operation("Change color depth", (g,s,a) -> {
+            entry("maxDepth", operation("Maximum color depth", (g,s,c,a) -> new Object[]{g.depth(s)})),
+            entry("getDepth", operation("Current color depth", (g,s,c,a) -> new Object[]{s.depth()})),
+            entry("setDepth", operation("Change color depth", (g,s,c,a) -> {
                 int depth = a.checkInteger(0);
                 if (depth > g.depth(s)) throw new IllegalArgumentException("unsupported depth");
                 return new Object[]{s.setDepth(depth)};
             })),
-            entry("getPaletteColor", operation("Read palette RGB", (g,s,a) ->
+            entry("getPaletteColor", operation("Read palette RGB", (g,s,c,a) ->
                     new Object[]{s.colors.palette(a.checkInteger(0))})),
-            entry("setPaletteColor", operation(2, 8, 16, "Change palette RGB", (g,s,a) ->
-                    new Object[]{s.colors.setPalette(a.checkInteger(0), a.checkInteger(1))})),
-            entry("getForeground", operation("Text RGB", (g,s,a) -> selected(s.foreground))),
-            entry("getBackground", operation("Background RGB", (g,s,a) -> selected(s.background))),
-            entry("setForeground", operation(32, 64, 128, "Set text RGB", (g,s,a) -> color(s, a, true))),
-            entry("setBackground", operation(32, 64, 128, "Set background RGB", (g,s,a) -> color(s, a, false))),
-            entry("get", operation("Read cell", (g,s,a) -> {
+            entry("setPaletteColor", operation(2, 8, 16, "Change palette RGB", (g,s,c,a) ->
+                    new Object[]{s.setPalette(a.checkInteger(0), a.checkInteger(1))})),
+            entry("getForeground", operation("Text RGB", (g,s,c,a) -> selected(s.foreground))),
+            entry("getBackground", operation("Background RGB", (g,s,c,a) -> selected(s.background))),
+            entry("setForeground", operation(32, 64, 128, "Set text RGB", (g,s,c,a) -> color(s, a, true))),
+            entry("setBackground", operation(32, 64, 128, "Set background RGB", (g,s,c,a) -> color(s, a, false))),
+            entry("get", operation("Read cell", (g,s,c,a) -> {
                 var cell = s.stored(a.checkInteger(0), a.checkInteger(1));
                 int fg = cell.foreground(), bg = cell.background();
                 String text = Character.toString(cell.codePoint());
@@ -70,18 +70,26 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
                 return new Object[]{text, s.colors.rgb(fg), s.colors.rgb(bg),
                         fg < 0 ? ~fg : null, bg < 0 ? ~bg : null};
             })),
-            entry("set", operation(64, 128, 256, "Write text", (g,s,a) -> {
-                s.set(a.checkInteger(0), a.checkInteger(1), a.checkString(2), a.isDefined(3) && a.checkBoolean(3));
-                return new Object[]{true};
+            entry("set", operation(64, 128, 256, "Write text", (g,s,c,a) -> {
+                int x = a.checkInteger(0), y = a.checkInteger(1);
+                String text = a.checkString(2);
+                boolean vertical = a.isDefined(3) && a.checkBoolean(3);
+                int n = text.codePointCount(0, text.length());
+                var area = s.clip(x, y, vertical ? 1 : n, vertical ? n : 1);
+                return draw(c, g.active, area, 2, () -> s.set(x, y, text, vertical));
             })),
-            entry("fill", operation(32, 64, 128, "Paint rectangle", (g,s,a) -> {
-                s.fill(a.checkInteger(0), a.checkInteger(1), a.checkInteger(2), a.checkInteger(3), a.checkString(4));
-                return new Object[]{true};
+            entry("fill", operation(32, 64, 128, "Paint rectangle", (g,s,c,a) -> {
+                var area = s.clip(a.checkInteger(0), a.checkInteger(1), a.checkInteger(2), a.checkInteger(3));
+                String text = a.checkString(4);
+                if (text.codePointCount(0, text.length()) != 1) throw new IllegalArgumentException("expected one character");
+                int cp = text.codePointAt(0);
+                return draw(c, g.active, area, cp == ' ' ? 0.1 : 1, () -> s.fill(area, cp));
             })),
-            entry("copy", operation(16, 32, 64, "Copy rectangle by offset", (g,s,a) -> {
-                s.copy(s, a.checkInteger(0), a.checkInteger(1), a.checkInteger(2), a.checkInteger(3),
-                        a.checkInteger(4), a.checkInteger(5));
-                return new Object[]{true};
+            entry("copy", operation(16, 32, 64, "Copy rectangle by offset", (g,s,c,a) -> {
+                int x = a.checkInteger(0), y = a.checkInteger(1), w = a.checkInteger(2), h = a.checkInteger(3);
+                int dx = a.checkInteger(4), dy = a.checkInteger(5);
+                var area = s.clip(s, x, y, w, h, dx, dy);
+                return draw(c, g.active, area, 0.25, () -> s.copy(s, area, dx, dy));
             }))
     ));
 
@@ -170,6 +178,18 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
         };
     }
 
+    /** Rates are per full tier-one screen. Writes into VRAM are free. */
+    private static Object[] draw(CallContext caller, int page, TextScreen.Area area, double rate, Runnable operation) {
+        int count = area.size();
+        if (count > 0) {
+            if (page == 0 && !caller.consumeEnergy(rate * count / TextScreen.BASIC_CELLS)) {
+                return new Object[]{null, "not enough energy"};
+            }
+            operation.run();
+        }
+        return new Object[]{true};
+    }
+
     private Object[] bitblt(CallContext caller, Arguments args) {
         int dst = optional(args, 0, 0);
         var target = page(caller, dst);
@@ -181,9 +201,11 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
         int y = optional(args, 7, 1);
         long dx = (long) optional(args, 1, 1) - x;
         long dy = (long) optional(args, 2, 1) - y;
-        boolean copied = target.copy(source, x, y, optional(args, 3, target.width), optional(args, 4, target.height), dx, dy);
-        if (copied && src != 0 && dst == 0) source.dirty = false;
-        return new Object[]{true};
+        var area = target.clip(source, x, y, optional(args, 3, target.width), optional(args, 4, target.height), dx, dy);
+        return draw(caller, dst, area, 0.25 / 15, () -> {
+            target.copy(source, area, dx, dy);
+            if (src != 0 && dst == 0) source.dirty = false;
+        });
     }
 
     private Object[] free(int index) {
@@ -283,7 +305,7 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
 
     @FunctionalInterface
     private interface Operation {
-        Object[] apply(GraphicsCard gpu, TextScreen screen, Arguments args);
+        Object[] apply(GraphicsCard gpu, TextScreen screen, CallContext caller, Arguments args);
     }
 
     private static Callback<GraphicsCard> operation(String doc, Operation op) {
@@ -291,9 +313,9 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
     }
 
     private static Callback<GraphicsCard> operation(int one, int two, int three, String doc, Operation op) {
-        return new Callback<>(doc, 16, Callback.Access.METHOD, onPage((gpu, page, args) -> {
-            var result = op.apply(gpu, page, args);
-            page.dirty = true;
+        return new Callback<>(doc, 16, Callback.Access.METHOD, onPage((gpu, page, caller, args) -> {
+            var result = op.apply(gpu, page, caller, args);
+            if (gpu.active != 0) page.dirty = true;
             return result;
         }), gpu -> switch (gpu.tier) {
             case ONE -> one;
@@ -306,7 +328,7 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
     private static Callback.Handler<GraphicsCard> onPage(Operation op) {
         return (gpu, caller, args) -> {
             var screen = gpu.page(caller, gpu.active);
-            return screen == null ? unbound() : op.apply(gpu, screen, args);
+            return screen == null ? unbound() : op.apply(gpu, screen, caller, args);
         };
     }
 

@@ -1,13 +1,16 @@
 package li.cil.oc.core.device;
 
+import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
+import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 
 import java.util.Arrays;
 import java.util.Map;
 
 /** One-based screen coordinates. Each Unicode code point occupies one cell. */
-public final class TextScreen {
+public final class TextScreen implements Component.PowerConsumer {
+    static final int BASIC_CELLS = DisplayTier.ONE.width * DisplayTier.ONE.height;
     public record Cell(int codePoint, int foreground, int background) {}
 
     public static final ComponentType<TextScreen> TYPE = new ComponentType<>("screen", Map.of(
@@ -30,6 +33,9 @@ public final class TextScreen {
     int background;
     private Cell[] cells;
     private boolean on = true;
+    private boolean powered = true;
+    private double energyPerTick;
+    // VRAM pages stay dirty until uploaded, physical screens until the lit area is measured.
     boolean dirty = true;
 
     public TextScreen(DisplayTier tier) {
@@ -57,7 +63,29 @@ public final class TextScreen {
     public int height() { return height; }
     public int viewportWidth() { return viewportWidth; }
     public int viewportHeight() { return viewportHeight; }
-    public boolean isOn() { return on; }
+
+    /** Rendering needs power as well as the guest-controlled switch. */
+    public boolean isOn() { return on && powered; }
+
+    @Override
+    public void updatePower(CallContext caller) {
+        if (!on) return;
+        if (dirty) {
+            int lit = 0;
+            for (int y = 0; y < viewportHeight; y++) {
+                for (int x = 0; x < viewportWidth; x++) {
+                    var cell = cells[y * width + x];
+                    // A space hides the foreground. A full block hides the background.
+                    if ((cell.codePoint != ' ' && colors.rgb(cell.foreground) != 0) ||
+                            (cell.codePoint != 0x2588 && colors.rgb(cell.background) != 0)) lit++;
+                }
+            }
+            double fullyLit = 0.05 * maxWidth * maxHeight / BASIC_CELLS;
+            energyPerTick = fullyLit * lit / (viewportWidth * viewportHeight);
+            dirty = false;
+        }
+        powered = energyPerTick == 0 || caller.consumeEnergy(energyPerTick);
+    }
 
     private boolean power(boolean value) {
         boolean changed = value != on;
@@ -101,6 +129,12 @@ public final class TextScreen {
         return previous;
     }
 
+    int setPalette(int index, int rgb) {
+        int previous = colors.setPalette(index, rgb);
+        dirty = true;
+        return previous;
+    }
+
     private Cell paint(int codePoint) {
         return new Cell(codePoint, colors.encode(foreground), colors.encode(background));
     }
@@ -110,6 +144,7 @@ public final class TextScreen {
         if (w == viewportWidth && h == viewportHeight) return false;
         viewportWidth = w;
         viewportHeight = h;
+        dirty = true;
         return true;
     }
 
@@ -125,11 +160,13 @@ public final class TextScreen {
         width = w;
         height = h;
         cells = next;
+        dirty = true;
         viewport(w, h);
         return true;
     }
 
     void set(long x, long y, String text, boolean vertical) {
+        dirty = true;
         int fg = colors.encode(foreground);
         int bg = colors.encode(background);
         for (int i = 0; i < text.length() && x <= width && y <= height;) {
@@ -141,27 +178,36 @@ public final class TextScreen {
         }
     }
 
-    void fill(int x, int y, int w, int h, String text) {
-        if (text.codePointCount(0, text.length()) != 1) throw new IllegalArgumentException("expected one character");
-        var cell = paint(text.codePointAt(0));
-        for (int row = Math.max(1, y); row <= height && row < (long) y + h; row++) {
-            for (int col = Math.max(1, x); col <= width && col < (long) x + w; col++) {
-                cells[index(col, row)] = cell;
-            }
+    record Area(long left, long top, long right, long bottom) {
+        int size() {
+            return right < left || bottom < top ? 0 : (int) ((right - left + 1) * (bottom - top + 1));
         }
     }
 
-    boolean copy(TextScreen source, int x, int y, int w, int h, long dx, long dy) {
-        long left = Math.max(Math.max(1, x), 1 - dx);
-        long top = Math.max(Math.max(1, y), 1 - dy);
-        long right = Math.min(Math.min(source.width, (long) x + w - 1), width - dx);
-        long bottom = Math.min(Math.min(source.height, (long) y + h - 1), height - dy);
-        if (right < left || bottom < top) return false;
+    Area clip(int x, int y, int w, int h) {
+        return clip(this, x, y, w, h, 0, 0);
+    }
+
+    Area clip(TextScreen source, int x, int y, int w, int h, long dx, long dy) {
+        return new Area(Math.max(Math.max(1, x), 1 - dx), Math.max(Math.max(1, y), 1 - dy),
+                Math.min(Math.min(source.width, (long) x + w - 1), width - dx),
+                Math.min(Math.min(source.height, (long) y + h - 1), height - dy));
+    }
+
+    void fill(Area area, int codePoint) {
+        dirty = true;
+        var cell = paint(codePoint);
+        for (long row = area.top; row <= area.bottom; row++) {
+            Arrays.fill(cells, index((int) area.left, (int) row), index((int) area.right, (int) row) + 1, cell);
+        }
+    }
+
+    void copy(TextScreen source, Area area, long dx, long dy) {
         // Walk against the direction of travel so overlapping cells retain their original contents.
-        for (long row = top; row <= bottom; row++) {
-            long sy = dy > 0 ? bottom - row + top : row;
-            for (long col = left; col <= right; col++) {
-                long sx = dx > 0 ? right - col + left : col;
+        for (long row = area.top; row <= area.bottom; row++) {
+            long sy = dy > 0 ? area.bottom - row + area.top : row;
+            for (long col = area.left; col <= area.right; col++) {
+                long sx = dx > 0 ? area.right - col + area.left : col;
                 var cell = source.cells[source.index((int) sx, (int) sy)];
                 // Equal-depth copies carry palette indices, even when the palettes differ.
                 if (source.depth() != depth()) {
@@ -172,7 +218,6 @@ public final class TextScreen {
             }
         }
         dirty = true;
-        return true;
     }
 
     public void write(java.io.DataOutputStream out) throws java.io.IOException {
@@ -185,7 +230,8 @@ public final class TextScreen {
         out.writeInt(width);
         out.writeInt(height);
         out.writeInt(depth());
-        out.writeBoolean(on);
+        // Older readers see both 1 and 2 as an enabled switch.
+        out.writeByte(!on ? 0 : powered ? 1 : 2);
         if (depth() == 4 || depth() == 8) for (int i = 0; i < 16; i++) out.writeInt(colors.palette(i));
         out.writeInt(foreground);
         out.writeInt(background);
@@ -202,17 +248,14 @@ public final class TextScreen {
     }
 
     public void read(java.io.DataInputStream in) throws java.io.IOException {
-        try {
-            int w = in.readInt();
-            if (w == -1) {
-                int vw = in.readInt();
-                int vh = in.readInt();
-                resize(in.readInt(), in.readInt());
-                viewport(vw, vh);
-            } else resize(w, in.readInt());
-            readCells(in);
-        } catch (IllegalArgumentException e) {
-            throw new java.io.IOException("Invalid saved display", e);
+        int w = in.readInt();
+        if (w == -1) {
+            int vw = in.readInt();
+            int vh = in.readInt();
+            readCells(in, in.readInt(), in.readInt(), vw, vh);
+        } else {
+            int h = in.readInt();
+            readCells(in, w, h, w, h);
         }
     }
 
@@ -221,16 +264,22 @@ public final class TextScreen {
         int h = in.readInt();
         if (w < 1 || h < 1 || (long) w * h > remaining) throw new java.io.IOException("Invalid video RAM size");
         var page = new TextScreen(w, h, depth);
-        page.readCells(in);
+        page.readCells(in, w, h, w, h);
         return page;
     }
 
-    private void readCells(java.io.DataInputStream in) throws java.io.IOException {
+    private void readCells(java.io.DataInputStream in, int w, int h, int vw, int vh) throws java.io.IOException {
         try {
             int depth = in.readInt();
             if (depth > maxDepth) throw new java.io.IOException("Invalid screen depth");
+            int state = in.readUnsignedByte();
+            if (state > 2) throw new java.io.IOException("Invalid saved display power state");
+            resize(w, h);
+            viewport(vw, vh);
             colors = new ScreenColors(depth);
-            on = in.readBoolean();
+            on = state != 0;
+            powered = state != 2;
+            dirty = true;
             if (depth == 4 || depth == 8) for (int i = 0; i < 16; i++) colors.setPalette(i, in.readInt());
             foreground = readColor(in);
             background = readColor(in);
