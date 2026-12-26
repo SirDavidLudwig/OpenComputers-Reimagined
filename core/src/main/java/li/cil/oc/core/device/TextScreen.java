@@ -30,6 +30,7 @@ public final class TextScreen {
     int background;
     private Cell[] cells;
     private boolean on = true;
+    boolean dirty = true;
 
     public TextScreen(DisplayTier tier) {
         this(tier.width, tier.height, tier.depth);
@@ -96,6 +97,7 @@ public final class TextScreen {
         foreground = colors.rgb(foreground);
         background = colors.rgb(background);
         colors = next;
+        dirty = true;
         return previous;
     }
 
@@ -150,6 +152,7 @@ public final class TextScreen {
     }
 
     void copy(TextScreen source, int x, int y, int w, int h, long dx, long dy) {
+        dirty = true;
         // Walk against the direction of travel so overlapping cells retain their original contents.
         int left = Math.max(1, x);
         int top = Math.max(1, y);

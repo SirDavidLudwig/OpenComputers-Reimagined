@@ -9,6 +9,11 @@ import java.util.function.ToIntFunction;
  */
 public record Callback<T>(String doc, int directLimit, Access access, Handler<T> handler,
                           ToIntFunction<T> deviceLimit) {
+    /** Optional per-invocation pricing. Must not change device state before the call is accepted. */
+    public interface DirectCost {
+        double directCost(String method, Arguments args, double standard);
+    }
+
     public enum Access { METHOD, GETTER, SETTER, GETTER_SETTER }
 
     @FunctionalInterface

@@ -1,6 +1,8 @@
 package li.cil.oc.core.runtime;
 
 import li.cil.oc.core.ComputerConfig;
+import li.cil.oc.core.component.Arguments;
+import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.network.ComponentNetwork;
@@ -106,6 +108,10 @@ public final class ExecutionContext implements CallContext {
         if (!hostCall) {
             if (!callback.direct()) return null;
             double cost = 1.0 / callback.directLimit();
+            if (node.device(address) instanceof Callback.DirectCost device) {
+                cost = device.directCost(method, new Arguments(args), cost);
+                if (!Double.isFinite(cost) || cost < 0) throw new IllegalStateException("Invalid direct call cost");
+            }
             if (cost > budget + 1e-12) return null;
             budget -= cost;
         }

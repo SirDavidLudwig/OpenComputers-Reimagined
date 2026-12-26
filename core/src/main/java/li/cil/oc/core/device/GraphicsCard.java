@@ -16,7 +16,7 @@ import java.util.UUID;
 
 import static java.util.Map.entry;
 
-public final class GraphicsCard {
+public final class GraphicsCard implements Callback.DirectCost {
     private static final Callback<GraphicsCard> RESOLUTION =
             operation("Current dimensions", (g,s,a) -> new Object[]{s.width, s.height});
 
@@ -141,6 +141,23 @@ public final class GraphicsCard {
         return new Object[]{index};
     }
 
+    @Override
+    public double directCost(String method, Arguments args, double standard) {
+        if (method.equals("bitblt")) {
+            if (optional(args, 0, 0) != 0) return 0;
+            var source = pages.get(optional(args, 5, active));
+            if (source == null) return 0;
+            if (!source.dirty) return 0.001;
+            var t = memoryTier();
+            return (0.5 * (1 << t.ordinal())) * source.width * source.height / (t.width * t.height);
+        }
+        return switch (method) {
+            case "set", "fill", "copy", "setBackground", "setForeground", "setPaletteColor" ->
+                    active == 0 ? standard : 0;
+            default -> standard;
+        };
+    }
+
     private Object[] bitblt(CallContext caller, Arguments args) {
         int dst = optional(args, 0, 0);
         var target = page(caller, dst);
@@ -153,6 +170,7 @@ public final class GraphicsCard {
         long dx = (long) optional(args, 1, 1) - x;
         long dy = (long) optional(args, 2, 1) - y;
         target.copy(source, x, y, optional(args, 3, target.width), optional(args, 4, target.height), dx, dy);
+        if (src != 0 && dst == 0) source.dirty = false;
         return new Object[]{true};
     }
 
@@ -178,6 +196,7 @@ public final class GraphicsCard {
         out.writeInt(pages.size());
         for (var entry : pages.entrySet()) {
             out.writeInt(entry.getKey());
+            out.writeBoolean(entry.getValue().dirty);
             entry.getValue().write(out);
         }
     }
@@ -191,7 +210,9 @@ public final class GraphicsCard {
         for (int i = 0; i < count; i++) {
             int index = in.readInt();
             if (index < 1 || index > capacity() || restored.containsKey(index)) throw new IOException("Invalid page index");
+            boolean dirty = in.readBoolean();
             var page = TextScreen.readPage(in, capacity() - cells, tier == null ? 24 : tier.depth);
+            page.dirty = dirty;
             restored.put(index, page);
             cells += page.width * page.height;
         }
@@ -233,6 +254,7 @@ public final class GraphicsCard {
             s.foreground = 0xffffff;
             s.background = 0;
         }
+        if (!target.equals(address)) pages.values().forEach(page -> page.dirty = true);
         address = target;
         if (resized) caller.emitFrom(address, "screen_resized", s.width, s.height);
         return new Object[]{true};
@@ -257,7 +279,11 @@ public final class GraphicsCard {
     }
 
     private static Callback<GraphicsCard> operation(int one, int two, int three, String doc, Operation op) {
-        return new Callback<>(doc, 16, Callback.Access.METHOD, onPage(op), gpu -> switch (gpu.tier) {
+        return new Callback<>(doc, 16, Callback.Access.METHOD, onPage((gpu, page, args) -> {
+            var result = op.apply(gpu, page, args);
+            page.dirty = true;
+            return result;
+        }), gpu -> switch (gpu.tier) {
             case ONE -> one;
             case TWO -> two;
             case THREE -> three;

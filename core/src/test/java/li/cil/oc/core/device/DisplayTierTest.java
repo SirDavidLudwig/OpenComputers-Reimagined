@@ -304,7 +304,11 @@ class DisplayTierTest {
         for (int[] data : new int[][]{{1,0}, {0,-1}, {0,801}, {0,1,0}, {0,1,801},
                 {1,1,1,Integer.MAX_VALUE,Integer.MAX_VALUE}, {1,1,1,1,1,8}, {1,1,1,1,1,1}}) {
             var bytes = java.nio.ByteBuffer.allocate(4*data.length);
-            for (int i : data) bytes.putInt(i);
+            if (data.length > 3) bytes = java.nio.ByteBuffer.allocate(4*data.length + 1);
+            for (int i=0; i<data.length; i++) {
+                if (i == 3) bytes.put((byte) 1);
+                bytes.putInt(data[i]);
+            }
             var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes.array()));
             assertThrows(java.io.IOException.class, () -> gpu.device().readPages(caller, in));
             assertEquals(1,call("getActiveBuffer")[0]);

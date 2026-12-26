@@ -143,4 +143,42 @@ class MachineHardwareTest {
         assertEquals(4, methods.get("open").directLimit());
         assertEquals(15, methods.get("read").directLimit());
     }
+
+    @Test
+    void drawingToRamIsFreeAndOnlyChangedPagesPayFullUploadCost() throws Exception {
+        var screen = new TextScreen(DisplayTier.TWO);
+        var graphics = new Component<>(GraphicsCard.TYPE, new GraphicsCard(DisplayTier.TWO));
+        var id = UUID.randomUUID();
+        var rt = ComputerRuntime.builder(new ComputerRuntimeTest.Host())
+                .architecture("video", ctx -> () -> {
+                    if (ctx.uptimeTicks() == 2) {
+                        for (int i=0; i<100; i++) assertNotNull(ctx.tryInvoke(id,"bitblt"));
+                        assertNotNull(ctx.tryInvoke(id,"set",1,1,"B"));
+                        assertNull(ctx.tryInvoke(id,"bitblt"));
+                        assertEquals('A',screen.cell(1,1).codePoint());
+                        return new ExecutionResult.Sleep(0);
+                    }
+                    for (int i=0; i<200; i++) assertNotNull(ctx.tryInvoke(id,"set",1,1,"A"));
+                    assertNotNull(ctx.tryInvoke(id,"bitblt",1,2,1,1,1,1));
+                    assertNotNull(ctx.tryInvoke(id,"bitblt"));
+                    assertEquals('A',screen.cell(2,1).codePoint());
+                    assertNull(ctx.tryInvoke(id,"bitblt"));
+                    return new ExecutionResult.Sleep(0);
+                }).build();
+        try (var pc = rt.createMachine("video",UUID.randomUUID())) {
+            var display = rt.network().addNode(Visibility.NETWORK);
+            display.attach(new Component<>(TextScreen.TYPE,screen),Visibility.NETWORK);
+            var card = rt.network().addNode(id,Visibility.NETWORK);
+            card.attach(graphics,Visibility.NEIGHBORS);
+            pc.node().connect(card);
+            pc.node().connect(display);
+            assertTrue(pc.start());
+            graphics.invoke("bind",pc,display.address().toString());
+            graphics.invoke("allocateBuffer",pc);
+            graphics.invoke("setActiveBuffer",pc,1);
+            pc.tick();
+            pc.tick();
+            assertEquals(Machine.State.RUNNING,pc.state(),()->String.valueOf(pc.lastError()));
+        }
+    }
 }
