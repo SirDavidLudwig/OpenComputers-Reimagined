@@ -49,7 +49,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     long uptime() { return uptime; }
     Machine.State state() { return session == null ? Machine.State.STOPPED : session.machine.state(); }
     String error() { return error; }
-    TextScreen screen() { return session == null ? null : session.screen; }
+    TextScreen screen() { return session == null || session.screens.isEmpty() ? null : session.screens.getFirst().display; }
     int tier() { return ((ComputerCaseBlock) getBlockState().getBlock()).tier; }
     boolean powered() { return getBlockState().getValue(LIT); }
     boolean toggle() { return level.setBlockAndUpdate(worldPosition, getBlockState().cycle(LIT)); }
@@ -63,38 +63,13 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         return ByteBufCodecs.VAR_INT;
     }
 
-    boolean key(int id) {
-        if (session == null) return false;
-        int character = id >= 256 ? id - 256 : 0;
-        if (!Character.isValidCodePoint(character) || character >= 0xd800 && character <= 0xdfff) return false;
-        boolean control = id >= 65 && id <= 90;
-        int code = switch (id) {
-            case 199, 200, 201, 203, 205, 207, 208, 209, 210, 211 -> id;
-            case 256 + 8 -> 14;
-            case 256 + 9 -> 15;
-            case 256 + 13 -> 28;
-            case 256 + 32 -> 57;
-            default -> {
-                if (!control && Character.isISOControl(character)) yield -1;
-                int key = control ? id : Character.toUpperCase(character);
-                yield Math.max(0, "  1234567890-=  QWERTYUIOP[]  ASDFGHJKL;'`  ZXCVBNM,./".indexOf(key));
-            }
-        };
-        if (code < 0) return false;
-        if (control) session.keyboard.keyDown(0, 29);
-        session.keyboard.keyDown(character, code);
-        session.keyboard.keyUp(character, code);
-        if (control) session.keyboard.keyUp(0, 29);
-        return true;
-    }
-
     void tick() {
         try {
             if (session == null) {
                 error = "";
                 session = new CaseComputer(this);
                 session.boot(level.getServer().getWorldPath(LevelResource.ROOT).resolve("opencomputers"));
-            }
+            } else if (uptime % 4 == 0) session.refreshDisplays();
             session.machine.tick();
             if (++uptime % 100 == 1) session.save();
             if (session.machine.lastError() != null) throw session.machine.lastError();

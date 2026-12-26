@@ -1,9 +1,7 @@
 package li.cil.oc;
 
 import li.cil.oc.config.OCConfig;
-import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
-import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.device.*;
 import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.lua.OpenOS;
@@ -11,6 +9,7 @@ import li.cil.oc.core.network.ComponentNetwork.Node;
 import li.cil.oc.core.runtime.*;
 import li.cil.oc.core.runtime.MachineHardware.Cpu;
 import li.cil.oc.core.runtime.MachineHardware.Ram;
+import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 
@@ -27,9 +26,7 @@ final class CaseComputer implements AutoCloseable {
     private final ComputerCaseEntity owner;
     private final ComputerRuntime runtime;
     final Machine machine;
-    final TextScreen screen = new TextScreen(DisplayTier.THREE);
-    private final Node panel;
-    final Keyboard keyboard;
+    final List<ScreenEntity> screens = new ArrayList<>();
     private Node gpu;
     private Eeprom chip;
     private byte[] lastChip;
@@ -41,24 +38,39 @@ final class CaseComputer implements AutoCloseable {
         runtime = ComputerRuntime.builder(owner).config(OCConfig.computerConfig())
                 .architecture("lua", this::architecture).build();
         machine = runtime.createMachine("lua", owner.address());
-        keyboard = new Keyboard(neighbor());
-        keyboard.node().attach(new Component<>(Keyboard.TYPE, keyboard), NEIGHBORS);
-        panel = neighbor();
-        var methods = new HashMap<>(TextScreen.TYPE.methods());
-        methods.put("getKeyboards", new Callback<>("Attached keyboard addresses", 16, Callback.Access.METHOD,
-                (device, caller, args) -> new Object[]{List.of(keyboard.node().address().toString())}));
-        panel.attach(new Component<>(new ComponentType<>(TextScreen.TYPE.name(), methods), screen), NEIGHBORS);
     }
 
-    private Node neighbor() {
-        var node = runtime.network().addNode(NETWORK);
+    void refreshDisplays() {
+        var level = owner.getLevel();
+        screens.removeIf(screen -> {
+            if (!screen.isRemoved() && screen.computer() == owner) return false;
+            screen.disconnect(this);
+            return true;
+        });
+        for (var direction : Direction.values()) {
+            var pos = owner.getBlockPos().relative(direction);
+            if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof ScreenEntity screen
+                    && !screens.contains(screen) && screen.computer() == owner) {
+                screen.connect(this);
+                screens.add(screen);
+            }
+        }
+        for (var screen : screens) screen.refresh(this);
+    }
+
+    Node neighbor() { return neighbor(UUID.randomUUID()); }
+
+    Node neighbor(UUID id) {
+        var node = runtime.network().addNode(id, NETWORK);
         machine.node().connect(node);
         return node;
     }
 
     private LuaArchitecture architecture(ExecutionContext context) throws Exception {
-        if (gpu == null) throw new IllegalStateException("no GPU");
-        machine.node().invoke(gpu.address(), "bind", panel.address().toString());
+        if (gpu != null && !screens.isEmpty()) {
+            var primary = screens.stream().filter(ScreenEntity::hasKeyboard).findFirst().orElse(screens.getFirst());
+            machine.node().invoke(gpu.address(), "bind", primary.address().toString());
+        }
         var tmp = neighbor();
         tmp.attach(new Component<>(MemoryFileSystem.TYPE, new MemoryFileSystem(256 * 1024)), NEIGHBORS);
         machine.onShutdown(caller -> {
@@ -85,6 +97,7 @@ final class CaseComputer implements AutoCloseable {
             }
         }
         machine.install(new ComputerCase(owner.tier(), cpu, ram1, ram2, parts));
+        refreshDisplays();
         if (!machine.start()) throw machine.lastError();
     }
 
@@ -173,6 +186,7 @@ final class CaseComputer implements AutoCloseable {
             machine.close();
             save();
         } finally {
+            for (var screen : screens) screen.disconnect(this);
             for (var disk : disks.keySet()) {
                 try { disk.close(); }
                 catch (IOException e) { OpenComputers.LOGGER.warn("Could not release disk", e); }

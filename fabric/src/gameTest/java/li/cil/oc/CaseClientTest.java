@@ -26,6 +26,10 @@ public class CaseClientTest implements FabricClientGameTest {
                 var state = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:computer_case_3"))
                         .defaultBlockState();
                 level.setBlockAndUpdate(pos, state);
+                level.setBlockAndUpdate(pos.above(), BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:screen_2"))
+                        .defaultBlockState().setValue(ScreenBlock.FACING, Direction.WEST));
+                level.setBlockAndUpdate(pos.above(2), BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:keyboard"))
+                        .defaultBlockState().setValue(KeyboardBlock.FACE, net.minecraft.world.level.block.state.properties.AttachFace.FLOOR));
                 state.useWithoutItem(level, player, new BlockHitResult(player.position(), Direction.WEST, pos, false));
                 if (!(player.containerMenu instanceof CaseMenu)) throw new AssertionError("No case menu");
             });
@@ -39,10 +43,15 @@ public class CaseClientTest implements FabricClientGameTest {
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && menu.getSlot(9).hasItem());
             context.takeScreenshot("case");
             context.clickScreenButton("gui.opencomputers.start");
-            context.waitFor(mc -> mc.gui.screen() instanceof CaseScreen screen && screen.children().stream()
-                    .filter(Button.class::isInstance).map(Button.class::cast).filter(Button::isVisible).count() == 2);
+            context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && menu.powered());
+            context.waitTicks(3);
+            context.runOnClient(mc -> {
+                if (mc.gui.screen().children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                        .filter(Button::isVisible).count() != 1) throw new AssertionError("Temporary terminal button remains");
+            });
             context.takeScreenshot("running-case");
-            context.clickScreenButton("gui.opencomputers.terminal");
+            context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+            use(context, world, 1);
             awaitText(context, "/home #");
             context.getInput().typeChars("echo 1235");
             context.getInput().pressKey(InputConstants.KEY_LEFT);
@@ -55,14 +64,29 @@ public class CaseClientTest implements FabricClientGameTest {
             awaitText(context, "lua>");
             context.getInput().typeChars("component.screen.turnOff()");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
-            context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && menu.display == null);
+            context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.screen.display == null);
             var image = screenshot(context, "blank-screen");
             if ((image.getRGB(image.getWidth() / 2, image.getHeight() / 2) & 0xffffff) != 0)
                 throw new AssertionError("Switching off the monitor must leave a black screen");
             context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+            use(context, world, 0);
+            context.waitFor(mc -> mc.gui.screen() instanceof CaseScreen && mc.player.containerMenu instanceof CaseMenu menu
+                    && menu.powered());
+            context.waitTicks(2);
             context.clickScreenButton("gui.opencomputers.stop");
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && !menu.powered());
         }
+    }
+
+    private static void use(ClientGameTestContext context, TestSingleplayerContext world, int height) {
+        context.waitFor(mc -> mc.gui.screen() == null);
+        world.getServer().runOnServer(server -> {
+            var player = world.getConnection().getServerPlayer();
+            var level = world.getConnection().getServerLevel();
+            var pos = player.blockPosition().east().above(height);
+            level.getBlockState(pos).useWithoutItem(level, player,
+                    new BlockHitResult(player.position(), Direction.WEST, pos, false));
+        });
     }
 
     private static void checkInventory(ClientGameTestContext context, TestSingleplayerContext world) {
@@ -124,10 +148,10 @@ public class CaseClientTest implements FabricClientGameTest {
 
     private static void awaitText(ClientGameTestContext context, String expected) {
         context.waitFor(mc -> {
-            if (!(mc.player.containerMenu instanceof CaseMenu menu) || menu.display == null) return false;
+            if (!(mc.player.containerMenu instanceof TerminalMenu menu) || menu.screen.display == null) return false;
             var lines = new StringBuilder();
-            for (int i = 1; i <= menu.display.viewportHeight(); i++)
-                lines.append(menu.display.line(i).stripTrailing()).append('\n');
+            for (int i = 1; i <= menu.screen.display.viewportHeight(); i++)
+                lines.append(menu.screen.display.line(i).stripTrailing()).append('\n');
             return lines.toString().contains(expected);
         }, 600);
     }

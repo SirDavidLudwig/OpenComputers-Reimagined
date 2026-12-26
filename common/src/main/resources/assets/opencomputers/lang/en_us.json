@@ -8,8 +8,6 @@
   "gui.opencomputers.floppy": "Disk",
   "gui.opencomputers.start": "Turn on",
   "gui.opencomputers.stop": "Turn off",
-  "gui.opencomputers.terminal": "Terminal",
-  "gui.opencomputers.back": "Esc to return",
   "item.opencomputers.cutting_wire": "Cutting Wire",
   "item.opencomputers.acid": "Grog",
   "item.opencomputers.raw_circuit_board": "Raw Circuit Board",

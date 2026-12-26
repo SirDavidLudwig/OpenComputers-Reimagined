@@ -7,6 +7,7 @@ import net.minecraft.world.inventory.MenuType;
 import dev.architectury.registry.CreativeTabRegistry;
 import dev.architectury.registry.registries.DeferredRegister;
 import dev.architectury.registry.registries.RegistrySupplier;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -75,6 +76,14 @@ public final class OpenComputers {
     }
 
     private static final List<RegistrySupplier<ScreenBlock>> SCREENS = List.of(screen(1), screen(2), screen(3));
+
+    static final RegistrySupplier<BlockEntityType<ScreenEntity>> SCREEN_ENTITY = ENTITIES.register("screen",
+            () -> new BlockEntityType<>(ScreenEntity::new, Set.of(
+                    SCREENS.get(0).get(), SCREENS.get(1).get(), SCREENS.get(2).get())));
+    static final RegistrySupplier<MenuType<TerminalMenu>> TERMINAL_MENU = MENUS.register("terminal",
+            () -> MenuRegistry.ofExtended((id, inventory, pos) -> new TerminalMenu(id,
+                    inventory.player.level().getBlockEntity(pos) instanceof ScreenEntity screen ? screen : null),
+                    BlockPos.STREAM_CODEC));
 
     private static void registerHardware() {
         var id = Identifier.fromNamespaceAndPath(MOD_ID, "keyboard");
@@ -145,7 +154,10 @@ public final class OpenComputers {
         ENTITIES.register();
         MENUS.register();
         CaseFrame.register();
-        if (Platform.getEnvironment() == dev.architectury.utils.Env.CLIENT) CASE_MENU.listen(CaseScreen::register);
+        if (Platform.getEnvironment() == dev.architectury.utils.Env.CLIENT) {
+            CASE_MENU.listen(CaseScreen::register);
+            TERMINAL_MENU.listen(TerminalScreen::register);
+        }
         var tabs = DeferredRegister.create(MOD_ID, Registries.CREATIVE_MODE_TAB);
         tabs.register("main", () -> CreativeTabRegistry.create(builder -> builder
                 .title(Component.translatable("itemGroup.opencomputers"))

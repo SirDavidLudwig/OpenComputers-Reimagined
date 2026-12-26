@@ -22,14 +22,15 @@ class ComputerCaseResourcesTest {
     @Test
     void menuNamesEverySocketAndControl() throws IOException {
         var names = json("assets/opencomputers/lang/en_us");
-        for (var label : "cpu ram card hdd eeprom floppy start stop terminal back".split(" "))
+        for (var label : "cpu ram card hdd eeprom floppy start stop".split(" "))
             assertTrue(names.has("gui.opencomputers." + label), label);
     }
 
     @Test
     void originalInventorySheetsAndOverlaysHaveTheExpectedSize() throws IOException {
         for (var panel : new String[]{"background", "computer"}) sheet("gui/" + panel, 256);
-        for (var button : new String[]{"button_power", "button_run"}) sheet("gui/" + button, 36);
+        sheet("gui/button_power", 36);
+        sheet("gui/keyboard_missing", 16);
         sheet("gui/slot", 18);
         sheet("gui/sprites/borders", 16);
         for (var icon : "cpu memory card hdd floppy eeprom tier0 tier1 tier2".split(" "))

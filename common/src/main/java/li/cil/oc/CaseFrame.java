@@ -10,7 +10,7 @@ import net.minecraft.resources.Identifier;
 
 import java.io.*;
 
-record CaseFrame(int menu, String error, byte[] data) implements CustomPacketPayload {
+record CaseFrame(int menu, String error) implements CustomPacketPayload {
     private static final Type<CaseFrame> TYPE = new Type<>(Identifier.fromNamespaceAndPath(OpenComputers.MOD_ID, "terminal"));
 
     @Override public Type<CaseFrame> type() { return TYPE; }
@@ -18,15 +18,18 @@ record CaseFrame(int menu, String error, byte[] data) implements CustomPacketPay
     static void register() {
         NetworkManager.registerS2C(TYPE, StreamCodec.composite(
                 ByteBufCodecs.VAR_INT, CaseFrame::menu,
-                ByteBufCodecs.stringUtf8(160), CaseFrame::error,
-                ByteBufCodecs.byteArray(97000), CaseFrame::data, CaseFrame::new),
+                ByteBufCodecs.stringUtf8(160), CaseFrame::error, CaseFrame::new),
                 (frame, context) -> context.queue(() -> {
                     if (context.getPlayer().containerMenu instanceof CaseMenu current && current.containerId == frame.menu)
-                        current.receive(frame);
+                        current.error = frame.error;
                 }));
     }
 
-    static CaseFrame capture(int id, String error, TextScreen screen) {
+    CaseFrame {
+        error = error.substring(0, Math.min(error.length(), 160));
+    }
+
+    static byte[] encode(TextScreen screen) {
         var bytes = new ByteArrayOutputStream();
         if (screen != null && screen.isOn()) {
             try {
@@ -35,10 +38,10 @@ record CaseFrame(int menu, String error, byte[] data) implements CustomPacketPay
                 throw new UncheckedIOException(impossible);
             }
         }
-        return new CaseFrame(id, error.substring(0, Math.min(error.length(), 160)), bytes.toByteArray());
+        return bytes.toByteArray();
     }
 
-    TextScreen screen() {
+    static TextScreen decode(byte[] data) {
         if (data.length == 0) return null;
         var copy = new TextScreen(DisplayTier.THREE);
         try {

@@ -3,6 +3,11 @@ package li.cil.oc;
 import li.cil.oc.core.runtime.Machine;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.level.block.state.properties.AttachFace;
+import static net.minecraft.world.level.block.FaceAttachedHorizontalDirectionalBlock.FACE;
+import static net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -201,6 +206,57 @@ public class ComputerCaseGameTest {
         for (char c : (input + "\r").toCharArray()) menu.clickMenuButton(player, 256 + c);
     }
 
+    private static AbstractContainerMenu terminal(GameTestHelper test, BlockPos pos, Player player, int tier) {
+        test.setBlock(pos, BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:screen_" + tier)));
+        var entity = test.getLevel().getBlockEntity(test.absolutePos(pos));
+        if (!(entity instanceof MenuProvider display)) throw new AssertionError("Screen has no terminal");
+        return display.createMenu(2, player.getInventory(), player);
+    }
+
+    private static void keyboard(GameTestHelper test, BlockPos pos) {
+        test.setBlock(pos, BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:keyboard"))
+                .defaultBlockState().setValue(FACE, AttachFace.FLOOR));
+    }
+
+    @GameTest
+    public void physicalInput(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var player = near(test);
+        var parts = menu(pc, player);
+        equip(parts);
+        parts.clickMenuButton(player, 0);
+        pc.tick();
+        test.assertTrue(pc.screen() == null, "Built-in screen still present");
+        test.assertFalse(parts.clickMenuButton(player, 256 + 'a'), "Case accepted terminal input");
+        parts.clickMenuButton(player, 0);
+        var pos = POS.above();
+        var terminal = terminal(test, pos, player, 1);
+        var wall = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:keyboard"))
+                .defaultBlockState().setValue(FACE, AttachFace.WALL).setValue(FACING, Direction.NORTH);
+        test.assertFalse(wall.canSurvive(test.getLevel(), test.absolutePos(pos.north())), "Covered screen glass");
+        parts.clickMenuButton(player, 0);
+        pc.tick();
+        test.assertTrue(pc.screen().width() == 50 && pc.screen().depth() == 1, "Tier one limits");
+        test.assertFalse(terminal.clickMenuButton(player, 321), "Missing keyboard accepted input");
+        keyboard(test, pos.above());
+        for (int i = 0; i < 5; i++) pc.tick();
+        test.assertTrue(terminal.clickMenuButton(player, 321), "Attached keyboard rejected input");
+        test.assertFalse(terminal.clickMenuButton(player, 256 + 0xd800), "Accepted invalid Unicode");
+        test.destroyBlock(pos.above());
+        test.assertFalse(terminal.clickMenuButton(player, 321), "Removed keyboard accepted input");
+        test.setBlock(pos.east(), wall.setValue(FACING, Direction.EAST));
+        for (int i = 0; i < 5; i++) pc.tick();
+        test.assertTrue(terminal.clickMenuButton(player, 321), "Side keyboard rejected input");
+        player.setPos(player.getX(), player.getY() + 40, player.getZ());
+        test.assertFalse(terminal.clickMenuButton(player, 321), "Remote key injection");
+        test.destroyBlock(pos);
+        test.assertBlockPresent(Blocks.AIR, pos.east());
+        for (int i = 0; i < 5; i++) pc.tick();
+        test.assertTrue(pc.screen() == null && pc.powered(), "Removing screen stopped computer or leaked screen");
+        parts.clickMenuButton(near(test), 0);
+        test.succeed();
+    }
+
     @GameTest
     public void diskTransfer(GameTestHelper test) {
         var player = near(test);
@@ -208,19 +264,24 @@ public class ComputerCaseGameTest {
         var dest = place(test, POS.east(), "computer_case_2");
         var from = menu(source, player);
         var to = menu(dest, player);
+        var terminal = terminal(test, POS.above(), player, 3);
+        keyboard(test, POS.above(2));
+        terminal(test, POS.east().above(), player, 2);
+        keyboard(test, POS.east().above(2));
         equip(from);
         from.clickMenuButton(player, 0);
         await(test, source, "1024k RAM", 500);
-        command(from, player, "install");
+        test.assertTrue(source.screen().width() == 80 && source.screen().depth() == 4, "GPU limits");
+        command(terminal, player, "install");
         await(test, source, "Installation complete!", 3000);
         from.clickMenuButton(player, 0);
         from.getSlot(9).set(item("floppy_disk"));
         from.getSlot(7).set(item("hard_drive_2"));
         from.clickMenuButton(player, 0);
         await(test, source, "OpenOS", 500);
-        command(from, player, "mount Floppy /data");
+        command(terminal, player, "mount Floppy /data");
         await(test, source, "mount Floppy", 300);
-        command(from, player, "echo retained > /data/note");
+        command(terminal, player, "echo retained > /data/note");
         await(test, source, "echo retained", 300);
 
         // A damaged second HDD must not prevent the floppy from being saved.
@@ -234,9 +295,9 @@ public class ComputerCaseGameTest {
         from.getSlot(7).remove(1);
         from.clickMenuButton(player, 0);
         await(test, source, "OpenOS", 500);
-        command(from, player, "mount Floppy /data");
+        command(terminal, player, "mount Floppy /data");
         await(test, source, "mount Floppy", 300);
-        command(from, player, "cat /data/note");
+        command(terminal, player, "cat /data/note");
         await(test, source, "retained", 300);
         from.clickMenuButton(player, 0);
         for (int i = 0; i < 9; i++) if (from.getSlot(i).hasItem()) to.getSlot(i).set(from.getSlot(i).remove(1));
