@@ -38,6 +38,12 @@ final class TerminalScreen extends AbstractContainerScreen<TerminalMenu> {
         rows = tier.height;
     }
 
+    @Override public void added() {
+        super.added();
+        // No EditBox requests typed characters for us. Minecraft stops text input when the screen closes.
+        minecraft.textInputManager().startTextInput(this);
+    }
+
     private void send(int id) {
         if (menu.screen != null && menu.screen.hasKeyboard())
             minecraft.gameMode.handleInventoryButtonClick(menu.containerId, id);

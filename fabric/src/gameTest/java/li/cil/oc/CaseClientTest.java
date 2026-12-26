@@ -9,6 +9,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.BlockHitResult;
+import org.lwjgl.sdl.SDLKeyboard;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -53,7 +54,8 @@ public class CaseClientTest implements FabricClientGameTest {
             context.getInput().pressKey(InputConstants.KEY_ESCAPE);
             use(context, world, 1);
             awaitText(context, "/home #");
-            context.getInput().typeChars("echo 1235");
+            checkTextInput(context, true);
+            context.runOnClient(mc -> mc.keyboardHandler.textInput(mc.getWindow().handle(), "echo 1235"));
             context.getInput().pressKey(InputConstants.KEY_LEFT);
             context.getInput().typeChar('4');
             context.getInput().pressKey(InputConstants.KEY_RETURN);
@@ -68,6 +70,7 @@ public class CaseClientTest implements FabricClientGameTest {
                     && menu.screen.display.cell(40, 16).background() != 0);
             context.getInput().pressKey(InputConstants.KEY_ESCAPE);
             context.waitFor(mc -> mc.gui.screen() == null);
+            checkTextInput(context, false);
             context.getInput().lookAt(context.computeOnClient(mc -> mc.player.blockPosition().east(2).above()));
             context.waitTicks(5);
             var panel = screenshot(context, "world-display");
@@ -84,6 +87,7 @@ public class CaseClientTest implements FabricClientGameTest {
                 throw new AssertionError("Missing in-world GPU fill or OpenOS text: " + green + ", " + yellow);
             use(context, world, 2);
             context.waitFor(mc -> mc.gui.screen() instanceof TerminalScreen);
+            checkTextInput(context, true);
             context.getInput().typeChars("component.screen.turnOff()");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.screen.display == null);
@@ -98,6 +102,15 @@ public class CaseClientTest implements FabricClientGameTest {
             context.clickScreenButton("gui.opencomputers.stop");
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && !menu.powered());
         }
+    }
+
+    private static void checkTextInput(ClientGameTestContext context, boolean expected) {
+        // Fabric's typeChars injects character events even when the OS is not sending them.
+        context.runOnClient(mc -> {
+            if (SDLKeyboard.SDL_TextInputActive(mc.getWindow().handle()) != expected)
+                throw new AssertionError(expected ? "Terminal did not enable native text input"
+                        : "Terminal kept text input after closing");
+        });
     }
 
     private static void use(ClientGameTestContext context, TestSingleplayerContext world, int height) {
