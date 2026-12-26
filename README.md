@@ -33,6 +33,14 @@ The original recipe set skips the intermediate Circuit Board. It remains availab
 
 Use JDK 25 or newer. On Windows, use `gradlew.bat`.
 
+### Power supply
+
+Both consoles start with **Unlimited power** and a full 500-unit reserve. Open **Hardware → Power supply**, clear **Unlimited power** and choose **Apply power** to enable metering. Leave **Supply per tick** at 1 for normal use or set it to 0 to run on battery. Capacity must be positive. Both settings accept up to six decimal places and a maximum of 1,000,000.
+
+The reserve charges even while the computer is off. Increasing capacity or switching modes keeps the existing charge. Reducing capacity discards any excess. If the CPU runs out, wait for the reserve to recharge and select **Power on**. A fresh boot can need 50 units just to record a new boot disk.
+
+At the OpenOS Lua prompt, enter `=computer.energy(), computer.maxEnergy()`. Unlimited power reports `math.huge` for available energy and leaves the stored balance unchanged. Settings and charge survive host restarts. Older saves start in unlimited mode. Reboot a resumed old session to pick up the new Lua functions. Existing installations keep their own OpenOS files.
+
 ### OpenOS 1.8.10
 
 ```sh
@@ -201,6 +209,22 @@ Use `try (var machine = runtime.createMachine("clock", computerId))` for a compu
 - Use `context.components()` to find already connected devices. Later changes enqueue signals. `context.tryInvoke(address, method, ...)` charges direct calls against one shared budget per tick. On a null result, suspend the guest and return an `ExecutionResult.HostCall` that repeats the request once and stores the result for the next resume. The core rechecks visibility before a deferred operation. If the device already completed the operation and requested a wait, the core delivers its result to the suspended engine once, without invoking the device again. A host call must never run guest code.
 - A reboot creates a new engine and clears pending work. On failure check `lastError()`, repair the cause and call `start()` again. The low-level `openArchitecture` API above leaves lifecycle, signals and device access to its caller.
 
+### Energy accounting
+
+Every managed machine owns an [EnergyBuffer](core/src/main/java/li/cil/oc/core/runtime/EnergyBuffer.java). To start with a finite reserve, call `machine.power().configure(500, 500, false)` once before boot. On the host thread, call `machine.power().charge(offered)` before each tick, including while stopped. It returns the amount accepted. Live snapshots include the buffer. Hosts can use `EnergyBuffer.write` and `EnergyBuffer.read` for cold saves. The Minecraft case still runs with unlimited power.
+
+| Load | Energy units |
+| --- | --- |
+| CPU | 0.5 per active tick, including wake and device waits, or 0.05 per sleeping tick |
+| Screen | Up to 0.05, 0.125 or 0.5 per tick by tier, proportional to the lit fraction of the viewport |
+| GPU | Per 800 cells on screen, 2 for `set`, 1 for `fill`, 0.1 for clearing, 0.25 for `copy` and 0.25 / 15 for `bitblt` |
+| HDD and floppy | 0.1 per KiB read and 0.25 per KiB written, including zero-filled gaps |
+| EEPROM | 50 per firmware or boot data write |
+
+The core bills the calling computer. RAM disks, filesystem metadata and writes to off-screen VRAM are free. Each shared screen draws once from the lowest-address running computer able to pay for its CPU tick. Hosts sharing screens should expose the same world tick to all their machines in a frame. A screen that lacks power goes dark and keeps its contents.
+
+Devices call `caller.consumeEnergy(amount)` before committing a change. A denied operation returns `nil, "not enough energy"` to Lua. If the CPU cannot pay for a tick, the machine halts and releases its resources. Engines only expose the readings from their execution context.
+
 ### Machine limits
 
 The two-argument factory uses a tier-two CPU and two 512 KiB modules. Pass [MachineHardware](core/src/main/java/li/cil/oc/core/runtime/MachineHardware.java) to select the parts for one computer. Hosts own that selection across restarts.
@@ -299,7 +323,7 @@ Each card accepts 16 open ports in the range 1–65535. Use `open`, `close`, `is
 
 Register `Eeprom.TYPE` with `Eeprom::new` and `MemoryFileSystem.TYPE` with a factory such as `() -> new MemoryFileSystem(1024 * 1024)`. Create one component per physical device and keep it attached across reboots.
 
-- The EEPROM holds 4096 firmware bytes and 256 data bytes. `makeReadonly` checks the legacy CRC32 and permanently locks firmware and label. Boot data stays writable. No power costs or programming delays are simulated.
+- The EEPROM holds 4096 firmware bytes and 256 data bytes. `makeReadonly` checks the legacy CRC32 and permanently locks firmware and label. Boot data stays writable. Programming costs energy and uses the normal host call delay.
 - The in-memory disk charges 512 bytes per file or directory plus file contents. It uses slash paths, 16 numeric handles per caller and reads of up to 2048 bytes. Directory listings are sorted, with a trailing slash on directories. Removing a tree with open handles or replacing a destination by rename is refused. Machines release handles on shutdown. Raw callers must close them explicitly.
 - Use `chip.snapshot()` and `disk.snapshot()` on the host thread. Store the images atomically in host storage by device ID, separately from architecture snapshots. Cold boot with `Eeprom.restore(bytes)` and `MemoryFileSystem.restore(capacity, bytes)`. For live resumes also use `disk.writeHandles` and `disk.readHandles` with the owning machine. A damaged, incompatible or oversized image throws `IOException`. Keep the previous image on failure. The CRC detects accidental corruption only.
 
