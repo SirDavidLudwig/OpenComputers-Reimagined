@@ -3,6 +3,7 @@ package li.cil.oc.core.device;
 import li.cil.oc.core.component.Arguments;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
+import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.network.ComponentNetwork;
 
@@ -15,7 +16,7 @@ import java.util.function.Consumer;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Attach on a network-reachable node with neighbor-only component visibility. */
-public final class WiredModem {
+public final class WiredModem implements Component.Detachable {
     private static final int MAX_BYTES = 8192;
     private static final int MAX_PARTS = 8;
     private static final int MAX_PORTS = 16;
@@ -38,6 +39,11 @@ public final class WiredModem {
 
     private final ComponentNetwork.Node node;
     private final Map<Integer, CallContext> ports = new HashMap<>();
+    @Override public void detach(CallContext caller) {
+        release.accept(caller);
+        caller.cancelShutdown(release);
+    }
+
     private final Consumer<CallContext> release = caller -> ports.values().removeIf(owner -> owner == caller);
 
     public WiredModem(ComponentNetwork.Node node) {

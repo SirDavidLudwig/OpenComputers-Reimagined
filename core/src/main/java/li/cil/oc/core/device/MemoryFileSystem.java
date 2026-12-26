@@ -3,6 +3,7 @@ package li.cil.oc.core.device;
 import li.cil.oc.core.component.Arguments;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
+import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 
 import java.io.IOException;
@@ -20,7 +21,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Map.entry;
 
 /** Guest filesystem callbacks for memory media and OCF1 volumes. Mounted files stay on the block device. */
-public final class MemoryFileSystem implements Callback.DirectCost {
+public final class MemoryFileSystem implements Callback.DirectCost, Component.Detachable {
     private static final int ENTRY_COST = 512;
     private static final int MAX_PATH = 1024;
     private static final int MAX_HANDLES = 16;
@@ -108,12 +109,18 @@ public final class MemoryFileSystem implements Callback.DirectCost {
     private final int capacity;
     private final TreeMap<String, File> files = new TreeMap<>();
     private final Map<CallContext, Map<Integer, Handle>> handles = new IdentityHashMap<>();
+    @Override public void detach(CallContext caller) {
+        release.accept(caller);
+        caller.cancelShutdown(release);
+    }
+
     private final Consumer<CallContext> release = caller -> {
         var owned = handles.remove(caller);
         if (owned != null) owned.values().forEach(h -> h.file.open--);
     };
     private String label;
-    private int nextId;
+    // As in OC, avoid reusing a stale descriptor when a disk is reinserted.
+    private int nextId = java.util.concurrent.ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE);
     private int used;
     private VolumeStorage volume;
     private Drive drive;
@@ -375,6 +382,10 @@ public final class MemoryFileSystem implements Callback.DirectCost {
     private static final int OCF1 = 0x4f434631;
 
     UUID volumeId() { return volumeId; }
+    void disconnect() {
+        for (var caller : java.util.List.copyOf(handles.keySet())) detach(caller);
+    }
+
     boolean busy() { return !handles.isEmpty(); }
 
     static MemoryFileSystem format(BlockDevice range, String label, boolean force) {

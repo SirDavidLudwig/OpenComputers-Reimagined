@@ -22,7 +22,62 @@ class AssemblyTest {
         return pc.devices().entrySet().stream().filter(e -> name.equals(e.getValue())).findFirst().orElseThrow().getKey();
     }
 
-    @Test void changesRequirePowerOffAndSurviveReopenWithIndependentChips() throws Exception {
+    @Test void liveRamChangesResizeNativeLuaAndTooLittleMemoryCrashesTheGuest() throws Exception {
+        try (var pc = Computer.open(folder)) {
+            for (int i=0;i<100;i++) pc.tick();
+            pc.configure("3 TWO K1024 K1024 2 1 1 1 0");
+            submit(pc, "computer.totalMemory()");
+            for (int i=0;i<80;i++) pc.tick();
+            assertTrue(screen(pc).contains("2097152"),screen(pc));
+            submit(pc,"held=string.rep('x',500000)");
+            for (int i=0;i<80;i++) pc.tick();
+            pc.configure("3 TWO K192 - 2 1 1 1 0");
+            assertEquals(Machine.State.CRASHED,pc.state());
+            assertTrue(pc.error().contains("not enough memory"), pc.error());
+        }
+    }
+
+    @Test void liveDiskRemovalAndReinsertionPreserveTheShellAndDiscoverPartitions() throws Exception {
+        String reduced = "3 TWO K512 - 2 0 0 0 0";
+        try (var pc = Computer.open(folder,true)) {
+            awaitBoot(pc);
+            expect(pc,"mkfs 0 live","Formatted");
+            expect(pc,"echo saved > /tmp/test","/home #");
+            pc.configure(reduced);
+            assertFalse(pc.devices().containsValue("drive"));
+            assertFalse(pc.devices().containsValue("storage"));
+            assertTrue(pc.running(),pc.error());
+        }
+        try (var pc = Computer.open(folder,true)) {
+            assertEquals(reduced,pc.hardware());
+            expect(pc,"cat /tmp/test","saved");
+            pc.configure(STOCK);
+            expect(pc,"mount live /live","/home #");
+            expect(pc,"echo attached > /live/test","/home #");
+            pc.configure(reduced);
+            pc.configure(STOCK);
+            expect(pc,"cat /tmp/test","saved");
+        }
+    }
+
+    @Test void openOSSurvivesAHeadlessCheckpointAndGraphicsReconnection() throws Exception {
+        try (var pc = Computer.open(folder,true)) {
+            awaitBoot(pc);
+            expect(pc,"echo retained > /tmp/gpu","/home #");
+            pc.configure("3 TWO K512 K512 0 1 1 1 0");
+            assertFalse(pc.devices().containsValue("gpu"));
+            for (int i=0; i<50; i++) pc.tick();
+            assertTrue(pc.running(), pc.error());
+        }
+        try (var pc = Computer.open(folder,true)) {
+            assertTrue(pc.running(), pc.error());
+            pc.configure(STOCK);
+            for (int i=0; i<80; i++) pc.tick();
+            expect(pc,"cat /tmp/gpu","retained");
+        }
+    }
+
+    @Test void caseChangesRequirePowerOffAndSurviveReopenWithIndependentChips() throws Exception {
         UUID chip;
         try (var pc = Computer.open(folder)) {
             assertThrows(IllegalStateException.class, () -> pc.configure(SMALL));

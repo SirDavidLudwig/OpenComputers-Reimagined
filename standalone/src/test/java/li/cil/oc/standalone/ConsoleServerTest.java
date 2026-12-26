@@ -122,7 +122,7 @@ class ConsoleServerTest {
     }
 
     @Test
-    void swapsFloppiesOnlyOnAnAuthorizedPoweredOffOpenOSMachine() throws Exception {
+    void swapsFloppiesOnAnAuthorizedOpenOSMachine() throws Exception {
         try (var server = ConsoleServer.start(folder, true); var client = HttpClient.newHttpClient()) {
             var home = server.url();
             var token = "Bearer " + home.getFragment();
@@ -133,7 +133,8 @@ class ConsoleServerTest {
             var temporary = live.get("temporaryAddress").getAsString();
             assertEquals("filesystem", live.getAsJsonObject("devices").get(temporary).getAsString());
             assertNotEquals(temporary, live.get("floppyAddress").getAsString());
-            assertEquals(409, request(client, floppy, token, "empty").statusCode());
+            assertEquals(204, request(client, floppy, token, "empty").statusCode());
+            assertEquals(204, request(client, floppy, token, "installer").statusCode());
             assertEquals(204, request(client, home.resolve("/power"), token, "stop").statusCode());
             assertEquals(403, request(client, floppy, null, "empty").statusCode());
             assertEquals(405, request(client, floppy, token, null).statusCode());
@@ -240,7 +241,7 @@ class ConsoleServerTest {
     }
 
     @Test
-    void hardwareEditsAreAuthorizedValidatedAndRequireShutdown() throws Exception {
+    void hardwareEditsAreAuthorizedAndOnlyCaseChangesRequireShutdown() throws Exception {
         try (var server = ConsoleServer.start(folder, true); var client = HttpClient.newHttpClient()) {
             var home = server.url();
             var token = "Bearer " + home.getFragment();
@@ -248,7 +249,8 @@ class ConsoleServerTest {
             String parts = "3 THREE K768 - 3 0 2 3 1";
             assertEquals(403, request(client, endpoint, null, parts).statusCode());
             assertEquals(405, request(client, endpoint, token, null).statusCode());
-            assertEquals(409, request(client, endpoint, token, parts).statusCode());
+            assertEquals(409, request(client, endpoint, token, "4 TWO K512 - 2 1 1 1 0").statusCode());
+            assertEquals(204, request(client, endpoint, token, "3 TWO K512 - 2 1 1 1 0").statusCode());
             assertEquals(204, request(client, home.resolve("/power"), token, "stop").statusCode());
             for (String bad : new String[]{"", parts + " 1", "4 ONE K9 - 1 1 1 1 0", "2 TWO K512 - 1 1 1 1 0",
                     "3 ONE K192 - 1 -1 1 1 0", "3 ONE K192 - 1 0 0 4 1", "1 THREE K768 - 3 0 1 1 0"}) {

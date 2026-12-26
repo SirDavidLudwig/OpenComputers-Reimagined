@@ -20,6 +20,7 @@ public record Beep(int frequency, int milliseconds, String pattern) {
     }
 
     public static Beep fault(String error) {
+        if ("not enough energy".equals(error)) return null;
         return new Beep(1000, 200, switch (error) {
             case "no CPU" -> "-";
             case "no RAM" -> "-.";

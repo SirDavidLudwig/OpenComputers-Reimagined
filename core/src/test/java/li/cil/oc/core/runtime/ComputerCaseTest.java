@@ -4,6 +4,8 @@ import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.device.Drive;
 import li.cil.oc.core.device.Eeprom;
+import li.cil.oc.core.device.MemoryFileSystem;
+import li.cil.oc.core.device.WiredModem;
 import li.cil.oc.core.network.ComponentNetwork.Node;
 import li.cil.oc.core.runtime.ComputerCase.*;
 import li.cil.oc.core.runtime.MachineHardware.Cpu;
@@ -18,9 +20,10 @@ import static li.cil.oc.core.runtime.ComputerCase.Slot.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ComputerCaseTest {
+    private ExecutionContext live;
     private MachineHardware actual;
     private final ComputerRuntime runtime = ComputerRuntime.builder(new ComputerRuntimeTest.Host())
-            .architecture("test", ctx -> { actual = ctx.hardware(); return () -> new ExecutionResult.Sleep(1); }).build();
+            .architecture("test", ctx -> { live = ctx; actual = ctx.hardware(); return () -> new ExecutionResult.Sleep(1); }).build();
 
     private Machine computer() { return runtime.createMachine("test", UUID.randomUUID()); }
     private <T> Node device(ComponentType<T> type, T device) {
@@ -71,6 +74,85 @@ class ComputerCaseTest {
             assertEquals(0.5, pc.callBudget());
             assertThrows(IllegalStateException.class, () -> pc.install(new ComputerCase(2,Cpu.TWO,null,null,Map.of())));
             assertNotNull(pc.device(chip.node().address()));
+        }
+    }
+
+    @Test void noPowerPrecedesHardwareDiagnosticsAndCannotDriveTheSpeaker() {
+        try (var pc = computer()) {
+            pc.install(new ComputerCase(1, Cpu.NONE, null, null, Map.of()));
+            pc.power().configure(500, 0, false);
+            assertFalse(pc.start());
+            assertEquals("not enough energy", pc.lastError().getMessage());
+            assertNull(Beep.fault(pc.lastError().getMessage()));
+            pc.power().charge(5);
+            assertFalse(pc.start());
+            assertEquals("no CPU", pc.lastError().getMessage());
+        }
+    }
+
+    @Test void liveEditsKeepTheGuestButUnpluggingTheProcessorStopsIt() throws Exception {
+        var chip = new Part(Kind.EEPROM, 1, device(Eeprom.TYPE, new Eeprom()));
+        var modem = runtime.network().addNode(NETWORK);
+        modem.attach(new Component<>(WiredModem.TYPE, new WiredModem(modem)), NEIGHBORS);
+        var stock = new ComputerCase(3, Cpu.TWO, Ram.K512, null, Map.of(EEPROM, chip));
+        var expanded = new ComputerCase(3, Cpu.TWO, Ram.K512, Ram.K1024,
+                Map.of(EEPROM, chip, CARD1, new Part(Kind.CARD, 1, modem)));
+        try (var pc = computer()) {
+            pc.install(stock);
+            assertTrue(pc.start());
+            var original = live;
+            pc.install(expanded);
+            assertSame(original, live);
+            assertEquals(1536 * 1024, live.hardware().memoryBytes());
+            assertEquals(3.5 / 3, pc.callBudget());
+            assertEquals("component_added", live.pollSignal().name());
+            pc.node().invoke(modem.address(), "open", 12);
+            pc.install(stock);
+            assertEquals("component_removed", live.pollSignal().name());
+            assertNull(pc.device(modem.address()));
+            pc.install(expanded);
+            assertEquals(false, pc.node().invoke(modem.address(), "isOpen", 12)[0]);
+            pc.install(new ComputerCase(3, Cpu.NONE, Ram.K512, null, stock.parts()));
+            assertEquals(Machine.State.STOPPED, pc.state());
+            assertNull(pc.lastError());
+            pc.install(stock);
+            assertTrue(pc.start());
+            pc.install(new ComputerCase(3, Cpu.TWO, null, null, stock.parts()));
+            assertEquals(Machine.State.CRASHED, pc.state());
+            assertEquals("no RAM", pc.lastError().getMessage());
+        }
+    }
+
+    @Test void aFailedNotificationCannotLeaveTheGuestRunningWithoutACpu() {
+        var observer = runtime.network().addComputer(UUID.randomUUID(), (name,args) -> {
+            if (name.equals("component_removed")) throw new IllegalStateException("listener");
+            return false;
+        });
+        try (var pc = computer()) {
+            var chip = new Part(Kind.EEPROM, 1, device(Eeprom.TYPE, new Eeprom()));
+            chip.node().setVisibility(NETWORK);
+            pc.node().connect(observer);
+            pc.install(new ComputerCase(3, Cpu.TWO, Ram.K512, null, Map.of(EEPROM, chip)));
+            assertTrue(pc.start());
+            assertThrows(IllegalStateException.class, () -> pc.install(new ComputerCase(3, Cpu.NONE, null, null, Map.of())));
+            assertEquals(Machine.State.STOPPED, pc.state());
+            observer.remove();
+        }
+    }
+
+    @Test void ejectionClosesOpenFilesEvenWhenTheDiskReturnsToTheSameMachine() throws Exception {
+        var chip = new Part(Kind.EEPROM, 1, device(Eeprom.TYPE, new Eeprom()));
+        var media = device(MemoryFileSystem.TYPE, new MemoryFileSystem(8192));
+        var disk = new Part(Kind.FLOPPY, 1, media);
+        var full = new ComputerCase(3, Cpu.TWO, Ram.K512, null, Map.of(EEPROM, chip, FLOPPY, disk));
+        try (var pc = computer()) {
+            pc.install(full);
+            assertTrue(pc.start());
+            var handle = pc.node().invoke(media.address(), "open", "old", "w")[0];
+            pc.install(new ComputerCase(3, Cpu.TWO, Ram.K512, null, Map.of(EEPROM, chip)));
+            pc.install(full);
+            assertEquals("bad file descriptor", pc.node().invoke(media.address(), "write", handle, "no")[1]);
+            assertEquals(true, pc.node().invoke(media.address(), "remove", "old")[0]);
         }
     }
 

@@ -133,6 +133,10 @@ public final class ComponentNetwork {
             }
             // Discovery may call back into the machine or throw. The graph is committed either way.
             commit.run();
+            for (var part : old) {
+                if (!next.contains(part) && part.component != null && part.component.device() instanceof Component.Detachable device)
+                    device.detach(caller);
+            }
             var affected = new ArrayList<Node>();
             affected.add(this);
             for (var part : old) if (nodes.get(part.address) == part) affected.add(part);

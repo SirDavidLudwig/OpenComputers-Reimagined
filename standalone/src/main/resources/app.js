@@ -28,7 +28,7 @@ async function request(path, body) {
   if (!response.ok) throw new Error(({
     400:path === "hardware" ? "Check the case tier and installed parts." : "Invalid selection.",
     403:"Use the full private link printed by the running host.",
-    409:path === "hardware" ? "Power off to change parts." : path === "floppy" ? "Power off to change disks." : "The computer is off.",
+    409:path === "hardware" ? "Power off to change cases." : "The computer is off.",
     413:"Paste up to 4096 bytes at once."
   })[response.status] || "Request failed (" + response.status + ").");
   return response.status === 200 ? response.json() : true;
@@ -46,8 +46,9 @@ function enable(connected, running) {
   el("power").disabled = !connected;
   el("add").disabled = el("remove").disabled = !connected || editing;
   el("restart").disabled = !connected || !running;
-  el("floppy").disabled = !connected || running || swapping;
-  el("caseFields").disabled = !connected || running || savingParts;
+  el("floppy").disabled = !connected || swapping;
+  el("caseFields").disabled = !connected || savingParts;
+  el("caseTier").disabled = running;
   if (!connected) el("applyParts").disabled = true;
   el("energyFields").disabled = !connected || savingEnergy;
   el("power").lastElementChild.textContent = running ? "Power off" : "Power on";
@@ -177,7 +178,7 @@ function partsText() { return sockets.map(s => s.value).join(" "); }
 
 function assembly(view) {
   const values = view.hardware.split(" ");
-  if (view.hardware !== currentParts || active) {
+  if (view.hardware !== currentParts || active && values[0] !== el("caseTier").value) {
     currentParts = view.hardware;
     sockets.forEach((socket,i) => { socket.value = values[i]; });
   }
@@ -200,9 +201,10 @@ function assembly(view) {
   if (el("bay1").value !== "0" && el("bay1").value === el("bay2").value)
     error = "Each hard drive can occupy only one bay.";
   if (view.openOS && tier < 3 && view.floppy !== "empty") error = "Eject the floppy before switching to a smaller case.";
-  el("applyParts").disabled = active || savingParts || !!error || currentParts === partsText();
-  el("caseHint").textContent = active ? "Power off to change parts." : error ||
-    "Removed disks and chips keep their contents. Apply changes before powering on.";
+  el("applyParts").disabled = savingParts || !!error || currentParts === partsText();
+  el("caseHint").textContent = error || (active
+    ? "Changing CPUs stops the computer. Removing RAM or the system disk may crash it."
+    : "Removed disks and chips keep their contents. Apply changes before powering on.");
 }
 
 el("caseForm").onsubmit = async event => {
@@ -426,7 +428,7 @@ function beep(tone, start) {
 function feedback(view, running) {
   const current = view.activity;
   el("activity").hidden = !view.openOS;
-  el("status").classList.toggle("fault", !!current.fault);
+  el("status").classList.toggle("fault", view.state === "CRASHED");
   const humWasOn = !!hum;
   motor(running);
   if (lastActivity && !document.hidden) {

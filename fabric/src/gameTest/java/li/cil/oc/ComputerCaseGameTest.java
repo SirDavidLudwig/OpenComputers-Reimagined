@@ -1,8 +1,10 @@
 package li.cil.oc;
 
+import li.cil.oc.config.OCConfig;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.runtime.Machine;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.neoforged.neoforge.common.ModConfigSpec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.MenuProvider;
@@ -174,8 +176,8 @@ public class ComputerCaseGameTest {
         var menu = menu(computer, player);
         equip(menu);
         test.assertTrue(menu.clickMenuButton(player, 0), "Power button");
-        test.assertFalse(menu.getSlot(0).mayPickup(player), "Live CPU removal");
-        test.assertFalse(menu.getSlot(7).mayPlace(item("hard_drive_1")), "Live insertion");
+        test.assertTrue(menu.getSlot(0).mayPickup(player), "Live CPU removal blocked");
+        test.assertTrue(menu.getSlot(7).mayPlace(item("hard_drive_1")), "Live insertion blocked");
         test.runAfterDelay(8, () -> {
             test.assertTrue(computer.state() != Machine.State.STOPPED, "Boot failed " + computer.error());
             test.assertTrue(computer.uptime() >= 3, "No server ticks");
@@ -544,6 +546,79 @@ public class ComputerCaseGameTest {
         step(pc);
         test.assertTrue(pc.uptime() == 1 && !text(pc).contains("lua>"), "Manual power cycle resumed stale VM");
         pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void finiteCasePower(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var unlimited = OCConfig.UNLIMITED_POWER.get();
+        int supply = OCConfig.ENERGY_PER_TICK.get();
+        try {
+            OCConfig.UNLIMITED_POWER.set(false);
+            OCConfig.ENERGY_PER_TICK.set(0);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+            equip(menu(pc, near(test)));
+            pc.toggle();
+            step(pc);
+            test.assertTrue(!pc.powered() && pc.error().equals("not enough energy"), "Empty case started " + pc.error());
+            OCConfig.ENERGY_PER_TICK.set(5);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+            pc.tick();
+            OCConfig.ENERGY_PER_TICK.set(0);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+            pc.toggle();
+            step(pc);
+            test.assertTrue(pc.powered(), "Could not start after charging " + pc.error());
+            for (int i = 0; i < 40 && pc.powered(); i++) step(pc);
+            test.assertTrue(!pc.powered() && pc.error().endsWith("not enough energy"), "Did not run out " + pc.error());
+        } finally {
+            OCConfig.UNLIMITED_POWER.set(unlimited);
+            OCConfig.ENERGY_PER_TICK.set(supply);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void liveHardware(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var player = near(test);
+        var parts = menu(pc, player);
+        equip(parts);
+        var terminal = terminal(test, POS.above(), player, 2);
+        keyboard(test, POS.above(2));
+        pc.toggle();
+        await(test, pc, "OpenOS", 500);
+        command(terminal, player, "echo retained > /tmp/session");
+        await(test, pc, "echo retained", 200);
+        long elapsed = pc.uptime();
+        var disk = parts.getSlot(6).remove(1);
+        parts.getSlot(7).set(disk);
+        parts.getSlot(6).set(item("hard_drive_2"));
+        parts.getSlot(4).remove(1);
+        parts.getSlot(2).remove(1);
+        var chip = parts.getSlot(8).remove(1);
+        test.assertTrue(chip.get(DataComponents.CUSTOM_DATA).copyTag().contains("oc_chip"), "Lost EEPROM");
+        pc = reload(test, pc);
+        test.assertTrue(pc.uptime() == elapsed + 1, "Restarted on edit " + pc.error());
+        parts = menu(pc, player);
+        parts.getSlot(8).set(chip);
+        command(terminal, player, "cat /tmp/session");
+        await(test, pc, "retained\n/home #", 250);
+        command(terminal, player, "fdisk drives");
+        await(test, pc, "2097152", 250);
+        parts.getSlot(1).remove(1);
+        test.assertTrue(!pc.powered() && pc.error().equals("no RAM"), "Last RAM removed " + pc.error());
+        parts.getSlot(1).set(item("ram_4"));
+        pc.toggle();
+        step(pc);
+        test.assertTrue(pc.powered(), pc.error());
+        test.assertFalse(parts.quickMoveStack(player, 0).isEmpty(), "Cannot remove CPU");
+        test.assertTrue(!pc.powered() && pc.error().isEmpty(), "CPU removal failed");
+        pc.toggle();
+        step(pc);
+        test.assertTrue(pc.error().equals("no CPU"), pc.error());
         test.succeed();
     }
 

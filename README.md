@@ -14,15 +14,15 @@ Start with a **Tier 3 Computer Case** or a **Creative Computer Case**. Both have
 
 If you boot the installer while the installed HDD is out, the BIOS remembers the HDD. Put it back and power on to boot your installation again. Both disks can make sounds during discovery. Run `df /` in OpenOS to check the root filesystem. A temporary home warning indicates an installer boot.
 
-Sneak and use the case with an empty hand to toggle power directly. Turn off the computer to change parts. The case displays any boot error near the power switch. Older empty cases need hardware to start. Tier 1 and 2 cases can boot an installed drive of a compatible tier. Mining a case drops its installed parts separately. A placed case gets a new address.
+Sneak and use the case with an empty hand to toggle power directly. You can change parts while it runs. Removing or replacing the CPU stops it. Removing the last RAM module, leaving too little memory for the running programs or exceeding the component limit crashes it. Removing the EEPROM leaves a running session intact but prevents a cold boot. Finish writes before ejecting a disk and leave the running system disk connected. The case displays any boot error near the power switch. Older empty cases need hardware to start. Tier 1 and 2 cases can boot an installed drive of a compatible tier. Mining a case drops its installed parts separately. A placed case gets a new address.
 
 The case and terminal use the original 1.16.5 hardware sounds, textures and Unscii font ([credits](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). Existing cases now need physical peripherals for terminal access. Each screen connects to one adjacent case through its back, sides, top or bottom. Keep other cases clear of those faces. A case can drive multiple independent screens. Use the GPU’s `bind` method to select a screen by address. Without a keyboard the terminal is read-only.
 
-The green light on the front of the case shows power. The smaller light flashes for hard drive or floppy activity. A failed start flashes red and plays a diagnostic pattern. Adjust **Blocks** in Minecraft's sound settings to control the hum, drives and speaker. Drive sounds are limited to one per drive type every half second at 20 ticks per second.
+The green light on the front of the case shows power. The smaller light flashes for hard drive or floppy activity. A failed start flashes red. The speaker signals missing CPU (`-`), missing RAM (`-.`), too many components (`-..`) or other startup failures (`--`). An unpowered start is silent. Adjust **Blocks** in Minecraft's sound settings to control the hum, drives and speaker. Drive sounds are limited to one per drive type every half second at 20 ticks per second.
 
 Try `computer.beep(880, 0.25)` or `computer.beep(".-")` at the OpenOS Lua prompt in either host. Numeric tones accept 20–2000 Hz, pause the computer for 0.05–5 seconds and default to 440 Hz for 0.1 seconds. Patterns play asynchronously and accept up to 32 dots and dashes. Reboot a computer suspended on an older runtime to load the new speaker API.
 
-The lower of the screen and GPU tiers sets the maximum mode. Tier 1 supports 50 × 16 in black and white, Tier 2 supports 80 × 25 with 16 colors, and Tier 3 supports 160 × 50 with 256 colors. Each case has a private component network and unlimited power. Cables, multiblock screens and connections to power mods are still pending. With native Lua, a lit case [resumes its session](#live-checkpoints) after a world save and reload. Turning off the case or mining it ends the session. Worlds saved without a live checkpoint boot from disk the first time.
+The lower of the screen and GPU tiers sets the maximum mode. Tier 1 supports 50 × 16 in black and white, Tier 2 supports 80 × 25 with 16 colors, and Tier 3 supports 160 × 50 with 256 colors. Each case has a private component network and defaults to unlimited power. Cables, multiblock screens and connections to power mods are still pending. With native Lua, a lit case [resumes its session](#live-checkpoints) after a world save and reload. Turning off the case or mining it ends the session. Worlds saved without a live checkpoint boot from disk the first time.
 
 Hard drives and writable floppies use sparse `.ocdisk` files in `<world>/opencomputers/disks/`. Each disk has a neighboring `.lock` file that stays there after shutdown. On first use the server moves older disks from `opencomputers/` into `disks/`. If both locations contain the same ID, startup stops without overwriting either copy. Back up the entire `opencomputers/` directory with the world. Disk items carry the media ID, so copying an item refers to the same disk. Only one running case can open it at a time. A missing or damaged disk prevents startup. The BIOS, its boot preference and any firmware changes travel on the EEPROM item. The installer is read-only and has a separate recipe that uses a disk platter to avoid consuming a writable floppy.
 
@@ -48,7 +48,7 @@ Use the speaker button below the display to enable sound for this tab. The conso
 
 ### Computer case
 
-Power off and open **Hardware → Computer case**. Select parts, choose **Apply parts** and power on. Both consoles default to a Tier 3 case, a Tier 2 CPU, two 512 KiB modules, a Tier 2 graphics card, one wired card and EEPROM A. Older profiles keep their display tiers, disks, firmware and component addresses. Back up the complete save directory before upgrading if you might return to an older build.
+Open **Hardware → Computer case**. Select parts and choose **Apply parts**. Power off before changing the case tier. Live part changes follow the same rules as in Minecraft. Both consoles default to a Tier 3 case, a Tier 2 CPU, two 512 KiB modules, a Tier 2 graphics card, one wired card and EEPROM A. Older profiles keep their display tiers, disks, firmware and component addresses. Back up the complete save directory before upgrading if you might return to an older build.
 
 | Case | CPU limit | Maximum per RAM socket | Card tier limits | HDD tier limits | Floppy |
 | --- | --- | --- | --- | --- | --- |
@@ -81,7 +81,7 @@ Open the private link printed by the host and wait for the `/home #` prompt on S
 2. Wait for **Installation complete!** Then run `reboot`. The EEPROM now selects the HDD, even with the installer inserted.
 3. To remove the installer, power off, choose **Hardware → Floppy disk → Empty drive**, and power on. Select **Data floppy** there to use a separate writable disk. Run `mount Floppy /data` and write files under `/data`.
 
-With two drives installed, run `fdisk drives` and match the address to the drive in **Hardware**. Supply a unique address prefix to the bundled tools, for example `fdisk --drive=abcd`, `mkfs 1 data --drive=abcd` or `install --drive=abcd`, substituting the prefix for the intended disk. A missing or ambiguous selection stops the operation. Existing OpenOS installations keep their old tools. Boot the updated installer for multi-drive operations on those computers.
+With two drives installed, run `fdisk drives` and match the address to the drive in **Hardware**. Supply a unique address prefix to the bundled tools, for example `fdisk --drive=abcd`, `mkfs 1 data --drive=abcd` or `install --drive=abcd`, substituting the prefix for the intended disk. A missing or ambiguous selection stops the operation. The updated OpenOS installer also discovers native partitions when you attach a drive while running. Existing OpenOS installations keep their old tools and boot scripts. Boot the updated installer for multi-drive operations on those computers.
 
 For an existing partition table, run `fdisk` and then `install 2` to use partition 2, for example. `install 0` targets a whole unpartitioned drive. An explicit target must be blank or contain an empty OCF1 filesystem. The installer copies the root filesystem and excludes other mounts, including temporary files. It publishes `/init.lua` last to avoid booting a partial copy. See `man install` for other modes.
 
@@ -281,7 +281,7 @@ var parts = Map.of(
 machine.install(new ComputerCase(2, MachineHardware.Cpu.TWO, MachineHardware.Ram.K512, null, parts));
 ```
 
-The machine validates the complete layout before changing connections. A null memory socket or omitted device is empty. To transfer hardware between stopped machines in a runtime, install the source layout without that part, then install the same part on the destination. External screens and cables stay connected. Recreate the saved layout and addresses before restoring a live checkpoint.
+The machine validates the complete layout before changing connections. A null memory socket or omitted device is empty. Call `install` again on the host thread for a live change. The machine joins the current slice and sends `component_removed` and `component_added` for changed devices. To transfer hardware between machines in a runtime, install the source layout without that part, then install the same part on the destination. External screens and cables stay connected. Recreate the saved layout and addresses before restoring a live checkpoint.
 
 ### Machine limits
 
@@ -505,7 +505,11 @@ Both loaders generate `config/opencomputers-local.toml` on first launch. Each in
 [computer]
 threads = 4
 maxSignalQueueSize = 256
+unlimitedPower = true
+energyPerTick = 0
 ```
+
+To meter Minecraft cases, set `unlimitedPower = false` and choose `energyPerTick` from 0 to 500. Try 2 for normal use. The 500-unit reserve starts empty and charges every loaded tick, including while off. Starting needs 5 units. A supply of 0 leaves an empty case unable to start. Creative cases always have unlimited power.
 
 `maxSignalQueueSize` sets the number of pending events per machine (minimum 256). `threads` accepts integers from 1 to 64. This sets the maximum number of concurrent guest workers across all dimensions of a Minecraft server. Native Lua also uses a thread for each suspended native stack. The web console has one worker for its single computer.
 

@@ -16,6 +16,8 @@ class OCConfigTest {
         var config = CommentedConfig.inMemory();
         OCConfig.SPEC.correct(config);
         assertEquals(4, config.getInt("computer.threads"));
+        assertEquals(Boolean.TRUE, config.get("computer.unlimitedPower"));
+        assertEquals(0, config.getInt("computer.energyPerTick"));
         assertEquals(256, config.getInt("computer.maxSignalQueueSize"));
     }
 

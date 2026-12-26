@@ -17,7 +17,7 @@ import java.util.function.Consumer;
 
 import static java.util.Map.entry;
 
-public final class GraphicsCard implements Callback.DirectCost, Component.DeviceInfo {
+public final class GraphicsCard implements Callback.DirectCost, Component.DeviceInfo, Component.Detachable {
     public static final ComponentType<GraphicsCard> TYPE = new ComponentType<>("gpu", Map.ofEntries(
             entry("getActiveBuffer", direct("Selected page (zero is the screen)", (g,c,a) -> new Object[]{g.active})),
             entry("setActiveBuffer", direct("Select a page and return the previous index", (g,c,a) -> g.select(a.checkInteger(0)))),
@@ -96,6 +96,12 @@ public final class GraphicsCard implements Callback.DirectCost, Component.Device
     private final DisplayTier tier;
     private UUID address;
     private final Map<Integer, TextScreen> pages = new TreeMap<>();
+    @Override public void detach(CallContext caller) {
+        release.accept(caller);
+        caller.cancelShutdown(release);
+        address = null;
+    }
+
     private final Consumer<CallContext> release = caller -> clear();
     private int active;
     private int used;

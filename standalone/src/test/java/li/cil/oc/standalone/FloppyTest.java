@@ -101,7 +101,9 @@ class FloppyTest {
         var path = Files.write(folder.resolve("floppy.ocdisk"), image);
         try (var pc = Computer.open(folder, true)) {
             var installer = pc.floppyAddress();
-            assertThrows(IllegalStateException.class, () -> pc.floppy("empty"));
+            assertThrows(IOException.class, () -> pc.floppy("data"));
+            assertEquals(installer,pc.floppyAddress());
+            assertTrue(pc.running());
             pc.power("stop");
             assertThrows(IOException.class, () -> pc.floppy("data"));
             assertEquals(installer, pc.floppyAddress());

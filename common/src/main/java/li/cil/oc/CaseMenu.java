@@ -31,13 +31,18 @@ final class CaseMenu extends AbstractContainerMenu {
         for (var socket : CaseSocket.values()) {
             addSlot(new Slot(parts, socket.ordinal(), socket.x, socket.y, Slot.Section.CONTAINER) {
                 @Override public boolean isActive() { return socket.limit(tier) > 0; }
-                @Override public boolean mayPlace(ItemStack stack) { return !powered() && socket.accepts(stack, tier); }
-                @Override public boolean mayPickup(Player player) { return !powered() && stillValid(player); }
+                @Override public boolean mayPlace(ItemStack stack) { return editable() && socket.accepts(stack, tier); }
+                @Override public boolean mayPickup(Player player) {
+                    return editable() && stillValid(player) &&
+                            (computer == null || socket != CaseSocket.EEPROM || computer.prepareChip());
+                }
                 @Override public int getMaxStackSize() { return 1; }
             });
         }
         addStandardInventorySlots(inventory, 8, 84);
     }
+
+    private boolean editable() { return computer == null || computer.editable(); }
 
     boolean powered() { return computer == null ? power.get() != 0 : computer.powered(); }
 
@@ -62,7 +67,7 @@ final class CaseMenu extends AbstractContainerMenu {
     }
 
     @Override public ItemStack quickMoveStack(Player player, int index) {
-        if (!stillValid(player) || powered() || index < 0 || index >= slots.size()) return ItemStack.EMPTY;
+        if (!stillValid(player) || !editable() || index < 0 || index >= slots.size()) return ItemStack.EMPTY;
         var slot = getSlot(index);
         var stack = slot.getItem();
         if (stack.isEmpty() || !slot.mayPickup(player)) return ItemStack.EMPTY;

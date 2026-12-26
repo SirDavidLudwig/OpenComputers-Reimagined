@@ -105,7 +105,12 @@ async function test() {
     await page.click("#power");
     await line("> █");
     assert.equal(await page.locator("#status.fault").count(), 0);
-    assert(await page.isDisabled("#cpu"));
+    assert(await page.isEnabled("#cpu"));
+    assert(await page.isDisabled("#caseTier"));
+    await page.selectOption("#memory2", "-");
+    await page.click("#applyParts");
+    await page.waitForFunction(() => document.querySelector("#caseSummary").textContent.includes("1024 KiB"));
+    assert.equal(await page.locator("#status.fault").count(), 0);
     await page.click("#assembly summary");
     const screenTier = page.getByLabel("Screen tier", {exact:true});
     const gpuTier = page.getByLabel("Graphics card tier", {exact:true});
@@ -267,7 +272,7 @@ async function test() {
 
     const floppy = page.getByLabel("Floppy disk", {exact:true});
     assert.equal(await floppy.inputValue(), "installer");
-    assert(await floppy.isDisabled());
+    assert(await floppy.isEnabled());
     await page.keyboard.insertText("install");
     await page.keyboard.press("Enter");
     await screen.getByText(/\d+%\s+\d+\/\d+\s+sectors/).waitFor({timeout:30000});
@@ -306,6 +311,16 @@ async function test() {
       null, {timeout:30000});
     assert.equal(await floppy.inputValue(), "empty");
     assert(!(await screen.textContent()).includes("/home is temporary"));
+    await floppy.selectOption("data");
+    await page.waitForFunction(() => document.querySelector("#hardware").textContent.includes("Floppy disk"));
+    await floppy.selectOption("empty");
+    await page.waitForFunction(() => !document.querySelector("#hardware").textContent.includes("Floppy disk"));
+    assert.equal(await page.locator("#status.fault").count(), 0);
+    await page.selectOption("#cpu", "NONE");
+    await page.click("#applyParts");
+    await page.getByText("Powered off", {exact:true}).waitFor();
+    await page.click("#power");
+    await page.waitForFunction(() => document.querySelector("#error").textContent.includes("no CPU"));
     assert.deepEqual(errors, []);
     console.log("OpenOS installation, floppy ejection and hard drive boot passed");
   } finally {

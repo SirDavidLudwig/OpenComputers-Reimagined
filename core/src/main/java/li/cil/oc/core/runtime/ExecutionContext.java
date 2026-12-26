@@ -25,8 +25,8 @@ public final class ExecutionContext implements CallContext {
     private final ArrayDeque<Signal> signals = new ArrayDeque<>();
     private final ComponentNetwork.Node node;
     private final ComputerConfig config;
-    private final MachineHardware hardware;
-    private final double callBudget;
+    private MachineHardware hardware;
+    private double callBudget;
     private final ExecutionBudget executionBudget;
     private record Completed(UUID address, String method, Object[] result) {}
     private Completed completed;
@@ -36,7 +36,7 @@ public final class ExecutionContext implements CallContext {
     private volatile long uptimeTicks;
     private volatile Long sampledTime;
     private volatile int pauseTicks;
-    private final int signalLimit;
+    private int signalLimit;
     private long queuedBytes;
 
     ExecutionContext(RuntimeHost host, UUID computer, String architecture, CallContext caller, ComputerConfig config) {
@@ -47,10 +47,8 @@ public final class ExecutionContext implements CallContext {
                      ComponentNetwork.Node node, ComputerConfig config, MachineHardware hardware) {
         this.node = node;
         this.config = config;
-        this.hardware = hardware;
-        callBudget = hardware.callBudget();
+        reconfigure(hardware);
         executionBudget = new ExecutionBudget(hardware, config);
-        signalLimit = hardware.memoryBytes();
         this.host = host;
         this.computer = Objects.requireNonNull(computer);
         this.architecture = architecture;
@@ -63,6 +61,14 @@ public final class ExecutionContext implements CallContext {
     @Override public boolean consumeEnergy(double amount) { checkOpen(); return caller.consumeEnergy(amount); }
     @Override public double callBudget() { return callBudget; }
     public ComputerConfig config() { return config; }
+    synchronized void reconfigure(MachineHardware hardware) {
+        if (queuedBytes > hardware.memoryBytes()) throw new IllegalStateException("not enough memory");
+        this.hardware = hardware;
+        signalLimit = hardware.memoryBytes();
+        callBudget = hardware.callBudget();
+        budget = Math.min(budget, callBudget);
+    }
+
     public MachineHardware hardware() { return hardware; }
     public UUID address() { return computer; }
     public long uptimeTicks() { return uptimeTicks; }

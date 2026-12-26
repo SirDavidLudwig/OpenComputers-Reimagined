@@ -79,6 +79,7 @@ public final class VolumeManager implements AutoCloseable {
     }
 
     private void release(int start, Mount mount) {
+        mount.fs.disconnect();
         mount.fs.flush();
         mounts.remove(start);
         mount.drive.release(start);

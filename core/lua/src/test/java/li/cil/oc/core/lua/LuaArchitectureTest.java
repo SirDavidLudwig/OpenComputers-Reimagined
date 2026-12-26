@@ -10,6 +10,8 @@ import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.network.Visibility;
 import li.cil.oc.core.runtime.Architecture;
 import li.cil.oc.core.runtime.Beep;
+import li.cil.oc.core.runtime.ComputerCase;
+import li.cil.oc.core.runtime.MachineHardware;
 import li.cil.oc.core.runtime.ComputerRuntime;
 import li.cil.oc.core.runtime.ExecutionContext;
 import li.cil.oc.core.runtime.Machine;
@@ -88,6 +90,26 @@ class LuaArchitectureTest {
     private void runUntil(Machine.State expected) {
         for (int i = 0; i < 100 && machine.state() != expected && machine.state() != CRASHED; i++) machine.tick();
         assertEquals(expected, machine.state(), () -> String.valueOf(machine.lastError()));
+    }
+
+    @Test
+    void resizeWhilePausedInANativeInstructionHook() throws Exception {
+        var node = runtime.network().addNode(Visibility.NETWORK);
+        chip.invoke("set", machine, """
+                local sum = 0
+                for i = 1, 400000 do sum = sum + 1 end
+                assert(sum == 400000 and computer.totalMemory() == 524288)
+                """);
+        node.attach(chip, Visibility.NEIGHBORS);
+        var parts = java.util.Map.of(ComputerCase.Slot.EEPROM, new ComputerCase.Part(ComputerCase.Kind.EEPROM, 1, node));
+        var ram = MachineHardware.Ram.K512;
+        machine.install(new ComputerCase(3, MachineHardware.Cpu.TWO, ram, ram, parts));
+        assertTrue(machine.start());
+        for (int i = 0; i < 4; i++) machine.tick();
+        assertEquals(RUNNING, machine.state());
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(3),
+                () -> machine.install(new ComputerCase(3, MachineHardware.Cpu.TWO, ram, null, parts)));
+        runUntil(STOPPED);
     }
 
     @Test

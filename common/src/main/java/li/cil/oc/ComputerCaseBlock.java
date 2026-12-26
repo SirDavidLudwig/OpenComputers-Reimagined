@@ -1,5 +1,6 @@
 package li.cil.oc;
 
+import li.cil.oc.config.OCConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import dev.architectury.registry.menu.MenuRegistry;
@@ -46,7 +47,9 @@ final class ComputerCaseBlock extends HorizontalDirectionalBlock implements Enti
 
     @Override
     public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
-        if (!state.getValue(LIT) || type != OpenComputers.CASE_ENTITY.get()) return null;
+        if (type != OpenComputers.CASE_ENTITY.get()) return null;
+        if (!state.getValue(LIT) && (level.isClientSide() || tier == 4 ||
+                OCConfig.UNLIMITED_POWER.get() || OCConfig.ENERGY_PER_TICK.get() == 0)) return null;
         if (level.isClientSide()) return (world, pos, current, entity) -> CaseSound.hum((ComputerCaseEntity) entity);
         return (world, pos, current, entity) -> ((ComputerCaseEntity) entity).tick();
     }

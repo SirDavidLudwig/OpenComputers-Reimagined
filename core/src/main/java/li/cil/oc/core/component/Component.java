@@ -13,6 +13,10 @@ public final class Component<T> {
         void updatePower(CallContext caller);
     }
 
+    public interface Detachable {
+        void detach(CallContext caller);
+    }
+
     public interface DeviceInfo {
         java.util.Map<String, String> deviceInfo();
     }

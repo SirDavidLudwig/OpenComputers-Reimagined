@@ -1,6 +1,7 @@
 package li.cil.oc;
 
 import dev.architectury.registry.menu.ExtendedMenuDataProvider;
+import li.cil.oc.config.OCConfig;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.runtime.Beep;
@@ -21,6 +22,7 @@ import net.minecraft.world.Containers;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -40,11 +42,13 @@ import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
 final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, ExtendedMenuDataProvider<Integer> {
+    private static final int CAPACITY = 500;
     private static final int MAX_IMAGE = 24 * 1024 * 1024;
     private UUID checkpoint;
     private UUID address = UUID.randomUUID();
     private CaseComputer session;
     private long uptime;
+    private double reserve;
     private boolean refreshDue, saveDue;
     private String error = "";
     private boolean floppyPresent;
@@ -57,9 +61,15 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
     Runnable stopTone = () -> {};
 
     final SimpleContainer parts = new SimpleContainer(CaseSocket.values().length) {
+        @Override public ItemStack removeItem(int slot, int count) {
+            if (slot == CaseSocket.EEPROM.ordinal() && !prepareChip()) return ItemStack.EMPTY;
+            return super.removeItem(slot, count);
+        }
+
         @Override public void setChanged() {
             super.setChanged();
             ComputerCaseEntity.this.setChanged();
+            hardwareChanged();
             boolean present = !getItem(CaseSocket.FLOPPY.ordinal()).isEmpty();
             if (floppyPresent != present) {
                 floppyPresent = present;
@@ -70,6 +80,31 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
 
     ComputerCaseEntity(BlockPos pos, BlockState state) {
         super(OpenComputers.CASE_ENTITY.get(), pos, state);
+    }
+
+    boolean editable() { return session != null || checkpoint == null; }
+
+    boolean prepareChip() {
+        awaitExecution();
+        try {
+            if (session != null) session.saveChip();
+            return true;
+        } catch (IOException failure) {
+            report(failure);
+            return false;
+        }
+    }
+
+    private void hardwareChanged() {
+        awaitExecution();
+        if (session == null) return;
+        try {
+            session.reconfigure(folder());
+            executionFinished(session);
+        } catch (Exception failure) {
+            report(failure);
+            stopCase();
+        }
     }
 
     UUID address() { return address; }
@@ -101,7 +136,17 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         CaseSignal.send(this, "beep", sound);
     }
 
+    private boolean unlimited() { return tier() == 4 || OCConfig.UNLIMITED_POWER.get(); }
+
     void tick() {
+        int supply = unlimited() ? 0 : OCConfig.ENERGY_PER_TICK.get();
+        if (!powered()) {
+            if (supply > 0 && reserve < CAPACITY) {
+                reserve = Math.min(CAPACITY, reserve + supply);
+                setChanged();
+            }
+            return;
+        }
         if (session == null && !LuaArchitecture.isAvailable()) {
             error = "Native Lua 5.3 unavailable";
             // Leave saved cases suspended so a compatible server can resume the checkpoint.
@@ -113,7 +158,11 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
                 error = "";
                 hdd = floppy = 0;
                 session = new CaseComputer(this);
+                var power = session.machine.power();
+                power.configure(CAPACITY, reserve, unlimited());
                 uptime = session.boot(folder());
+                // A live checkpoint can predate a server power configuration change.
+                if (checkpoint != null) power.configure(CAPACITY, reserve, unlimited());
             } else {
                 refreshDue |= uptime % 4 == 0;
             }
@@ -125,6 +174,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
                 if (saveDue) session.save();
                 refreshDue = saveDue = false;
             }
+            session.machine.power().charge(supply);
             session.machine.tick();
             if (session == null) return;
             level.getChunkAt(worldPosition).markUnsaved();
@@ -178,6 +228,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
             session = null;
             try { closing.close(); }
             catch (Exception failure) { report(failure); }
+            reserve = closing.machine.power().stored();
         }
         uptime = 0;
         refreshDue = saveDue = false;
@@ -218,6 +269,8 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
         fault = input.getBooleanOr("fault", false);
         if (level != null && level.isClientSide()) return;
         shutdown();
+        reserve = input.getDoubleOr("energy", 0);
+        if (!Double.isFinite(reserve) || reserve < 0 || reserve > CAPACITY) reserve = 0;
         address = input.read("address", UUIDUtil.CODEC).orElseGet(UUID::randomUUID);
         checkpoint = input.read("checkpoint", UUIDUtil.CODEC).orElse(null);
         parts.getItems().clear();
@@ -233,6 +286,7 @@ final class ComputerCaseEntity extends BlockEntity implements RuntimeHost, Exten
             catch (Exception failure) { report(failure); }
         }
         if (checkpoint != null) output.store("checkpoint", UUIDUtil.CODEC, checkpoint);
+        output.putDouble("energy", session == null ? reserve : session.machine.power().stored());
         output.store("address", UUIDUtil.CODEC, address);
         ContainerHelper.saveAllItems(output, parts.getItems());
     }

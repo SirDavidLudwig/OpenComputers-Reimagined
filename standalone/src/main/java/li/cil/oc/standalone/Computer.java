@@ -77,6 +77,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int MAX_IMAGE = 24 * CAPACITY;
     private MemoryFileSystem temporary;
     private static final int ASSEMBLED = 0x40;
+    private boolean restoring;
     private Hardware hardware;
     private final ComponentNetwork.Node[] modems = new ComponentNetwork.Node[2];
     private final ComponentNetwork.Node[] chips = new ComponentNetwork.Node[2];
@@ -319,7 +320,6 @@ final class Computer implements RuntimeHost, AutoCloseable {
     void floppy(String selection) throws IOException {
         if (!openOS || !List.of("installer", "data", "empty").contains(selection))
             throw new IllegalArgumentException("Invalid floppy disk");
-        if (running()) throw new IllegalStateException("Power off before changing media");
         if (selection.equals(floppy())) return;
         if (!selection.equals("empty") && Slot.FLOPPY.limit(hardware.tier()) == 0)
             throw new IllegalArgumentException("No floppy slot");
@@ -328,7 +328,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         try {
             floppy = insert(selection, null, 0);
             install(hardware);
-            if (selection.equals("installer") && hardware.chip() != 0) selectInstaller();
+            if (!running() && selection.equals("installer") && hardware.chip() != 0) selectInstaller();
             else saveDevices();
         } catch (Exception failure) {
             if (floppy != old && floppy != null) floppy.close();
@@ -356,7 +356,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     }
 
     private LuaArchitecture architecture(ExecutionContext context) throws Exception {
-        if (hardware.gpu() == 0) throw new IllegalStateException("no GPU");
+        if (hardware.gpu() == 0 && !restoring) throw new IllegalStateException("no GPU");
         started = ticks;
         if (!openOS) return new LuaArchitecture(context);
         machine.onShutdown(caller -> drives.values().forEach(d -> d.volumes().close()));
@@ -476,8 +476,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
     }
 
     void configure(String value) throws IOException {
-        if (running()) throw new IllegalStateException("Power off before changing hardware");
         var next = Hardware.parse(value);
+        if (running() && next.tier() != hardware.tier()) throw new IllegalStateException("Power off before changing cases");
         var previous = hardware;
         if (next.equals(previous)) return;
         saveDevices();
@@ -694,10 +694,15 @@ final class Computer implements RuntimeHost, AutoCloseable {
         }
     }
 
+    // Checkpoints use disk number order, excluding detached media awaiting close.
+    private List<HardDisk> installedDrives() {
+        return Arrays.stream(hardware.disks()).sorted().mapToObj(drives::get).toList();
+    }
+
     private void writeLive(DataOutputStream out) throws IOException {
         out.writeLong(ticks - started);
         if (openOS) {
-            for (var disk : drives.values()) disk.volumes().writeMounts(out);
+            for (var drive : installedDrives()) drive.volumes().writeMounts(out);
             var tmp = temporary.snapshot();
             out.writeInt(tmp.length);
             out.write(tmp);
@@ -709,11 +714,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
         if (floppy != null) floppy.files.writeHandles(machine, out);
         if (openOS) {
             temporary.writeHandles(machine, out);
-            for (var disk : drives.values()) disk.volumes().writeHandles(machine, out);
+            for (var drive : installedDrives()) drive.volumes().writeHandles(machine, out);
         }
         for (var monitor : screens.values()) monitor.screen().write(out);
         try {
-            var bound = machine.node().invoke(gpuNode.address(), "getScreen")[0];
+            var bound = gpuTier() == 0 ? null : machine.node().invoke(gpuNode.address(), "getScreen")[0];
             out.writeUTF(bound == null ? "" : bound.toString());
         } catch (Exception e) {
             throw new IOException("Cannot read GPU binding", e);
@@ -723,20 +728,22 @@ final class Computer implements RuntimeHost, AutoCloseable {
             out.writeInt(ports.length);
             for (int port : ports) out.writeInt(port);
         }
-        ((GraphicsCard)machine.device(gpuNode.address())).writePages(out);
+        if (gpuTier() != 0) ((GraphicsCard)machine.device(gpuNode.address())).writePages(out);
     }
 
     private void restoreLive(DataInputStream in, boolean hasPages, boolean hasDrive) throws Exception {
         long elapsed = in.readLong();
         if (elapsed < 0) throw new IOException("Invalid uptime");
-        if (hasDrive) for (var disk : drives.values()) disk.volumes().readMounts(in);
+        if (hasDrive) for (var disk : installedDrives()) disk.volumes().readMounts(in);
         if (openOS) temporary = MemoryFileSystem.restore(256 * 1024, DeviceImage.read(in, in.readInt(), 2 * CAPACITY));
-        machine.restore(DeviceImage.read(in, in.readInt(), MAX_IMAGE));
+        restoring = true;
+        try { machine.restore(DeviceImage.read(in, in.readInt(), MAX_IMAGE)); }
+        finally { restoring = false; }
         started = ticks - elapsed;
         if (disk != null) disk.readHandles(machine, in);
         if (floppy != null) floppy.files.readHandles(machine, in);
         if (openOS) temporary.readHandles(machine, in);
-        if (hasDrive) for (var disk : drives.values()) disk.volumes().readHandles(machine, in);
+        if (hasDrive) for (var disk : installedDrives()) disk.volumes().readHandles(machine, in);
         for (var monitor : screens.values()) monitor.screen().read(in);
         var screen = in.readUTF();
         if (!screen.isEmpty() && !Boolean.TRUE.equals(machine.node().invoke(gpuNode.address(), "bind", screen, false)[0]))
@@ -749,7 +756,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
                     throw new IOException("Invalid modem port");
             }
         }
-        if (hasPages) ((GraphicsCard)machine.device(gpuNode.address())).readPages(machine, in);
+        if (hasPages && gpuTier() != 0) ((GraphicsCard)machine.device(gpuNode.address())).readPages(machine, in);
         if (in.available() != 0) throw new IOException("Trailing computer data");
     }
 

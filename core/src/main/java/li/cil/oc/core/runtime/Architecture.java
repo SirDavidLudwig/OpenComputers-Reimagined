@@ -11,6 +11,9 @@ public interface Architecture extends AutoCloseable {
     /** Run one bounded slice. Exceptions propagate to the machine driving this engine. */
     ExecutionResult resume() throws Exception;
 
+    /** Apply a live memory change between slices. Throw if the guest no longer fits. */
+    default void resizeMemory(int bytes) {}
+
     /** Save the engine and any pending host request between ticks. */
     default byte[] snapshot() throws java.io.IOException {
         throw new java.io.IOException("Architecture does not support live snapshots");

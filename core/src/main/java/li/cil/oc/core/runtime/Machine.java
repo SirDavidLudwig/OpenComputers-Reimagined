@@ -73,19 +73,41 @@ public final class Machine implements CallContext, AutoCloseable {
 
     /** Replace internal hardware as one edit. External screens and network cables remain connected. */
     public void install(ComputerCase next) {
-        if (busy || engine != null || state == State.CLOSED)
-            throw new IllegalStateException("Power off before changing hardware");
+        if (busy) throw new IllegalStateException("Machine executing");
+        awaitExecution();
+        if (state == State.CLOSED || engine != null && (inventory == null || inventory.tier() != next.tier()))
+            throw new IllegalStateException("Power off before changing cases");
+        var old = hardware;
         busy = true;
         try {
             var previous = inventory == null ? java.util.List.<ComponentNetwork.Node>of() : inventory.nodes();
             node.replaceParts(previous, next.nodes(), () -> {
                 inventory = next;
                 hardware = next.hardware();
-                state = State.STOPPED;
-                lastError = null;
+                if (engine == null) {
+                    state = State.STOPPED;
+                    lastError = null;
+                }
             });
         } finally {
+            // Discovery listeners can fail after the new topology is committed.
+            if (engine != null && inventory == next) reconfigure(old);
             busy = false;
+        }
+    }
+
+    private void reconfigure(MachineHardware old) {
+        if (old.cpu() != hardware.cpu()) {
+            finish(null);
+            return;
+        }
+        try {
+            checkComponents();
+            if (hardware.memory().isEmpty()) throw new IllegalStateException("no RAM");
+            context.reconfigure(hardware);
+            if (old.memoryBytes() != hardware.memoryBytes()) engine.resizeMemory(hardware.memoryBytes());
+        } catch (Exception failure) {
+            finish(failure);
         }
     }
 
@@ -153,15 +175,15 @@ public final class Machine implements CallContext, AutoCloseable {
         lastError = null;
         context = new ExecutionContext(host, node.address(), name, this, node, config, hardware);
         try {
+            if (!restoring && energy() < RUN_COST) throw new IllegalStateException("not enough energy");
             if (hardware.cpu() == MachineHardware.Cpu.NONE) throw new IllegalStateException("no CPU");
             checkComponents();
             if (hardware.memory().isEmpty()) throw new IllegalStateException("no RAM");
-            if (inventory != null) {
+            if (!restoring && inventory != null) {
                 var chip = inventory.parts().get(ComputerCase.Slot.EEPROM);
                 if (chip == null || !"eeprom".equals(node.components().get(chip.node().address())))
                     throw new IllegalStateException("no EEPROM");
             }
-            if (!restoring && energy() < RUN_COST) throw new IllegalStateException("not enough energy");
             engine = Objects.requireNonNull(factory.open(context), "Architecture factory returned null");
             state = State.RUNNING;
             return true;

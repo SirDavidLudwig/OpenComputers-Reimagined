@@ -38,6 +38,19 @@ class FloppyDiskTest {
     }
 
     @Test
+    void reinsertionDoesNotReplayTheSameDescriptorSequence() throws Exception {
+        var medium = BlockDevice.wrap(ByteBuffer.allocateDirect(FloppyDisk.CAPACITY));
+        var descriptors = new java.util.HashSet<>();
+        for (int i = 0; i < 3; i++) {
+            var fs = new Component<>(MemoryFileSystem.TYPE, open(medium));
+            descriptors.add(fs.invoke("open", HOST, "file" + i, "w")[0]);
+            fs.device().detach(HOST);
+            fs.device().flush();
+        }
+        assertTrue(descriptors.size() > 1, "An old stream can overwrite a new file after remount");
+    }
+
+    @Test
     void damagedUnknownAndWrongSizedFloppiesAreNeverReformatted() {
         assertThrows(IOException.class, () -> open(BlockDevice.wrap(ByteBuffer.allocate(1024))));
         var buf = ByteBuffer.allocate(FloppyDisk.CAPACITY);

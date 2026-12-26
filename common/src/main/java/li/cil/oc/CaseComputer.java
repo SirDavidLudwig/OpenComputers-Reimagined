@@ -32,14 +32,23 @@ final class CaseComputer implements AutoCloseable {
     final List<ScreenEntity> screens = new ArrayList<>();
     private static final int FORMAT = 0x4f434301;
     private static final int TMP_SIZE = 256 * 1024;
-    private final List<UUID> devices = new ArrayList<>();
+    private record Installed(ItemStack stack, Node node) {}
+    private record Disk(CaseMedia media, Runnable flush) {
+        void save() throws IOException {
+            flush.run();
+            media.save();
+        }
+    }
+
+    // Socket order is the checkpoint order, independent of insertion history.
+    private final Map<CaseSocket, Installed> installed = new EnumMap<>(CaseSocket.class);
+    private final Map<CaseSocket, Node> controllers = new EnumMap<>(CaseSocket.class);
     private MemoryFileSystem temporary;
     private FloppyDisk floppy;
-    private Node gpu;
     private Eeprom chip;
     private byte[] lastChip;
-    private final List<VolumeManager> volumes = new ArrayList<>();
-    private final Map<CaseMedia, Runnable> disks = new LinkedHashMap<>();
+    private final Map<CaseSocket, VolumeManager> volumes = new EnumMap<>(CaseSocket.class);
+    private final Map<CaseSocket, Disk> disks = new EnumMap<>(CaseSocket.class);
 
     CaseComputer(ComputerCaseEntity owner) {
         this.owner = owner;
@@ -82,6 +91,8 @@ final class CaseComputer implements AutoCloseable {
     }
 
     private LuaArchitecture architecture(ExecutionContext context) throws Exception {
+        var gpu = installed.values().stream().map(Installed::node)
+                .filter(n -> machine.device(n.address()) instanceof GraphicsCard).findFirst().orElse(null);
         if (temporary == null && gpu != null && !screens.isEmpty()) {
             var primary = screens.stream().filter(ScreenEntity::hasKeyboard).findFirst().orElse(screens.getFirst());
             machine.node().invoke(gpu.address(), "bind", primary.address().toString());
@@ -95,28 +106,13 @@ final class CaseComputer implements AutoCloseable {
         machine.onShutdown(caller -> {
             tmp.remove();
             temporary = null;
-            volumes.forEach(VolumeManager::close);
+            volumes.values().forEach(VolumeManager::close);
         });
         return new LuaArchitecture(context, tmp.address());
     }
 
     long boot(Path folder) throws Exception {
-        var parts = new EnumMap<ComputerCase.Slot, ComputerCase.Part>(ComputerCase.Slot.class);
-        Cpu cpu = Cpu.NONE;
-        Ram ram1 = null, ram2 = null;
-        for (var socket : CaseSocket.values()) {
-            var stack = owner.parts.getItem(socket.ordinal());
-            if (stack.isEmpty()) continue;
-            if (!socket.accepts(stack, owner.tier())) throw new IllegalArgumentException("Incompatible hardware");
-            var item = (HardwareItem) stack.getItem();
-            switch (socket) {
-                case CPU -> cpu = Cpu.values()[item.model];
-                case RAM1 -> ram1 = Ram.values()[item.model - 1];
-                case RAM2 -> ram2 = Ram.values()[item.model - 1];
-                default -> parts.put(socket.slot, new ComputerCase.Part(socket.kind, item.tier(), device(folder, stack, item)));
-            }
-        }
-        machine.install(new ComputerCase(owner.tier(), cpu, ram1, ram2, parts));
+        reconfigure(folder);
         refreshDisplays();
         var checkpoint = owner.load(owner.address(), "lua");
         if (checkpoint.isPresent()) return restore(checkpoint.get());
@@ -124,23 +120,66 @@ final class CaseComputer implements AutoCloseable {
         return 0;
     }
 
-    private Node device(Path folder, ItemStack stack, HardwareItem item) throws Exception {
+    void reconfigure(Path folder) throws Exception {
+        var parts = new EnumMap<ComputerCase.Slot, ComputerCase.Part>(ComputerCase.Slot.class);
+        Cpu cpu = Cpu.NONE;
+        Ram ram1 = null, ram2 = null;
+        for (var socket : CaseSocket.values()) {
+            var stack = owner.parts.getItem(socket.ordinal());
+            var previous = installed.get(socket);
+            if (previous != null && (stack.isEmpty() || previous.stack != stack)) unplug(socket);
+            if (stack.isEmpty()) continue;
+            if (!socket.accepts(stack, owner.tier())) throw new IllegalArgumentException("Incompatible hardware");
+            var item = (HardwareItem) stack.getItem();
+            switch (socket) {
+                case CPU -> cpu = Cpu.values()[item.model];
+                case RAM1 -> ram1 = Ram.values()[item.model - 1];
+                case RAM2 -> ram2 = Ram.values()[item.model - 1];
+                default -> {
+                    if (!installed.containsKey(socket)) {
+                        var node = device(folder, socket, stack, item);
+                        installed.put(socket, new Installed(stack, node));
+                    }
+                    parts.put(socket.slot, new ComputerCase.Part(socket.kind, item.tier(), installed.get(socket).node));
+                }
+            }
+        }
+        machine.install(new ComputerCase(owner.tier(), cpu, ram1, ram2, parts));
+    }
+
+    private void unplug(CaseSocket socket) throws IOException {
+        var disk = disks.get(socket);
+        if (disk != null) {
+            disk.save();
+            if (volumes.containsKey(socket)) {
+                volumes.remove(socket).close();
+                controllers.remove(socket).remove();
+            }
+            disks.remove(socket).media.close();
+        }
+        if (socket == CaseSocket.EEPROM) {
+            chip = null;
+            lastChip = null;
+        }
+        if (socket == CaseSocket.FLOPPY) floppy = null;
+        installed.remove(socket).node.remove();
+    }
+
+    private Node device(Path folder, CaseSocket socket, ItemStack stack, HardwareItem item) throws Exception {
         var data = stack.getOrDefault(CUSTOM_DATA, CustomData.EMPTY).copyTag();
         boolean fresh = !data.contains("oc_id");
         UUID id = fresh ? UUID.randomUUID() : UUID.fromString(data.getStringOr("oc_id", ""));
         var node = runtime.network().addNode(id, NETWORK);
-        devices.add(id);
         switch (item.type) {
             case GPU -> {
                 var card = new GraphicsCard(DisplayTier.values()[item.model - 1]);
                 node.attach(new Component<>(GraphicsCard.TYPE, card), NEIGHBORS);
-                if (gpu == null) gpu = node;
             }
             case MODEM -> node.attach(new Component<>(WiredModem.TYPE, new WiredModem(node)), NEIGHBORS);
             case EEPROM -> {
                 if (fresh) {
                     chip = new Eeprom();
-                    new Component<>(Eeprom.TYPE, chip).invoke("set", machine, LuaArchitecture.diskFirmware());
+                    new Component<>(Eeprom.TYPE, chip).invoke("set", (name, args) -> false, LuaArchitecture.diskFirmware());
                 } else {
                     lastChip = data.getByteArray("oc_chip").orElseThrow(IOException::new);
                     chip = Eeprom.restore(lastChip);
@@ -155,17 +194,19 @@ final class CaseComputer implements AutoCloseable {
                     default -> DrivePerformance.HDD_THREE;
                 };
                 var drive = new Drive(BlockDevice.wrap(media.bytes), speed);
-                disks.put(media, drive::flush);
+                disks.put(socket, new Disk(media, drive::flush));
                 node.attach(new Component<>(Drive.TYPE, drive), NEIGHBORS);
                 var manager = new VolumeManager(runtime.network(), machine.node(), id);
-                volumes.add(manager);
-                neighbor(id, "storage").attach(new Component<>(VolumeManager.TYPE, manager), NEIGHBORS);
+                volumes.put(socket, manager);
+                var storage = neighbor(id, "storage");
+                controllers.put(socket, storage);
+                storage.attach(new Component<>(VolumeManager.TYPE, manager), NEIGHBORS);
             }
             case FLOPPY -> {
                 var media = new CaseMedia(folder, id, FloppyDisk.CAPACITY, fresh);
                 try {
                     floppy = new FloppyDisk(BlockDevice.wrap(media.bytes));
-                    disks.put(media, floppy::flush);
+                    disks.put(socket, new Disk(media, floppy::flush));
                     node.attach(new Component<>(MemoryFileSystem.TYPE, floppy.filesystem()), NEIGHBORS);
                 } catch (Exception failure) {
                     media.close();
@@ -185,18 +226,19 @@ final class CaseComputer implements AutoCloseable {
     void checkpoint(long uptime) throws IOException {
         save();
         if (temporary == null) return;
+        var devices = devices();
         owner.save(owner.address(), "lua", DeviceImage.encode(FORMAT, out -> {
             out.writeUTF(owner.getLevel().dimension().identifier().toString());
             out.writeLong(owner.getBlockPos().asLong());
             out.writeLong(uptime);
             out.writeInt(devices.size());
             for (var id : devices) out.writeUTF(id.toString());
-            for (var disk : disks.keySet()) out.writeInt(DiskStore.checksum(disk.bytes));
-            for (var volume : volumes) volume.writeMounts(out);
+            for (var disk : disks.values()) out.writeInt(DiskStore.checksum(disk.media.bytes));
+            for (var volume : volumes.values()) volume.writeMounts(out);
             writeBytes(out, temporary.snapshot());
             writeBytes(out, machine.snapshot());
             temporary.writeHandles(machine, out);
-            for (var volume : volumes) volume.writeHandles(machine, out);
+            for (var volume : volumes.values()) volume.writeHandles(machine, out);
             if (floppy != null) out.writeInt(floppy.headPosition());
             out.writeInt(screens.size());
             for (var screen : screens) {
@@ -232,7 +274,12 @@ final class CaseComputer implements AutoCloseable {
         out.write(bytes);
     }
 
+    private List<UUID> devices() {
+        return installed.values().stream().map(part -> part.node.address()).toList();
+    }
+
     private long restore(byte[] image) throws Exception {
+        var devices = devices();
         var in = DeviceImage.open(FORMAT, image);
         if (!owner.getLevel().dimension().identifier().toString().equals(in.readUTF())
                 || owner.getBlockPos().asLong() != in.readLong())
@@ -241,13 +288,13 @@ final class CaseComputer implements AutoCloseable {
         if (uptime < 0 || in.readInt() != devices.size()) throw new IOException("Invalid case state");
         for (var id : devices)
             if (!id.toString().equals(in.readUTF())) throw new IOException("Case hardware changed");
-        for (var disk : disks.keySet())
-            if (in.readInt() != DiskStore.checksum(disk.bytes)) throw new IOException("Disk changed since save");
-        for (var volume : volumes) volume.readMounts(in);
+        for (var disk : disks.values())
+            if (in.readInt() != DiskStore.checksum(disk.media.bytes)) throw new IOException("Disk changed since save");
+        for (var volume : volumes.values()) volume.readMounts(in);
         temporary = MemoryFileSystem.restore(TMP_SIZE, DeviceImage.read(in, in.readInt(), 2 * 1024 * 1024));
         machine.restore(DeviceImage.read(in, in.readInt(), image.length));
         temporary.readHandles(machine, in);
-        for (var volume : volumes) volume.readHandles(machine, in);
+        for (var volume : volumes.values()) volume.readHandles(machine, in);
         if (floppy != null) floppy.restoreHeadPosition(in.readInt());
         int count = in.readInt();
         if (count < 0 || count > 6) throw new IOException("Invalid screen count");
@@ -284,25 +331,28 @@ final class CaseComputer implements AutoCloseable {
 
     void save() throws IOException {
         IOException failure = null;
-        for (var entry : disks.entrySet()) {
+        for (var disk : disks.values()) {
             try {
-                entry.getValue().run();
-                entry.getKey().save();
+                disk.save();
             } catch (IOException | RuntimeException problem) {
                 if (failure == null) failure = new IOException("Could not save disk", problem);
                 else failure.addSuppressed(problem);
             }
         }
+        saveChip();
+        if (failure != null) throw failure;
+    }
+
+    void saveChip() throws IOException {
         if (chip != null) {
             var current = chip.snapshot();
             if (!Arrays.equals(current, lastChip)) {
-                var stack = owner.parts.getItem(CaseSocket.EEPROM.ordinal());
+                var stack = installed.get(CaseSocket.EEPROM).stack;
                 CustomData.update(CUSTOM_DATA, stack, tag -> tag.putByteArray("oc_chip", current));
                 lastChip = current;
                 owner.setChanged();
             }
         }
-        if (failure != null) throw failure;
     }
 
     @Override public void close() throws IOException {
@@ -311,8 +361,8 @@ final class CaseComputer implements AutoCloseable {
             save();
         } finally {
             for (var screen : screens) screen.disconnect(this);
-            for (var disk : disks.keySet()) {
-                try { disk.close(); }
+            for (var disk : disks.values()) {
+                try { disk.media.close(); }
                 catch (IOException e) { OpenComputers.LOGGER.warn("Could not release disk", e); }
             }
         }

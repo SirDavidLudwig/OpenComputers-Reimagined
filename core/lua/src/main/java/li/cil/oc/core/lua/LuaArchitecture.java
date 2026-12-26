@@ -57,7 +57,7 @@ public final class LuaArchitecture implements Architecture {
 
     private final ExecutionContext context;
     private final UUID tmp;
-    private final int limit;
+    private int limit;
     private final ExecutionBudget budget;
     private LuaState lua;
     private NativeSlices runner;
@@ -80,6 +80,20 @@ public final class LuaArchitecture implements Architecture {
         this.tmp = tmp;
         limit = context.hardware().memoryBytes();
         budget = context.budget();
+    }
+
+    @Override public void resizeMemory(int bytes) {
+        if (lua != null) {
+            yieldForMaintenance();
+            int quota = lua.getTotalMemory() - (int)Math.ceil(limit * ramScale) + (int)Math.ceil(bytes * ramScale);
+            if (bytes < limit) {
+                lua.gc(LuaState.GcAction.COLLECT, 0);
+                if (lua.getTotalMemory() - lua.getFreeMemory() > quota)
+                    throw new IllegalStateException("not enough memory");
+            }
+            lua.setTotalMemory(quota);
+        }
+        limit = bytes;
     }
 
     private void boot() throws Exception {
@@ -117,6 +131,18 @@ public final class LuaArchitecture implements Architecture {
         lua.setTotalMemory(lua.getTotalMemory() - lua.getFreeMemory() + (int)Math.ceil(limit * ramScale));
     }
 
+    // A parked hook owns the Lua monitor. Reach a real yield and bill the work to later slices.
+    private void yieldForMaintenance() {
+        if (runner == null || !runner.paused()) return;
+        checkpointing = true;
+        try {
+            runner.advance();
+            resultPending = true;
+        } finally {
+            checkpointing = false;
+        }
+    }
+
     private static final int FORMAT = 0x45525301;
 
     @Override public byte[] snapshot() throws IOException {
@@ -124,13 +150,8 @@ public final class LuaArchitecture implements Architecture {
         if (lua == null) return encode();
         boolean idle = runner == null;
         if (idle) runner = new NativeSlices(this::runLua);
-        checkpointing = true;
         try {
-            // Eris requires a Lua yield. Charge work up to the next request to later slices.
-            if (runner.paused()) {
-                runner.advance();
-                resultPending = true;
-            }
+            yieldForMaintenance();
             var save = new FutureTask<>(this::encode);
             runner.advance(save);
             if (save.state() == java.util.concurrent.Future.State.FAILED)
@@ -139,7 +160,6 @@ public final class LuaArchitecture implements Architecture {
         } catch (IllegalStateException failure) {
             throw new IOException("Native Lua checkpoint failed", failure);
         } finally {
-            checkpointing = false;
             if (idle && !runner.stopped()) releaseWorker();
         }
     }

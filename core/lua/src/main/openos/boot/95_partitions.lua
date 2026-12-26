@@ -5,5 +5,10 @@ require("event").listen("init", function()
   for address in component.list("storage", true) do
     require("partition").discover(component.proxy(address))
   end
+  require("event").listen("component_added", function(_, id, kind)
+    if kind == "storage" and component.type(id) == kind then
+      require("partition").discover(component.proxy(id))
+    end
+  end)
   return false
 end)
