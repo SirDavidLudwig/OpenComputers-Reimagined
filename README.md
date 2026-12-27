@@ -24,7 +24,15 @@ Try `computer.beep(880, 0.25)` or `computer.beep(".-")` at the OpenOS Lua prompt
 
 Look straight ahead when placing an upright screen. Look down to place a screen with the glass facing up, or up to place one with the glass facing down. Turn before placing to choose which way the text reads.
 
-The lower of the screen and GPU tiers sets the maximum mode. Tier 1 supports 50 × 16 in black and white, Tier 2 supports 80 × 25 with 16 colors, and Tier 3 supports 160 × 50 with 256 colors. Cases default to unlimited power. Multiblock screens and connections to power mods are still pending.
+The lower of the screen and GPU tiers sets the maximum mode. Tier 1 supports 50 × 16 in black and white, Tier 2 supports 80 × 25 with 16 colors, and Tier 3 supports 160 × 50 with 256 colors. Cases default to unlimited power. Connections to power mods are still pending.
+
+### Multiblock screens
+
+Place screens of the same tier, color and orientation in a rectangle up to **8 blocks wide by 6 high**. Only equal-length edges join. A gap, a different rotation or a different dye color keeps displays separate. Use dye on a panel to change its color without consuming the dye. Default colors are light gray, yellow and cyan for tiers 1, 2 and 3.
+
+The bottom-left panel as seen from the front keeps its address and picture. The other panels clear their old images. The wall counts as one screen, shares every attached keyboard and uses the same GPU resolution limits as one panel. Power use scales with the panel count and lit area. `component.screen.getAspectRatio()` returns the width and height in blocks. Removing a panel or unloading its chunk can split the wall. A redstone pulse on any panel toggles the whole screen once, even with overlapping signals.
+
+On Tier 2 and 3, use the glass with an empty hand to send a `touch` event. With a keyboard attached, sneak to touch and use normally to open the terminal. `component.screen.setTouchModeInverted(true)` swaps those actions. Without a keyboard, sneak to open the read-only terminal. Player-fired arrows can also touch the glass. Tier 3 supports fractional, zero-based coordinates with `component.screen.setPrecise(true)`. Otherwise coordinates start at one. Walking on a face-up display sends `walk` with the panel column and row from the upper left.
 
 ### Connecting computers
 

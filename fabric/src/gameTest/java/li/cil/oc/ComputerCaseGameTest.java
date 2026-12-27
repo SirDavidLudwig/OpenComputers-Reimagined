@@ -267,6 +267,239 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void mergedScreens(GameTestHelper test) throws Exception {
+        var player = near(test);
+        var left = (TerminalMenu) terminal(test, POS.east(2), player, 2);
+        var changes = new java.util.ArrayList<String>();
+        var observer = left.screen.grid.network.addComputer(UUID.randomUUID(), (event, args) -> {
+            changes.add(event);
+            return true;
+        });
+        var id = left.screen.address();
+        try {
+            observer.connect(left.screen.port);
+            changes.clear();
+            var middle = (TerminalMenu) terminal(test, POS.east(), player, 2);
+            var right = (TerminalMenu) terminal(test, POS, player, 2);
+            test.assertTrue(changes.isEmpty(), "Hidden panels announced themselves: " + changes);
+            test.assertTrue(observer.device(middle.screen.address()) == null && observer.device(right.screen.address()) == null,
+                    "Merged panels took extra component slots");
+            test.assertTrue(java.util.Arrays.equals(observer.invoke(id, "getAspectRatio"), new Object[]{3, 1}), "Wrong origin");
+            keyboard(test, POS.above());
+            var key = test.getBlockEntity(POS.above(), WiredEntity.class).port.address().toString();
+            test.assertTrue(left.screen.hasKeyboard() && observer.invoke(id, "getKeyboards")[0].equals(java.util.List.of(key)),
+                    "Far panel did not share keyboard");
+            changes.clear();
+            test.assertTrue(middle.clickMenuButton(player, 321) && changes.equals(java.util.List.of("key_down", "key_up")),
+                    "Non-origin input failed: " + changes);
+
+            var level = test.getLevel();
+            var pos = middle.screen.getBlockPos();
+            var registries = level.registryAccess();
+            var data = middle.screen.saveWithFullMetadata(registries);
+            level.removeBlockEntity(pos);
+            test.assertTrue(observer.device(id) != null && !left.screen.hasKeyboard()
+                    && java.util.Arrays.equals(observer.invoke(id, "getAspectRatio"), new Object[]{1, 1}), "Unloaded gap bridged");
+            level.setBlockEntity(BlockEntity.loadStatic(pos, level.getBlockState(pos), data, registries));
+            test.assertTrue(left.screen.hasKeyboard() && observer.device(right.screen.address()) == null,
+                    "Panel did not rejoin on reload");
+            test.destroyBlock(POS.east());
+            terminal(test, POS.east(), player, 1);
+            test.assertTrue(observer.device(right.screen.address()) != null && !left.screen.hasKeyboard()
+                    && !left.clickMenuButton(player, 321), "Different tier bridged the displays");
+        } finally {
+            observer.remove();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void partialLoadKeepsTheFinalOriginsFrame(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        var registries = level.registryAccess();
+        var player = near(test);
+        var bottom = ((TerminalMenu) terminal(test, POS, player, 2)).screen;
+        var top = ((TerminalMenu) terminal(test, POS.above(), player, 2)).screen;
+        var side = ((TerminalMenu) terminal(test, POS.east(), player, 2)).screen;
+        var observer = bottom.grid.network.addComputer(UUID.randomUUID(), (event, args) -> true);
+        try {
+            observer.connect(bottom.port);
+            bottom.display = (TextScreen) observer.device(bottom.address());
+            observer.invoke(bottom.address(), "setTouchModeInverted", true);
+            var copies = new java.util.ArrayList<BlockEntity>();
+            for (var panel : java.util.List.of(bottom, side, top)) {
+                copies.add(BlockEntity.loadStatic(panel.getBlockPos(), panel.getBlockState(),
+                        panel.saveWithFullMetadata(registries), registries));
+            }
+            for (var panel : copies) level.removeBlockEntity(panel.getBlockPos());
+            level.setBlockEntity(copies.get(0));
+            level.setBlockEntity(copies.get(1));
+            var restored = (ScreenEntity) copies.getFirst();
+            test.assertTrue(restored.getUpdateTag(registries).getByteArray("display").orElseThrow().length == 0,
+                    "Hidden frame leaked to clients");
+            level.setBlockEntity(copies.get(2));
+            observer.connect(restored.port);
+            test.assertTrue(restored.display != null && observer.invoke(restored.address(), "isTouchModeInverted")[0].equals(true),
+                    "Temporary horizontal merge erased the vertical display");
+        } finally {
+            observer.remove();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void reloadWallOutOfOrder(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        var player = near(test);
+        var registries = level.registryAccess();
+        var panels = new java.util.ArrayList<BlockEntity>();
+        for (int x = 0; x < 3; x++) {
+            for (int y = 0; y < 3; y++) {
+                var screen = ((TerminalMenu) terminal(test, POS.east(x).above(y), player, 2)).screen;
+                panels.add(BlockEntity.loadStatic(screen.getBlockPos(), screen.getBlockState(),
+                        screen.saveWithFullMetadata(registries), registries));
+            }
+        }
+        for (var panel : panels) level.removeBlockEntity(panel.getBlockPos());
+        // Four interlocking pairs arrive before the center. Chunk order must not freeze partial merges.
+        for (int index : new int[]{3, 7, 8, 2, 5, 1, 0, 6, 4}) level.setBlockEntity(panels.get(index));
+        var origin = (ScreenEntity) panels.get(6);
+        var observer = origin.grid.network.addComputer(UUID.randomUUID(), (event, args) -> true);
+        try {
+            observer.connect(origin.port);
+            test.assertTrue(observer.components().size() == 1 && java.util.Arrays.equals(
+                    observer.invoke(origin.address(), "getAspectRatio"), new Object[]{3, 3}),
+                    "Reload order fragmented a full wall: " + observer.components());
+            observer.invoke(origin.address(), "setTouchModeInverted", true);
+            test.destroyBlock(POS.above(2));
+            test.assertTrue(observer.invoke(origin.address(), "isTouchModeInverted")[0].equals(false),
+                    "Split wall retained inverted mode");
+        } finally {
+            observer.remove();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void wallSignals(GameTestHelper test) throws Exception {
+        var player = near(test);
+        var level = test.getLevel();
+        var left = ((TerminalMenu) terminal(test, POS.east(), player, 3)).screen;
+        var right = ((TerminalMenu) terminal(test, POS, player, 3)).screen;
+        var events = new java.util.ArrayList<java.util.List<Object>>();
+        var observer = left.grid.network.addComputer(UUID.randomUUID(), (event, args) -> {
+            if (event.equals("touch") || event.equals("walk")) events.add(java.util.List.of(args));
+            return true;
+        });
+        try {
+            observer.connect(left.port);
+            var id = left.address();
+            var pos = right.getBlockPos();
+            var block = (ScreenBlock) right.getBlockState().getBlock();
+            var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(0.5, 0, -0.5), Direction.NORTH, pos, false);
+            var state = right.getBlockState();
+            state.useWithoutItem(level, player, hit);
+            test.assertTrue(events.size() == 1 && events.getFirst().equals(java.util.List.of(
+                    id.toString(), 81, 26, 0, player.getName().getString())), "Touch missed the seam: " + events);
+            observer.invoke(id, "setPrecise", true);
+            var arrow = new net.minecraft.world.entity.projectile.arrow.Arrow(level, player, new ItemStack(Items.ARROW), null);
+            state.onProjectileHit(level, state, hit, arrow);
+            test.assertTrue(events.size() == 2 && events.getLast().get(1).equals(80.0), "Arrow missed the origin");
+            state.useWithoutItem(level, player, new BlockHitResult(Vec3.atCenterOf(pos).add(-0.49, 0, -0.5),
+                    Direction.NORTH, pos, false));
+            test.assertTrue(events.size() == 2, "Bezel generated a touch");
+
+            test.setBlock(POS.above(), Blocks.REDSTONE_BLOCK);
+            test.assertTrue(observer.invoke(id, "isOn")[0].equals(false), "Remote redstone did not turn wall off");
+            test.setBlock(POS.east().above(), Blocks.REDSTONE_BLOCK);
+            test.destroyBlock(POS.above());
+            test.assertTrue(observer.invoke(id, "isOn")[0].equals(false), "Overlapping pulse toggled twice");
+            test.destroyBlock(POS.east().above());
+            test.setBlock(POS.above(), Blocks.REDSTONE_BLOCK);
+            test.assertTrue(observer.invoke(id, "isOn")[0].equals(true), "Next pulse did not turn wall on");
+            test.destroyBlock(POS.above());
+
+            var flat = state.setValue(ScreenBlock.PITCH, Direction.UP);
+            level.setBlockAndUpdate(pos, flat);
+            level.setBlockAndUpdate(left.getBlockPos(), flat);
+            events.clear();
+            block.stepOn(level, pos, flat, player);
+            block.stepOn(level, pos, flat, player);
+            block.stepOn(level, left.getBlockPos(), flat, player);
+            test.assertTrue(events.size() == 2 && events.getFirst().equals(java.util.List.of(
+                    id.toString(), 2, 1, player.getName().getString())) && events.getLast().get(1).equals(1),
+                    "Wrong floor coordinates or repeated steps: " + events);
+        } finally {
+            observer.remove();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void coloredPanels(GameTestHelper test) throws Exception {
+        var player = near(test);
+        var left = ((TerminalMenu) terminal(test, POS.east(), player, 2)).screen;
+        var right = ((TerminalMenu) terminal(test, POS, player, 2)).screen;
+        var level = test.getLevel();
+        var observer = left.grid.network.addComputer(UUID.randomUUID(), (event, args) -> true);
+        try {
+            observer.connect(left.port);
+            var pos = right.getBlockPos();
+            var state = right.getBlockState();
+            var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.NORTH, pos, false);
+            var red = new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:red_dye")));
+            state.useItemOn(red, level, player, InteractionHand.MAIN_HAND, hit);
+            test.assertTrue(observer.device(right.address()) != null && red.getCount() == 1, "Dye did not split the wall");
+            var data = right.saveWithFullMetadata(level.registryAccess());
+            level.removeBlockEntity(pos);
+            level.setBlockEntity(BlockEntity.loadStatic(pos, state, data, level.registryAccess()));
+            test.assertTrue(observer.device(right.address()) != null, "Color lost on reload");
+            state.useItemOn(new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:yellow_dye"))), level, player, InteractionHand.MAIN_HAND, hit);
+            test.assertTrue(observer.device(right.address()) == null, "Tier color did not rejoin the wall");
+        } finally {
+            observer.remove();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void rotatedWalls(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        var pos = test.absolutePos(POS.east().south().above());
+        var block = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:screen_3"));
+        for (var yaw : Direction.Plane.HORIZONTAL) {
+            for (var pitch : ScreenBlock.PITCH.getPossibleValues()) {
+                var state = block.defaultBlockState().setValue(FACING, yaw).setValue(ScreenBlock.PITCH, pitch);
+                var right = pos.relative(yaw.getCounterClockWise());
+                var up = pitch == Direction.UP ? yaw.getOpposite() : pitch == Direction.DOWN ? yaw : Direction.UP;
+                var top = pos.relative(up);
+                var corner = right.relative(up);
+                for (var part : java.util.List.of(top, corner, right, pos)) level.setBlockAndUpdate(part, state);
+                var origin = (ScreenEntity) level.getBlockEntity(pos);
+                var observer = origin.grid.network.addComputer(UUID.randomUUID(), (event, args) -> true);
+                try {
+                    observer.connect(origin.port);
+                    var id = origin.address();
+                    test.assertTrue(observer.device(id) != null && java.util.Arrays.equals(observer.invoke(id, "getAspectRatio"),
+                            new Object[]{2, 2}), "Wrong 2x2 origin " + state);
+                    level.setBlockAndUpdate(corner, state.setValue(FACING, yaw.getClockWise()));
+                    var other = (ScreenEntity) level.getBlockEntity(corner);
+                    var shape = observer.invoke(id, "getAspectRatio");
+                    test.assertTrue((int) shape[0] * (int) shape[1] == 2
+                            && observer.device(other.address()) != null, "Rotated corner remained joined " + state);
+                    level.setBlockAndUpdate(corner, state);
+                    test.assertTrue(java.util.Arrays.equals(observer.invoke(id, "getAspectRatio"), new Object[]{2, 2}),
+                            "Failed to rejoin " + state);
+                } finally {
+                    observer.remove();
+                    for (var part : java.util.List.of(pos, right, top, corner)) level.removeBlock(part, false);
+                }
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void screenPlacement(GameTestHelper test) {
         var player = near(test);
         var level = test.getLevel();
@@ -403,8 +636,8 @@ public class ComputerCaseGameTest {
         cable(test, POS.east());
         cable(test, POS.south());
         cable(test, POS.south().east());
-        // GPU, modem and EEPROM plus five adjacent panels. Disk, floppy and tmp total 3/4.
-        for (int x = 2; x <= 6; x++) terminal(test, POS.east(x), player, 2);
+        // GPU, modem and EEPROM plus five independent screens of alternating tiers. Disk, floppy and tmp total 3/4.
+        for (int x = 2; x <= 6; x++) terminal(test, POS.east(x), player, 2 - x % 2);
         pc.toggle();
         await(test, pc, "OpenOS", 500);
         test.destroyBlock(POS.east());
@@ -417,7 +650,7 @@ public class ComputerCaseGameTest {
         test.destroyBlock(POS.south());
         for (int i = 0; i < 8; i++) step(pc);
         test.assertTrue(pc.screen() != null, "Cutting one loop path broke discovery");
-        terminal(test, POS.east(7), player, 2);
+        terminal(test, POS.east(7), player, 1);
         for (int i = 0; i < 8; i++) step(pc);
         test.assertTrue(!pc.powered() && pc.error().equals("too many components"), "Live CPU limit: " + pc.error());
         pc.toggle();
@@ -755,7 +988,7 @@ public class ComputerCaseGameTest {
         cable(test, POS.east());
         var terminal = (TerminalMenu) terminal(test, POS.east(2), player, 2);
         keyboard(test, POS.east(2).above());
-        for (int i = 3; i <= 8; i++) terminal(test, POS.east(i), player, 1);
+        for (int i = 3; i <= 8; i++) terminal(test, POS.east(i), player, 2 - i % 2);
         pc.toggle();
         await(test, pc, "OpenOS", 500);
         command(terminal, player, "echo suspended");

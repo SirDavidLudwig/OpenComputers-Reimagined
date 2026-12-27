@@ -82,6 +82,21 @@ class ComputerCaseResourcesTest {
     }
 
     @Test
+    void joinedScreensHaveEndMiddleAndCornerTextures() throws IOException {
+        for (String side : new String[]{"f", "b"}) {
+            for (String part : "ht hm hb ht2 hm2 hb2 vt vm vb vb2 tl tm tr ml mm mr bl bm br bl2 bm2 br2".split(" ")) {
+                var name = "/assets/opencomputers/textures/block/screen/" + side + part + ".png";
+                try (var in = getClass().getResourceAsStream(name)) {
+                    assertNotNull(in, name);
+                    var image = ImageIO.read(in);
+                    assertEquals(16, image.getWidth());
+                    assertEquals(16, image.getHeight());
+                }
+            }
+        }
+    }
+
+    @Test
     void displayBlocksHaveModelsAndDrops() throws IOException {
         String assets = "assets/opencomputers/";
         for (String name : new String[]{"screen_1", "screen_2", "screen_3", "keyboard"}) {

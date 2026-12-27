@@ -144,6 +144,52 @@ class DisplayPowerTest {
         assertEquals(0.001, gpu.device().directCost("bitblt", new Arguments(), 0));
     }
 
+    @Test void mergedPanelsShareOneResolutionAndBillTheirFullArea() throws Exception {
+        call("setViewport", 2, 1);
+        call("set", 1, 1, "X");
+        sample(1.25 / 2);
+        screen.layout(new ScreenLayout(0, 0, 3, 2));
+        assertArrayEquals(new Object[]{3, 2}, monitor.invoke("getAspectRatio", caller));
+        assertEquals(80, screen.width());
+        assertEquals(2, screen.viewportWidth());
+        sample(1.25 * 6 / 2);
+        screen.togglePower(caller);
+        sample(0);
+        screen.togglePower(caller);
+        sample(1.25 * 6 / 2);
+        screen.layout(new ScreenLayout(1, 0, 3, 2));
+        assertTrue(screen.line(1).isBlank());
+        assertArrayEquals(new Object[]{1, 1}, monitor.invoke("getAspectRatio", caller));
+        screen.layout(ScreenLayout.SINGLE);
+        sample(0);
+        call("set", 1, 1, "X");
+        sample(1.25 / 2);
+    }
+
+    @Test void touchUsesTheWholeGlassAndCurrentViewport() throws Exception {
+        screen.layout(new ScreenLayout(0, 0, 2, 1));
+        assertArrayEquals(new Object[]{41, 13}, screen.touch(1, 0.5));
+        assertNull(screen.touch(0.15, 0.5)); // black bar beside the centered image
+        assertNull(screen.touch(1, 0.1));
+        assertNull(screen.touch(Double.NaN, 0));
+        assertArrayEquals(new Object[]{null, "unsupported operation"}, monitor.invoke("setPrecise", caller, true));
+        call("setViewport", 40, 20);
+        assertArrayEquals(new Object[]{21, 11}, screen.touch(1, 0.5));
+        assertNull(new TextScreen(DisplayTier.ONE).touch(0.5, 0.5));
+        var high = new TextScreen(DisplayTier.THREE);
+        var panel = new Component<>(TextScreen.TYPE, high);
+        assertEquals(false, panel.invoke("setPrecise", caller, true)[0]);
+        assertEquals(false, panel.invoke("setTouchModeInverted", caller, true)[0]);
+        var saved = new ByteArrayOutputStream();
+        high.write(new DataOutputStream(saved));
+        var copy = new TextScreen(DisplayTier.THREE);
+        copy.read(new DataInputStream(new ByteArrayInputStream(saved.toByteArray())));
+        var restored = new Component<>(TextScreen.TYPE, copy);
+        assertEquals(true, restored.invoke("isPrecise", caller)[0]);
+        assertEquals(true, restored.invoke("isTouchModeInverted", caller)[0]);
+        assertArrayEquals(new Object[]{80.0, 25.0}, copy.touch(0.5, 0.5));
+    }
+
     private void sample(double expected) {
         double before = spent;
         assertInstanceOf(Component.PowerConsumer.class, screen).updatePower(caller);

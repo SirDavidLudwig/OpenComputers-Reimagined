@@ -52,7 +52,7 @@ final class TerminalScreen extends AbstractContainerScreen<TerminalMenu> {
 
     @Override public void extractRenderState(GuiGraphicsExtractor g) {
         if (menu.screen == null) return;
-        var screen = menu.screen.display;
+        var screen = menu.screen.currentDisplay();
         // A powered-down monitor has no frame data. Keep its bezel at the last resolution.
         if (screen != null) {
             columns = screen.viewportWidth();

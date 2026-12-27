@@ -14,7 +14,11 @@ public final class TextScreen implements Component.PowerConsumer {
     public record Cell(int codePoint, int foreground, int background) {}
 
     public static final ComponentType<TextScreen> TYPE = new ComponentType<>("screen", Map.of(
-            "getAspectRatio", new Callback<>("Single panel", (s,c,a) -> new Object[]{1, 1}),
+            "getAspectRatio", new Callback<>("Physical dimensions in panels", (s,c,a) -> s.aspectRatio()),
+            "isPrecise", new Callback<>("Sub-cell touch coordinates", (s,c,a) -> new Object[]{s.precise}),
+            "setPrecise", new Callback<>("Enable sub-cell coordinates", (s,c,a) -> s.precision(a.checkBoolean(0))),
+            "isTouchModeInverted", new Callback<>("Sneak to open terminal", (s,c,a) -> new Object[]{s.inverted}),
+            "setTouchModeInverted", new Callback<>("Swap terminal and touch", (s,c,a) -> new Object[]{s.setTouchModeInverted(a.checkBoolean(0))}),
             "getKeyboards", new Callback<>("No attached keyboards", (s,c,a) -> new Object[]{java.util.List.of()}),
             "isOn", new Callback<>("Power state", (s,c,a) -> new Object[]{s.on}),
             "turnOn", new Callback<>("Enable display", (s,c,a) -> new Object[]{s.power(c, true)}),
@@ -34,6 +38,8 @@ public final class TextScreen implements Component.PowerConsumer {
     private Cell[] cells;
     private boolean on = true;
     private boolean powered = true;
+    private boolean precise, inverted;
+    private ScreenLayout layout = ScreenLayout.SINGLE;
     private double energyPerInterval;
     // VRAM pages stay dirty until uploaded, physical screens until the lit area is measured.
     boolean dirty = true;
@@ -68,6 +74,33 @@ public final class TextScreen implements Component.PowerConsumer {
         resize(width, height);
     }
 
+    private synchronized Object[] precision(boolean value) {
+        if (maxDepth < DisplayTier.THREE.depth) return new Object[]{null, "unsupported operation"};
+        boolean previous = precise;
+        precise = value;
+        if (previous != value) changed();
+        return new Object[]{previous};
+    }
+
+    public synchronized boolean inverted() { return inverted; }
+
+    public synchronized boolean setTouchModeInverted(boolean value) {
+        boolean previous = inverted;
+        inverted = value;
+        if (previous != value) changed();
+        return previous;
+    }
+
+    /** Map a point in blocks from the top left, rejecting bezel and letterbox hits. */
+    public synchronized Object[] touch(double x, double y) {
+        if (maxDepth < DisplayTier.TWO.depth) return null;
+        double scale = layout.scale(viewportWidth, viewportHeight);
+        double column = (x - layout.width() / 2.0) / scale + viewportWidth / 2.0;
+        double row = (y - layout.height() / 2.0) / (2 * scale) + viewportHeight / 2.0;
+        if (!(column >= 0 && column < viewportWidth && row >= 0 && row < viewportHeight)) return null;
+        return precise ? new Object[]{column, row} : new Object[]{(int) column + 1, (int) row + 1};
+    }
+
     public int width() { return width; }
     public int depth() { return colors.depth; }
     public int height() { return height; }
@@ -77,8 +110,23 @@ public final class TextScreen implements Component.PowerConsumer {
     /** Rendering needs power as well as the guest-controlled switch. */
     public synchronized boolean isOn() { return on && powered; }
 
+    private synchronized Object[] aspectRatio() {
+        return new Object[]{layout.width(), layout.height()};
+    }
+
+    /** Hidden panels lose their old contents, but keep their mode and power switch. */
+    public synchronized void layout(ScreenLayout tile) {
+        layout = tile.origin() ? tile : ScreenLayout.SINGLE;
+        dirty = true;
+        if (!tile.origin()) {
+            foreground = 0xffffff;
+            background = 0;
+            fill(clip(1, 1, width, height), ' ');
+        }
+    }
+
     private double fullyLitCost() {
-        return 0.05 * INTERVAL_TICKS * maxWidth * maxHeight / BASIC_CELLS;
+        return 0.05 * INTERVAL_TICKS * maxWidth * maxHeight / BASIC_CELLS * layout.width() * layout.height();
     }
 
     @Override
@@ -98,6 +146,10 @@ public final class TextScreen implements Component.PowerConsumer {
             dirty = false;
         }
         powered = energyPerInterval == 0 || caller.consumeEnergy(energyPerInterval);
+    }
+
+    public synchronized void togglePower(CallContext caller) {
+        power(caller, !on);
     }
 
     private synchronized boolean power(CallContext caller, boolean value) {
@@ -273,6 +325,11 @@ public final class TextScreen implements Component.PowerConsumer {
     }
 
     public synchronized void write(java.io.DataOutputStream out) throws java.io.IOException {
+        if (precise || inverted) {
+            out.writeInt(-2);
+            out.writeBoolean(precise);
+            out.writeBoolean(inverted);
+        }
         // Older images start with a positive width and always show the whole screen.
         if (viewportWidth != width || viewportHeight != height) {
             out.writeInt(-1);
@@ -301,6 +358,9 @@ public final class TextScreen implements Component.PowerConsumer {
 
     public synchronized void read(java.io.DataInputStream in) throws java.io.IOException {
         int w = in.readInt();
+        precise = w == -2 && in.readBoolean();
+        inverted = w == -2 && in.readBoolean();
+        if (w == -2) w = in.readInt();
         if (w == -1) {
             int vw = in.readInt();
             int vh = in.readInt();

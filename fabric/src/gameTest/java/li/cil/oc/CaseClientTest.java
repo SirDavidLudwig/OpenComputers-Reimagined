@@ -95,7 +95,7 @@ public class CaseClientTest implements FabricClientGameTest {
             context.getInput().typeChars("clear");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu
-                    && menu.screen.display.line(1).strip().equals("lua>"));
+                    && menu.screen.currentDisplay().line(1).strip().equals("lua>"));
             context.getInput().typeChars("exit()");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             awaitPrompt(context, "/home #");
@@ -104,8 +104,8 @@ public class CaseClientTest implements FabricClientGameTest {
             awaitPrompt(context, "lua>");
             context.getInput().typeChars("local g=component.gpu; g.setBackground(0x00ff00); g.fill(1,15,80,5,' ')");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
-            context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.screen.display != null
-                    && menu.screen.display.cell(40, 16).background() != 0);
+            context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.screen.currentDisplay() != null
+                    && menu.screen.currentDisplay().cell(40, 16).background() != 0);
             sounds.remove("hdd_access");
             context.getInput().typeChars("for i=1,20 do component.drive.readSector(1); os.sleep(0.1) end");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
@@ -132,7 +132,53 @@ public class CaseClientTest implements FabricClientGameTest {
             if (lamps < 3) throw new AssertionError("Missing full-bright power and disk lights");
             context.getInput().lookAt(context.computeOnClient(mc -> mc.player.blockPosition().east(2).above()));
             context.waitTicks(5);
-            checkDisplay(screenshot(context, "world-display"));
+            var single = screenshot(context, "world-display");
+            checkDisplay(single);
+            var origin = context.computeOnClient(mc -> mc.player.blockPosition().east(2).above());
+            var neighbor = origin.south();
+            world.getServer().runOnServer(server -> {
+                var level = connection.getServerLevel();
+                level.setBlockAndUpdate(neighbor, level.getBlockState(origin));
+            });
+            context.waitTicks(10);
+            // The vanilla outline on the targeted block crosses the image.
+            context.getInput().pressKey(InputConstants.KEY_F1);
+            context.waitTicks(3);
+            var wall = screenshot(context, "joined-display");
+            context.runOnClient(mc -> {
+                var renderer = new ScreenRenderer();
+                var state = renderer.createRenderState();
+                var screen = (ScreenEntity) mc.level.getBlockEntity(origin);
+                var center = net.minecraft.world.phys.Vec3.atCenterOf(origin);
+                renderer.extractRenderState(screen, state, 0, center.relative(Direction.WEST, 22), null);
+                if (state.display != null) throw new AssertionError("Rendering distant text");
+                renderer.extractRenderState(screen, state, 0, center.relative(Direction.EAST, 2), null);
+                if (state.display != null) throw new AssertionError("Rendering behind the wall");
+            });
+            context.getInput().pressKey(InputConstants.KEY_F1);
+            if (greenRun(wall) < greenRun(single) * 1.45)
+                throw new AssertionError("GPU fill did not cross the panel seam");
+            int edge = wall.getRGB(wall.getWidth() / 2, wall.getHeight() * 29 / 100);
+            if ((edge >> 16 & 255) < 5 || (edge >> 8 & 255) < 5)
+                throw new AssertionError("Unlit bezel " + Integer.toHexString(edge));
+            world.getServer().runOnServer(server -> ScreenBlock.open(connection.getServerLevel(), neighbor,
+                    connection.getServerPlayer()));
+            context.waitFor(mc -> mc.gui.screen() instanceof TerminalScreen);
+            context.waitTicks(3);
+            var joined = screenshot(context, "joined-terminal");
+            if (greenRun(joined) < joined.getWidth() / 4)
+                throw new AssertionError("Opening the second panel lost the origin frame");
+            awaitPrompt(context, "lua>");
+            context.getInput().typeChars("wallkey");
+            awaitText(context, "wallkey");
+            for (int i = 0; i < 7; i++) context.getInput().pressKey(InputConstants.KEY_BACKSPACE);
+            awaitPrompt(context, "lua>");
+            context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+            context.waitFor(mc -> mc.gui.screen() == null);
+            world.getServer().runOnServer(server -> connection.getServerLevel().removeBlock(neighbor, false));
+            context.waitTicks(5);
+            if (Math.abs(greenRun(screenshot(context, "split-display")) - greenRun(single)) > 4)
+                throw new AssertionError("Removing a panel left an oversized frame");
             checkFlatDisplay(context, world, Direction.UP, Direction.SOUTH);
             checkFlatDisplay(context, world, Direction.DOWN, Direction.EAST);
             use(context, world, 2);
@@ -141,7 +187,7 @@ public class CaseClientTest implements FabricClientGameTest {
             awaitPrompt(context, "lua>");
             context.getInput().typeChars("component.screen.turnOff()");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
-            context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.screen.display == null);
+            context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.screen.currentDisplay() == null);
             var image = screenshot(context, "blank-screen");
             if ((image.getRGB(image.getWidth() / 2, image.getHeight() / 2) & 0xffffff) != 0)
                 throw new AssertionError("Switching off the monitor must leave a black screen");
@@ -186,7 +232,7 @@ public class CaseClientTest implements FabricClientGameTest {
             awaitText(context, "Unrecoverable Error");
             awaitText(context, "No RAM is installed in the computer.");
             context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu &&
-                    menu.screen.display.cell(1, 1).background() == 0x0000ff);
+                    menu.screen.currentDisplay().cell(1, 1).background() == 0x0000ff);
             context.takeScreenshot("ram-removed");
         }
     }
@@ -209,6 +255,20 @@ public class CaseClientTest implements FabricClientGameTest {
         context.getInput().lookAt(pos);
         context.waitTicks(5);
         checkDisplay(screenshot(context, "world-display-" + pitch.getName()));
+    }
+
+    private static int greenRun(BufferedImage image) {
+        int longest = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            int run = 0;
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                if ((rgb >> 8 & 255) > 150 && (rgb >> 16 & 255) < 90 && (rgb & 255) < 90)
+                    longest = Math.max(longest, ++run);
+                else run = 0;
+            }
+        }
+        return longest;
     }
 
     private static void checkDisplay(BufferedImage panel) {
@@ -319,8 +379,8 @@ public class CaseClientTest implements FabricClientGameTest {
 
     private static void awaitPrompt(ClientGameTestContext context, String prompt) {
         context.waitFor(mc -> {
-            if (!(mc.player.containerMenu instanceof TerminalMenu menu) || menu.screen.display == null) return false;
-            var display = menu.screen.display;
+            if (!(mc.player.containerMenu instanceof TerminalMenu menu) || menu.screen.currentDisplay() == null) return false;
+            var display = menu.screen.currentDisplay();
             for (int row = display.viewportHeight(); row > 0; row--) {
                 String line = display.line(row).strip();
                 if (!line.isEmpty()) return line.equals(prompt);
@@ -331,10 +391,10 @@ public class CaseClientTest implements FabricClientGameTest {
 
     private static void awaitText(ClientGameTestContext context, String expected) {
         context.waitFor(mc -> {
-            if (!(mc.player.containerMenu instanceof TerminalMenu menu) || menu.screen.display == null) return false;
+            if (!(mc.player.containerMenu instanceof TerminalMenu menu) || menu.screen.currentDisplay() == null) return false;
             var lines = new StringBuilder();
-            for (int i = 1; i <= menu.screen.display.viewportHeight(); i++)
-                lines.append(menu.screen.display.line(i).stripTrailing()).append('\n');
+            for (int i = 1; i <= menu.screen.currentDisplay().viewportHeight(); i++)
+                lines.append(menu.screen.currentDisplay().line(i).stripTrailing()).append('\n');
             return lines.toString().contains(expected);
         }, 600);
     }
