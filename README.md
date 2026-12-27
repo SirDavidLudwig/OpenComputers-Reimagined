@@ -44,7 +44,7 @@ Right-click a placed cable with dye to change its color. Survival uses one dye w
 
 **Light gray is universal.** The standard Network Cable connects to every color. Other colors connect directly only to matching cables. A light gray cable or a shared device can join two colors into one network. Keep private networks physically separate.
 
-A keyboard serves every screen touching one of its connection faces. For example, put a keyboard on top of one screen and place another screen immediately to its left. Both screens can use that keyboard. A cable alone does not attach a keyboard to a screen. Each screen lists its attached keyboards through `screen.getKeyboards()` and sends input through all of them.
+A keyboard serves every screen touching one of its connection faces. For example, put a keyboard on top of one screen and place another screen immediately to its left. Both screens can use that keyboard. A keyboard connects only to adjacent screens. Cables and cases cannot connect to a keyboard directly. Each screen lists its attached keyboards through `screen.getKeyboards()` and sends input through all of them.
 
 All computers on a connected network can use its screens and receive raw keyboard events. OpenOS filters terminal input by keyboard address. **Keep private terminals on separate networks.** Cards and drives inside a case are private. Install a wired network card in each case for modem messages. Screens and keyboards work without a card.
 

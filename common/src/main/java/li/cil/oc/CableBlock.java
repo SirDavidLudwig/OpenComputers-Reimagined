@@ -62,17 +62,19 @@ public final class CableBlock extends PipeBlock {
     static boolean connects(BlockState state, Direction side, BlockState other) {
         if (state.getBlock() instanceof CableBlock a && other.getBlock() instanceof CableBlock b)
             return a.color == b.color || a.color == DyeColor.LIGHT_GRAY || b.color == DyeColor.LIGHT_GRAY;
-        return port(state, side, other.getBlock() instanceof KeyboardBlock)
-                && port(other, side.getOpposite(), state.getBlock() instanceof KeyboardBlock);
+        if (state.getBlock() instanceof KeyboardBlock)
+            return other.getBlock() instanceof ScreenBlock && KeyboardBlock.port(state, side);
+        if (other.getBlock() instanceof KeyboardBlock)
+            return state.getBlock() instanceof ScreenBlock && KeyboardBlock.port(other, side.getOpposite());
+        return port(state, side) && port(other, side.getOpposite());
     }
 
-    static boolean port(BlockState state, Direction side, boolean keyboard) {
+    static boolean port(BlockState state, Direction side) {
         return switch (state.getBlock()) {
             case CableBlock ignored -> true;
             case DiskDriveBlock ignored -> true;
             case ComputerCaseBlock ignored -> side != state.getValue(FACING);
-            case ScreenBlock ignored -> side != ScreenBlock.front(state) || keyboard;
-            case KeyboardBlock ignored -> KeyboardBlock.port(state, side);
+            case ScreenBlock ignored -> side != ScreenBlock.front(state);
             default -> false;
         };
     }

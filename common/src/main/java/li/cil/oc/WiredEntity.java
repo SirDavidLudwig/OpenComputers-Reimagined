@@ -149,7 +149,7 @@ class WiredEntity extends BlockEntity {
             var other = grid.blocks.get(pos);
             if (other == null) {
                 var cable = grid.cables.port(pos);
-                if (cable != null) routes.merge(cable, active && CableBlock.port(getBlockState(), side, false), Boolean::logicalOr);
+                if (cable != null) routes.merge(cable, active && CableBlock.port(getBlockState(), side), Boolean::logicalOr);
                 continue;
             }
             if (other.port == null) continue;

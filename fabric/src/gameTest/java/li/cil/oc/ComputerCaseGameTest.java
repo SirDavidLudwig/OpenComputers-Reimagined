@@ -1172,6 +1172,27 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void keyboardOnlyJoinsThroughAScreen(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        keyboard(test, POS.above());
+        pc.grid.flush();
+        var key = test.getBlockEntity(POS.above(), WiredEntity.class);
+        test.assertFalse(pc.port.canReach(key.port.address()), "Keyboard connected directly to case");
+        cable(test, POS.above().east());
+        pc.grid.flush();
+        var wire = test.absolutePos(POS.above().east());
+        test.assertFalse(pc.grid.cables.port(wire).canReach(key.port.address()), "Cable connected to standalone keyboard");
+        var display = ((TerminalMenu) terminal(test, POS.above().west(), near(test), 2)).screen;
+        pc.grid.flush();
+        test.assertTrue(display.hasKeyboard() && display.port.canReach(key.port.address()), "Missing adjacent keyboard");
+        test.assertFalse(pc.port.canReach(key.port.address()), "Keyboard bridged the case and screen");
+        test.destroyBlock(POS.above().west());
+        pc.grid.flush();
+        test.assertFalse(pc.port.canReach(key.port.address()), "Detached keyboard remained connected");
+        test.succeed();
+    }
+
+    @GameTest
     public void sharedKeyboardNeedsADirectConnection(GameTestHelper test) throws Exception {
         var player = near(test);
         var key = POS.east().above();
@@ -1201,6 +1222,11 @@ public class ComputerCaseGameTest {
                 test.assertTrue(input.equals(java.util.List.of("key_down:" + keyboard, "key_up:" + keyboard)),
                         "Unexpected keyboard events: " + input);
             }
+            test.assertFalse(observer.components().containsKey(remote.screen.address()), "Cable joined through keyboard");
+            test.assertBlockProperty(key.west(), PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.EAST), false);
+            // Give the remote terminal a real path to the network via the base screen.
+            cable(test, key.west().below());
+            base.screen.grid.flush();
             for (var menu : java.util.List.of(rear, remote)) {
                 var keys = observer.invoke(menu.screen.address(), "getKeyboards")[0];
                 test.assertTrue(keys.equals(java.util.List.of()) && !menu.screen.hasKeyboard(), "Indirect keyboard attached");
