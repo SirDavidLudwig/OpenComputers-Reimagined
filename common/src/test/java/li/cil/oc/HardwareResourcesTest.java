@@ -10,6 +10,24 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HardwareResourcesTest {
+    @Test void allCableColorsHaveModelsDropsAndNames() throws Exception {
+        String assets = "/assets/opencomputers/";
+        var names = JsonParser.parseReader(new InputStreamReader(getClass().getResourceAsStream(
+                assets + "lang/en_us.json"), StandardCharsets.UTF_8)).getAsJsonObject();
+        assertTrue(names.has("tag.item.opencomputers.cables"));
+        for (var color : "white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black".split(" ")) {
+            var id = color.equals("light_gray") ? "cable" : color + "_cable";
+            assertTrue(names.has("block.opencomputers." + id), id);
+            assertNotNull(getClass().getResource(assets + "blockstates/" + id + ".json"), id);
+            assertNotNull(getClass().getResource(assets + "items/" + id + ".json"), id);
+            var loot = getClass().getResourceAsStream("/data/opencomputers/loot_table/blocks/" + id + ".json");
+            assertNotNull(loot, id);
+            try (loot) {
+                assertTrue(new String(loot.readAllBytes(), StandardCharsets.UTF_8).contains("opencomputers:" + id));
+            }
+        }
+    }
+
     @Test void everyPartHasAnIconNameAndSurvivalRecipeExceptCreativeHardware() throws Exception {
         String assets = "/assets/opencomputers/";
         var names = JsonParser.parseReader(new InputStreamReader(getClass().getResourceAsStream(

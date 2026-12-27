@@ -27,6 +27,7 @@ import static li.cil.oc.core.network.Visibility.*;
 /** Translates loaded block faces to core links. Never load a chunk to find a neighbor. */
 class WiredEntity extends BlockEntity {
     static final class Grid {
+        final CableNetwork cables = new CableNetwork();
         final ComponentNetwork network = new ComponentNetwork();
         final Map<BlockPos, WiredEntity> blocks = new HashMap<>();
         final Map<UUID, DiskDriveEntity> drives = new HashMap<>();
@@ -50,7 +51,7 @@ class WiredEntity extends BlockEntity {
         }
 
         void flush() {
-            if (pending.isEmpty()) return;
+            if (pending.isEmpty() && !cables.pending()) return;
             var changes = new LinkedHashSet<>(pending);
             pending.clear();
             network.batch(() -> {
@@ -58,6 +59,7 @@ class WiredEntity extends BlockEntity {
                 for (var block : changes) {
                     if (blocks.get(block.worldPosition) != block) block.removePort();
                 }
+                cables.rebuild(this);
                 var affected = new LinkedHashSet<ScreenEntity>();
                 for (var block : changes) {
                     if (blocks.get(block.worldPosition) == block) {
@@ -140,17 +142,29 @@ class WiredEntity extends BlockEntity {
     }
 
     void link() {
+        // One cable group may touch both a permitted face and the front of this device.
+        var routes = new HashMap<Node, Boolean>();
         for (var side : Direction.values()) {
-            var other = grid.blocks.get(worldPosition.relative(side));
-            if (other == null || other.port == null) continue;
+            var pos = worldPosition.relative(side);
+            var other = grid.blocks.get(pos);
+            if (other == null) {
+                var cable = grid.cables.port(pos);
+                if (cable != null) routes.merge(cable, active && CableBlock.port(getBlockState(), side, false), Boolean::logicalOr);
+                continue;
+            }
+            if (other.port == null) continue;
             if (active && other.active && CableBlock.connects(getBlockState(), side, other.getBlockState())) port.connect(other.port);
             else port.disconnect(other.port);
         }
+        routes.forEach((node, connected) -> {
+            if (connected) port.connect(node);
+            else port.disconnect(node);
+        });
     }
 
     @Override public void setBlockState(BlockState state) {
         super.setBlockState(state);
-        if (grid == null || state.getBlock() instanceof CableBlock) return;
+        if (grid == null) return;
         if (this instanceof ScreenEntity || state.getBlock() instanceof KeyboardBlock) grid.pending.add(this);
         else if (port != null) link();
     }

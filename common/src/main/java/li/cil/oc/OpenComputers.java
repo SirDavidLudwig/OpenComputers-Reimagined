@@ -2,6 +2,7 @@ package li.cil.oc;
 
 import dev.architectury.attachment.AttachmentRegistry;
 import dev.architectury.attachment.AttachmentType;
+import dev.architectury.event.events.common.ChunkEvent;
 import dev.architectury.event.events.common.LifecycleEvent;
 import dev.architectury.event.events.common.TickEvent;
 import dev.architectury.extensions.injected.InjectedAttachmentHolderExtension;
@@ -24,6 +25,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Rarity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ColorCollection;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -111,10 +113,13 @@ public final class OpenComputers {
             () -> MenuRegistry.ofExtended((id, inventory, pos) -> new DiskDriveMenu(id, inventory, null),
                     BlockPos.STREAM_CODEC));
 
-    private static final RegistrySupplier<CableBlock> CABLE = BLOCKS.register("cable", () -> new CableBlock(wire("cable")));
+    public static final ColorCollection<RegistrySupplier<CableBlock>> CABLES = ColorCollection.VALUES.map(color -> {
+        String name = color == DyeColor.LIGHT_GRAY ? "cable" : color.getName() + "_cable";
+        return BLOCKS.register(name, () -> new CableBlock(wire(name), color));
+    });
     private static final RegistrySupplier<KeyboardBlock> KEYBOARD = BLOCKS.register("keyboard", () -> new KeyboardBlock(wire("keyboard")));
     static final RegistrySupplier<BlockEntityType<WiredEntity>> WIRE_ENTITY = ENTITIES.register("wire",
-            () -> new BlockEntityType<>(WiredEntity::new, Set.of(CABLE.get(), KEYBOARD.get())));
+            () -> new BlockEntityType<>(WiredEntity::new, Set.of(KEYBOARD.get())));
 
     private static BlockBehaviour.Properties wire(String name) {
         return BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK,
@@ -123,7 +128,7 @@ public final class OpenComputers {
 
     private static void registerHardware() {
         blockItem(DRIVE);
-        blockItem(CABLE);
+        CABLES.forEach(OpenComputers::blockItem);
         blockItem(KEYBOARD);
         for (int i = 1; i <= 3; i++) {
             part("cpu_" + i, HardwareItem.Type.CPU, i);
@@ -183,6 +188,12 @@ public final class OpenComputers {
     }
 
     public static void init() {
+        ChunkEvent.LOAD.register((chunk, level, fresh) -> {
+            if (!level.isClientSide()) CableNetwork.get(level).load(chunk);
+        });
+        ChunkEvent.UNLOAD.register((chunk, level) -> {
+            if (!level.isClientSide()) CableNetwork.get(level).unload(chunk.getPos());
+        });
         TickEvent.SERVER_LEVEL_POST.register(level ->
                 WIRING.getOrCreate((InjectedAttachmentHolderExtension) level).update(level::isLoaded));
         LifecycleEvent.SERVER_LEVEL_UNLOAD.register(level -> {

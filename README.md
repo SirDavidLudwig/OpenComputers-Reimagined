@@ -40,6 +40,10 @@ On Tier 2 and 3, use the glass with an empty hand to send a `touch` event. With 
 
 Place cases and screens against one another or join them with **Network Cable**. Use the sides, top, bottom or back. Keep the front clear for access and keyboard input. Craft four cables by placing redstone dust in the center with an iron nugget above, below, left and right. Branches and loops work. A second path keeps a device connected if the first path breaks.
 
+Right-click a placed cable with dye to change its color. Survival uses one dye when the color changes. Mining a cable returns its current color. All 16 colors work in the network card recipe.
+
+**Light gray is universal.** The standard Network Cable connects to every color. Other colors connect directly only to matching cables. A light gray cable or a shared device can join two colors into one network. Keep private networks physically separate.
+
 A keyboard serves every screen touching one of its connection faces. For example, put a keyboard on top of one screen and place another screen immediately to its left. Both screens can use that keyboard. A cable alone does not attach a keyboard to a screen. Each screen lists its attached keyboards through `screen.getKeyboards()` and sends input through all of them.
 
 All computers on a connected network can use its screens and receive raw keyboard events. OpenOS filters terminal input by keyboard address. **Keep private terminals on separate networks.** Cards and drives inside a case are private. Install a wired network card in each case for modem messages. Screens and keyboards work without a card.
@@ -420,6 +424,8 @@ cable.remove();
 - Component visibility can be narrower than node reachability. Use `setVisibility` to change it. A computer always sees a component attached to its own node. For example, a modem can use network reachability with neighbor-only visibility.
 - `components()` returns a snapshot. `type(address)` and `invoke(address, ...)` check the live view. Computers receive `component_added` and `component_removed` with the address string and guest name when their view changes. Redundant cable paths produce no duplicate signals.
 - The graph updates all affected views before delivering signals. A receiver can change the graph during delivery. New notifications wait behind pending ones. If a receiver throws a runtime exception, the graph finishes delivery before rethrowing it. The edit remains committed.
+
+Minecraft cables are ordinary blocks. The server groups connected cables inside each loaded chunk into a single hidden node per group. It links the groups across available chunk boundaries and publishes pending changes together before computers run. Cable routes are rebuilt from block states on load. Existing `opencomputers:cable` blocks and items remain universal, and old cable block entity data is discarded while keyboard addresses are retained.
 
 ## Wired modems
 

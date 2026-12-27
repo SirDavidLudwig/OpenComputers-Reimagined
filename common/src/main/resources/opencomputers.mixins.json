@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "li.cil.oc.mixin",
+  "mixins": ["CableEditMixin", "CableStatusMixin", "LegacyCableMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

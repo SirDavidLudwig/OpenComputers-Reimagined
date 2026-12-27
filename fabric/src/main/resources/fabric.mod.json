@@ -6,7 +6,9 @@
   "description": "A multiplatform rewrite of OpenComputers.",
   "license": "MIT",
   "environment": "*",
+  "mixins": ["opencomputers.mixins.json"],
   "entrypoints": {
+    "client": ["li.cil.oc.fabric.CableColors"],
     "main": ["li.cil.oc.fabric.OpenComputersFabric"]
   },
   "depends": {

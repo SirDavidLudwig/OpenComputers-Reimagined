@@ -735,10 +735,10 @@ public class ComputerCaseGameTest {
                     var screen = (ScreenEntity) level.getBlockEntity(pos);
                     screen.grid.flush();
                     for (var side : Direction.values()) {
-                        var cable = (WiredEntity) level.getBlockEntity(pos.relative(side));
+                        var cable = pos.relative(side);
                         var arm = PipeBlock.PROPERTY_BY_DIRECTION.get(side.getOpposite());
-                        test.assertTrue(cable.getBlockState().getValue(arm) == (side != front)
-                                && cable.port.canReach(screen.address()) == (side != front), "Bad cable on " + side + ": " + state);
+                        test.assertTrue(level.getBlockState(cable).getValue(arm) == (side != front)
+                                && screen.grid.cables.port(cable).canReach(screen.address()) == (side != front), "Bad cable on " + side + ": " + state);
                         var face = switch (side) {
                             case UP -> AttachFace.FLOOR;
                             case DOWN -> AttachFace.CEILING;
@@ -838,6 +838,195 @@ public class ComputerCaseGameTest {
 
     private static void cable(GameTestHelper test, BlockPos pos) {
         test.setBlock(pos, BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:cable")));
+    }
+
+    @GameTest
+    public void cablesArePassiveBlocks(GameTestHelper test) {
+        cable(test, POS);
+        var pos = test.absolutePos(POS);
+        test.assertFalse(test.getLevel().getBlockState(pos).hasBlockEntity(), "Cable still creates a block entity");
+        test.assertTrue(test.getLevel().getBlockEntity(pos) == null, "Cable left a block entity");
+        var legacy = new net.minecraft.nbt.CompoundTag();
+        legacy.putString("id", "opencomputers:wire");
+        test.assertTrue(BlockEntity.loadStatic(pos, test.getLevel().getBlockState(pos), legacy,
+                test.getLevel().registryAccess()) == null, "Legacy cable resurrected a wire entity");
+        test.succeed();
+    }
+
+    @GameTest
+    public void cableDyesRespectPlayerAbilities(GameTestHelper test) {
+        cable(test, POS);
+        var player = near(test);
+        player.getAbilities().mayBuild = false;
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DYE.red()));
+        test.useBlock(POS, player);
+        test.assertBlockPresent(OpenComputers.CABLES.lightGray().get(), POS);
+        test.assertTrue(player.getMainHandItem().getCount() == 1, "Denied dye consumed");
+        player.getAbilities().mayBuild = true;
+        player.getAbilities().instabuild = true;
+        for (var color : net.minecraft.world.item.DyeColor.values()) {
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DYE.pick(color)));
+            test.useBlock(POS, player);
+            test.assertBlockPresent(OpenComputers.CABLES.pick(color).get(), POS);
+            test.assertTrue(player.getMainHandItem().getCount() == 1, "Creative dye consumed");
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void coloredCableRouting(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var player = near(test);
+        var screen = ((TerminalMenu) terminal(test, POS.east(3), player, 2)).screen;
+        var left = POS.east();
+        var right = POS.east(2);
+        cable(test, left);
+        cable(test, right);
+        var grid = pc.grid;
+        var events = new java.util.ArrayList<String>();
+        var observer = grid.network.addComputer(UUID.randomUUID(), (event, args) -> events.add(event));
+        try {
+            grid.flush();
+            observer.connect(pc.port);
+            test.assertTrue(observer.components().containsKey(screen.address()), "Missing initial path");
+            events.clear();
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DYE.red(), 2));
+            test.useBlock(left, player);
+            test.assertTrue(player.getMainHandItem().getCount() == 1, "Dye must recolor one cable");
+            test.useBlock(left, player);
+            test.assertTrue(player.getMainHandItem().getCount() == 1, "Identical dye consumed");
+            grid.flush();
+            test.assertTrue(events.isEmpty() && observer.components().containsKey(screen.address()), "Universal cable interrupted route");
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DYE.blue()));
+            test.useBlock(right, player);
+            grid.flush();
+            test.assertTrue(events.equals(java.util.List.of("component_removed")) && observer.components().isEmpty(), "Color isolation failed");
+            test.assertBlockProperty(left, PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.EAST), false);
+            test.assertBlockProperty(right, PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.WEST), false);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DYE.red()));
+            test.useBlock(right, player);
+            grid.flush();
+            test.assertTrue(events.equals(java.util.List.of("component_removed", "component_added")), "Recolor did not reconnect");
+            test.assertBlockProperty(left, PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.EAST), true);
+            test.assertBlockProperty(right, PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.WEST), true);
+            test.getLevel().destroyBlock(test.absolutePos(right), true);
+            test.assertItemEntityCountIs(item("red_cable").getItem(), right, 2, 1);
+        } finally {
+            observer.remove();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void cableChunkBoundaries(GameTestHelper test) {
+        var level = test.getLevel();
+        var base = test.absolutePos(POS);
+        var start = new BlockPos(base.getX() | 15, base.getY() + 65, base.getZ() & ~15);
+        var middle = level.getChunkAt(start.east());
+        var cables = CableNetwork.get(level);
+        var red = OpenComputers.CABLES.red().get().defaultBlockState();
+        var blue = OpenComputers.CABLES.blue().get().defaultBlockState();
+        var far = start.east(17);
+        var fill = BlockPos.betweenClosed(start.east(), start.east(16).south(15).above(3));
+        try {
+            level.setBlockAndUpdate(start, red);
+            level.setBlockAndUpdate(far, red);
+            for (var pos : fill) level.setBlock(pos, red, 2);
+            level.setBlockAndUpdate(far.east(), BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:disk_drive")).defaultBlockState());
+            var endpoint = (DiskDriveEntity) level.getBlockEntity(far.east());
+            var grid = endpoint.grid;
+            grid.flush();
+            var first = cables.port(start);
+            var last = cables.port(far);
+            var address = endpoint.port.address();
+            var group = cables.port(start.east());
+            test.assertTrue(first != group && group != last && first.canReach(address), "Missing chunk boundary link");
+            for (var pos : fill) test.assertTrue(cables.port(pos) == group && level.getBlockEntity(pos) == null,
+                    "Expected a single node for all 1024 cables");
+            grid.flush();
+            test.assertTrue(cables.port(start.east()) == group, "Idle grid rebuilt cables");
+            cables.available(middle.getPos(), false);
+            grid.flush();
+            test.assertTrue(cables.port(start.east()) == null && !first.canReach(address), "Unavailable chunk carried traffic");
+            cables.available(middle.getPos(), true);
+            grid.flush();
+            test.assertTrue(first.canReach(address), "Reactivated chunk did not reconnect");
+            level.setBlock(start.east(), blue, 2);
+            grid.flush();
+            test.assertTrue(!first.canReach(address) && cables.port(far) == last, "Different colors linked across chunks");
+            level.setBlock(start.east(), OpenComputers.CABLES.lightGray().get().defaultBlockState(), 2);
+            grid.flush();
+            test.assertTrue(first.canReach(address), "Universal cable did not bridge colors");
+            cables.unload(middle.getPos());
+            grid.flush();
+            test.assertFalse(first.canReach(address), "Unloaded chunk still conducts");
+            cables.load(middle);
+            grid.flush();
+            test.assertTrue(first.canReach(address) && cables.port(start) == first, "Reload missed existing endpoints");
+        } finally {
+            level.removeBlock(far.east(), false);
+            for (var pos : fill) level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+            level.removeBlock(start, false);
+            level.removeBlock(far, false);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void removedCableCannotPublishANewDevice(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        cable(test, POS.east());
+        pc.grid.flush();
+        var events = new java.util.ArrayList<String>();
+        var observer = pc.grid.network.addComputer(UUID.randomUUID(), (name, args) -> events.add(name));
+        try {
+            observer.connect(pc.port);
+            test.destroyBlock(POS.east());
+            driveMenu(test, POS.east(2), near(test));
+            pc.grid.flush();
+            test.assertTrue(events.isEmpty() && observer.components().isEmpty(), "Removed cable announced drive " + events);
+        } finally {
+            observer.remove();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void replaceAdjacentCablesInOneTick(GameTestHelper test) {
+        cable(test, POS);
+        cable(test, POS.east());
+        var level = test.getLevel();
+        var pos = test.absolutePos(POS);
+        var grid = OpenComputers.WIRING.getOrCreate(
+                (dev.architectury.extensions.injected.InjectedAttachmentHolderExtension) level);
+        grid.flush();
+        var player = near(test);
+        driveMenu(test, POS, player);
+        driveMenu(test, POS.east(), player);
+        var first = (DiskDriveEntity) level.getBlockEntity(pos);
+        var second = (DiskDriveEntity) level.getBlockEntity(pos.east());
+        grid.flush();
+        test.assertTrue(first.port.canReach(second.port.address()), "Stale cable hid adjacent replacement devices");
+        test.succeed();
+    }
+
+    @GameTest
+    public void silentCableEdits(GameTestHelper test) {
+        var pc = place(test, POS, "computer_case_3");
+        var screen = ((TerminalMenu) terminal(test, POS.east(2), near(test), 2)).screen;
+        var middle = test.absolutePos(POS.east());
+        var level = test.getLevel();
+        cable(test, POS.east());
+        pc.grid.flush();
+        test.assertTrue(pc.port.canReach(screen.address()), "Cable disconnected");
+        var cable = level.getBlockState(middle);
+        level.setBlock(middle, Blocks.AIR.defaultBlockState(), 2);
+        pc.grid.flush();
+        test.assertFalse(pc.port.canReach(screen.address()), "Silent block update left a ghost route");
+        level.setBlock(middle, cable, net.minecraft.world.level.block.Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        pc.grid.flush();
+        test.assertTrue(pc.port.canReach(screen.address()), "Missed silent insertion");
+        test.succeed();
     }
 
     @GameTest
@@ -1233,12 +1422,11 @@ public class ComputerCaseGameTest {
 
         // Unload only the intervening cable, retaining its block state and both endpoints.
         var middle = pos.east();
-        var wire = level.getBlockEntity(middle);
-        var image = wire.saveWithFullMetadata(registries);
-        level.removeBlockEntity(middle);
+        var chunk = level.getChunkAt(middle);
+        resumed.grid.cables.unload(chunk.getPos());
         step(resumed);
         test.assertTrue(resumed.screen() == null && !terminal.clickMenuButton(player, 321), "Unloaded wire carried input");
-        level.setBlockEntity(BlockEntity.loadStatic(middle, level.getBlockState(middle), image, registries));
+        resumed.grid.cables.load(chunk);
         step(resumed);
         test.assertTrue(text(resumed).contains("suspended"), "Loaded wire lost the screen");
 
@@ -1246,14 +1434,14 @@ public class ComputerCaseGameTest {
         for (int i = 0; i < 80; i++) step(resumed);
         saved = resumed.saveWithFullMetadata(registries);
         level.removeBlockEntity(pos);
-        level.removeBlockEntity(middle);
+        resumed.grid.cables.unload(chunk.getPos());
         resumed = (ComputerCaseEntity) BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, registries);
         level.setBlockEntity(resumed);
         step(resumed);
         test.assertTrue(resumed.screen() == null, "Unloaded wire still visible");
         // An autosave while the wire is missing must preserve the GPU's binding too.
         resumed = reload(test, resumed);
-        level.setBlockEntity(BlockEntity.loadStatic(middle, level.getBlockState(middle), image, registries));
+        resumed.grid.cables.load(chunk);
         for (int i = 0; i < 15; i++) step(resumed);
         command(terminal, player, "echo late");
         await(test, resumed, "\nlate\n", 150);

@@ -7,7 +7,7 @@
   "key": {
     "C": "opencomputers:microchip_1",
     "B": "opencomputers:card_base",
-    "c": "opencomputers:cable"
+    "c": "#opencomputers:cables"
   },
   "result": {
     "id": "opencomputers:network_card"

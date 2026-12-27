@@ -22,7 +22,7 @@
     "opencomputers:computer_case_2",
     "opencomputers:computer_case_3",
     "opencomputers:computer_case_creative",
-    "opencomputers:cable",
+    "#opencomputers:cables",
     "opencomputers:keyboard",
     "opencomputers:screen_1",
     "opencomputers:screen_2",

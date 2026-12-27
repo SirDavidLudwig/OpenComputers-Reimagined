@@ -20,6 +20,16 @@ public class CaseClientTest implements FabricClientGameTest {
         try (var world = context.worldBuilder().create()) {
             var connection = world.getConnection();
             connection.waitForChunksDownload();
+            context.runOnClient(mc -> {
+                var colors = new java.util.HashSet<Integer>();
+                OpenComputers.CABLES.forEach(cable -> {
+                    var state = cable.get().defaultBlockState();
+                    var tint = mc.getBlockColors().getTintSource(state, 0);
+                    if (tint == null || !colors.add(tint.color(state)) || state.hasBlockEntity())
+                        throw new AssertionError("Bad cable tint or entity " + state);
+                });
+                if (colors.size() != 16) throw new AssertionError("Missing cable colors");
+            });
             var sounds = new java.util.concurrent.ConcurrentHashMap<String, net.minecraft.client.resources.sounds.SoundInstance>();
             net.minecraft.client.sounds.SoundEventListener listener = (sound, event, range, relative) -> {
                 if (sound.getIdentifier().getNamespace().equals("opencomputers"))

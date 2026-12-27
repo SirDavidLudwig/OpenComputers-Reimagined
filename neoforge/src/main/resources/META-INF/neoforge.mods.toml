@@ -2,6 +2,9 @@ modLoader = "javafml"
 loaderVersion = "[1,)"
 license = "MIT"
 
+[[mixins]]
+config = "opencomputers.mixins.json"
+
 [[mods]]
 modId = "opencomputers"
 version = "${version}"
