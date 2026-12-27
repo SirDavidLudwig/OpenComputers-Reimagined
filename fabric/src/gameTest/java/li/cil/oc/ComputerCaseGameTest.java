@@ -1,5 +1,6 @@
 package li.cil.oc;
 
+import li.cil.oc.CableBlock.Connection;
 import li.cil.oc.config.OCConfig;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.device.DisplayTier;
@@ -29,7 +30,6 @@ import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.TagValueInput;
@@ -736,8 +736,8 @@ public class ComputerCaseGameTest {
                     screen.grid.flush();
                     for (var side : Direction.values()) {
                         var cable = pos.relative(side);
-                        var arm = PipeBlock.PROPERTY_BY_DIRECTION.get(side.getOpposite());
-                        test.assertTrue(level.getBlockState(cable).getValue(arm) == (side != front)
+                        var arm = CableBlock.SIDES.get(side.getOpposite());
+                        test.assertTrue(level.getBlockState(cable).getValue(arm) == (side != front ? Connection.DEVICE : Connection.NONE)
                                 && screen.grid.cables.port(cable).canReach(screen.address()) == (side != front), "Bad cable on " + side + ": " + state);
                         var face = switch (side) {
                             case UP -> AttachFace.FLOOR;
@@ -874,6 +874,28 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void restoreCableConnectors(GameTestHelper test) {
+        var level = test.getLevel();
+        var pc = place(test, POS, "computer_case_3");
+        var wire = test.absolutePos(POS.east());
+        var key = POS.east(2);
+        test.setBlock(key.below(), Blocks.STONE);
+        keyboard(test, key);
+        var old = NbtUtils.writeBlockState(OpenComputers.CABLES.red().get().defaultBlockState());
+        var sides = old.getCompound("properties").orElseThrow();
+        sides.putString("west", "true");
+        sides.putString("east", "true");
+        var state = NbtUtils.readBlockState(level.registryAccess().lookupOrThrow(Registries.BLOCK), old);
+        level.setBlock(wire, state, 2);
+        pc.grid.cables.load(level.getChunkAt(wire));
+        pc.grid.flush();
+        var restored = NbtUtils.writeBlockState(level.getBlockState(wire)).getCompound("properties").orElseThrow();
+        test.assertTrue(restored.getStringOr("west", "").equals("device"), "Legacy case plug missing");
+        test.assertTrue(restored.getStringOr("east", "").equals("false"), "Stale keyboard arm");
+        test.succeed();
+    }
+
+    @GameTest
     public void coloredCableRouting(GameTestHelper test) {
         var pc = place(test, POS, "computer_case_3");
         var player = near(test);
@@ -901,14 +923,14 @@ public class ComputerCaseGameTest {
             test.useBlock(right, player);
             grid.flush();
             test.assertTrue(events.equals(java.util.List.of("component_removed")) && observer.components().isEmpty(), "Color isolation failed");
-            test.assertBlockProperty(left, PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.EAST), false);
-            test.assertBlockProperty(right, PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.WEST), false);
+            test.assertBlockProperty(left, CableBlock.SIDES.get(Direction.EAST), Connection.NONE);
+            test.assertBlockProperty(right, CableBlock.SIDES.get(Direction.WEST), Connection.NONE);
             player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DYE.red()));
             test.useBlock(right, player);
             grid.flush();
             test.assertTrue(events.equals(java.util.List.of("component_removed", "component_added")), "Recolor did not reconnect");
-            test.assertBlockProperty(left, PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.EAST), true);
-            test.assertBlockProperty(right, PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.WEST), true);
+            test.assertBlockProperty(left, CableBlock.SIDES.get(Direction.EAST), Connection.CABLE);
+            test.assertBlockProperty(right, CableBlock.SIDES.get(Direction.WEST), Connection.CABLE);
             test.getLevel().destroyBlock(test.absolutePos(right), true);
             test.assertItemEntityCountIs(item("red_cable").getItem(), right, 2, 1);
         } finally {
@@ -1223,7 +1245,7 @@ public class ComputerCaseGameTest {
                         "Unexpected keyboard events: " + input);
             }
             test.assertFalse(observer.components().containsKey(remote.screen.address()), "Cable joined through keyboard");
-            test.assertBlockProperty(key.west(), PipeBlock.PROPERTY_BY_DIRECTION.get(Direction.EAST), false);
+            test.assertBlockProperty(key.west(), CableBlock.SIDES.get(Direction.EAST), Connection.NONE);
             // Give the remote terminal a real path to the network via the base screen.
             cable(test, key.west().below());
             base.screen.grid.flush();

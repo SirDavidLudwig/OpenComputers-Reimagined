@@ -10,7 +10,7 @@
       "east": {"texture": "#wire", "tintindex": 0},
       "west": {"texture": "#wire", "tintindex": 0}
     }},
-    {"from": [5, 0, 5], "to": [11, 2, 11], "faces": {
+    {"from": [5, 0, 5], "to": [11, 1, 11], "faces": {
       "down": {"texture": "#cap"},
       "up": {"texture": "#cap"},
       "north": {"texture": "#cap"},
@@ -18,7 +18,7 @@
       "east": {"texture": "#cap"},
       "west": {"texture": "#cap"}
     }},
-    {"from": [5, 14, 5], "to": [11, 16, 11], "faces": {
+    {"from": [5, 15, 5], "to": [11, 16, 11], "faces": {
       "down": {"texture": "#cap"},
       "up": {"texture": "#cap"},
       "north": {"texture": "#cap"},

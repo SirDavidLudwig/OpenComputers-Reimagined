@@ -1,0 +1,22 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {"particle": "opencomputers:block/cable", "wire": "opencomputers:block/cable", "cap": "opencomputers:block/cablecap"},
+  "elements": [
+    {"from": [6, 6, 1], "to": [10, 10, 6], "faces": {
+      "down": {"texture": "#wire", "tintindex": 0},
+      "up": {"texture": "#wire", "tintindex": 0},
+      "north": {"texture": "#wire", "tintindex": 0},
+      "south": {"texture": "#wire", "tintindex": 0},
+      "east": {"texture": "#wire", "tintindex": 0},
+      "west": {"texture": "#wire", "tintindex": 0}
+    }},
+    {"from": [5, 5, 0], "to": [11, 11, 1], "faces": {
+      "down": {"texture": "#cap"},
+      "up": {"texture": "#cap"},
+      "north": {"texture": "#cap"},
+      "south": {"texture": "#cap"},
+      "east": {"texture": "#cap"},
+      "west": {"texture": "#cap"}
+    }}
+  ]
+}

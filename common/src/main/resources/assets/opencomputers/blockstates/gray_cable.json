@@ -6,6 +6,18 @@
     { "when": { "south": "true" }, "apply": { "model": "opencomputers:block/cable_arm", "y": 180 } },
     { "when": { "west": "true" }, "apply": { "model": "opencomputers:block/cable_arm", "y": 270 } },
     { "when": { "up": "true" }, "apply": { "model": "opencomputers:block/cable_arm", "x": 270 } },
-    { "when": { "down": "true" }, "apply": { "model": "opencomputers:block/cable_arm", "x": 90 } }
+    { "when": { "down": "true" }, "apply": { "model": "opencomputers:block/cable_arm", "x": 90 } },
+    { "when": { "north": "device" }, "apply": { "model": "opencomputers:block/cable_device" } },
+    { "when": { "east": "device" }, "apply": { "model": "opencomputers:block/cable_device", "y": 90 } },
+    { "when": { "south": "device" }, "apply": { "model": "opencomputers:block/cable_device", "y": 180 } },
+    { "when": { "west": "device" }, "apply": { "model": "opencomputers:block/cable_device", "y": 270 } },
+    { "when": { "up": "device" }, "apply": { "model": "opencomputers:block/cable_device", "x": 270 } },
+    { "when": { "down": "device" }, "apply": { "model": "opencomputers:block/cable_device", "x": 90 } },
+    { "when": { "north": "false", "east": "false", "west": "false", "up": "false", "down": "false" }, "apply": { "model": "opencomputers:block/cable_end" } },
+    { "when": { "north": "false", "east": "false", "south": "false", "up": "false", "down": "false" }, "apply": { "model": "opencomputers:block/cable_end", "y": 90 } },
+    { "when": { "east": "false", "south": "false", "west": "false", "up": "false", "down": "false" }, "apply": { "model": "opencomputers:block/cable_end", "y": 180 } },
+    { "when": { "north": "false", "south": "false", "west": "false", "up": "false", "down": "false" }, "apply": { "model": "opencomputers:block/cable_end", "y": 270 } },
+    { "when": { "north": "false", "east": "false", "south": "false", "west": "false", "up": "false" }, "apply": { "model": "opencomputers:block/cable_end", "x": 270 } },
+    { "when": { "north": "false", "east": "false", "south": "false", "west": "false", "down": "false" }, "apply": { "model": "opencomputers:block/cable_end", "x": 90 } }
   ]
 }

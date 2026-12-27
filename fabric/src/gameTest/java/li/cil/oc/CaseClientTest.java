@@ -4,10 +4,14 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import org.lwjgl.sdl.SDLKeyboard;
 
@@ -16,6 +20,20 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 
 public class CaseClientTest implements FabricClientGameTest {
+    private static void checkCableEnds(Minecraft mc, BlockState state, int expected) {
+        var parts = new java.util.ArrayList<BlockStateModelPart>();
+        mc.getModelManager().getBlockStateModelSet().get(state).collectParts(mc.level.getRandom(), parts);
+        int caps = 0;
+        for (var part : parts) for (var face : part.getQuads(null)) {
+            var material = face.materialInfo();
+            if (material.sprite().contents().name().equals(Identifier.parse("opencomputers:block/cablecap"))) {
+                if (material.isTinted()) throw new AssertionError("Dyed cable connector");
+                caps++;
+            }
+        }
+        if (caps != expected * 6) throw new AssertionError("Expected " + expected + " cable ends on " + state + ", got " + caps + " cap faces");
+    }
+
     @Override public void runTest(ClientGameTestContext context) {
         try (var world = context.worldBuilder().create()) {
             var connection = world.getConnection();
@@ -24,6 +42,17 @@ public class CaseClientTest implements FabricClientGameTest {
                 var colors = new java.util.HashSet<Integer>();
                 OpenComputers.CABLES.forEach(cable -> {
                     var state = cable.get().defaultBlockState();
+                    checkCableEnds(mc, state, 6);
+                    var drive = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:disk_drive")).defaultBlockState();
+                    for (var side : Direction.values()) {
+                        var wire = state.updateShape(mc.level, mc.level, BlockPos.ZERO, side, BlockPos.ZERO.relative(side), state, mc.level.getRandom());
+                        checkCableEnds(mc, wire, 1);
+                        var plug = state.updateShape(mc.level, mc.level, BlockPos.ZERO, side, BlockPos.ZERO.relative(side), drive, mc.level.getRandom());
+                        checkCableEnds(mc, plug, 2);
+                        var opposite = side.getOpposite();
+                        checkCableEnds(mc, wire.updateShape(mc.level, mc.level, BlockPos.ZERO, opposite,
+                                BlockPos.ZERO.relative(opposite), state, mc.level.getRandom()), 0);
+                    }
                     var tint = mc.getBlockColors().getTintSource(state, 0);
                     if (tint == null || !colors.add(tint.color(state)) || state.hasBlockEntity())
                         throw new AssertionError("Bad cable tint or entity " + state);

@@ -6,33 +6,69 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
+import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.ScheduledTickAccess;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+import java.util.EnumMap;
 
 import static net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING;
 
-public final class CableBlock extends PipeBlock {
+public final class CableBlock extends Block {
+    enum Connection implements StringRepresentable {
+        // Old worlds store the six arm properties as booleans.
+        NONE("false"), CABLE("true"), DEVICE("device");
+
+        private final String name;
+        Connection(String name) { this.name = name; }
+        @Override public String getSerializedName() { return name; }
+    }
+
+    static final EnumMap<Direction, EnumProperty<Connection>> SIDES = new EnumMap<>(Direction.class);
+    private static final VoxelShape[] SHAPES = new VoxelShape[64];
+    static {
+        for (var side : Direction.values())
+            SIDES.put(side, EnumProperty.create(side.getName(), Connection.class));
+        // As in 1.16.5, caps are decorative. All colors share the same 64 collision shapes.
+        var arms = Shapes.rotateAll(boxZ(4, 0, 8));
+        SHAPES[0] = cube(4);
+        for (int mask = 1; mask < SHAPES.length; mask++) {
+            int side = Integer.numberOfTrailingZeros(mask);
+            SHAPES[mask] = Shapes.or(SHAPES[mask & (mask - 1)], arms.get(Direction.values()[side]));
+        }
+    }
+
     final DyeColor color;
 
     CableBlock(Properties properties, DyeColor color) {
-        super(4, properties);
+        super(properties);
         this.color = color;
-        var state = defaultBlockState();
-        for (var property : PROPERTY_BY_DIRECTION.values()) state = state.setValue(property, false);
-        registerDefaultState(state);
     }
+
+    @Override protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        int mask = 0;
+        for (var side : Direction.values())
+            if (state.getValue(SIDES.get(side)) != Connection.NONE) mask |= 1 << side.ordinal();
+        return SHAPES[mask];
+    }
+
+    @Override protected boolean propagatesSkylightDown(BlockState state) { return false; }
 
     public int tint() {
         return 0xff000000 | switch (color) {
@@ -56,7 +92,7 @@ public final class CableBlock extends PipeBlock {
     }
 
     @Override protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        PROPERTY_BY_DIRECTION.values().forEach(builder::add);
+        SIDES.values().forEach(builder::add);
     }
 
     static boolean connects(BlockState state, Direction side, BlockState other) {
@@ -69,7 +105,7 @@ public final class CableBlock extends PipeBlock {
         return port(state, side) && port(other, side.getOpposite());
     }
 
-    static boolean port(BlockState state, Direction side) {
+    private static boolean port(BlockState state, Direction side) {
         return switch (state.getBlock()) {
             case CableBlock ignored -> true;
             case DiskDriveBlock ignored -> true;
@@ -77,6 +113,12 @@ public final class CableBlock extends PipeBlock {
             case ScreenBlock ignored -> side != ScreenBlock.front(state);
             default -> false;
         };
+    }
+
+    static BlockState connect(BlockState state, Direction side, BlockState other) {
+        var end = !connects(state, side, other) ? Connection.NONE
+                : other.getBlock() instanceof CableBlock ? Connection.CABLE : Connection.DEVICE;
+        return state.setValue(SIDES.get(side), end);
     }
 
     @Override public BlockState getStateForPlacement(BlockPlaceContext context) {
@@ -89,7 +131,7 @@ public final class CableBlock extends PipeBlock {
             var neighbor = pos.relative(side);
             if (!level.isLoaded(neighbor)) continue;
             var other = level.getBlockState(neighbor);
-            state = state.setValue(PROPERTY_BY_DIRECTION.get(side), connects(state, side, other));
+            state = connect(state, side, other);
         }
         return state;
     }
@@ -109,6 +151,6 @@ public final class CableBlock extends PipeBlock {
     @Override protected BlockState updateShape(BlockState state, LevelReader world, ScheduledTickAccess ticks,
                                                 BlockPos pos, Direction side, BlockPos neighborPos,
                                                 BlockState neighbor, RandomSource random) {
-        return state.setValue(PROPERTY_BY_DIRECTION.get(side), connects(state, side, neighbor));
+        return connect(state, side, neighbor);
     }
 }

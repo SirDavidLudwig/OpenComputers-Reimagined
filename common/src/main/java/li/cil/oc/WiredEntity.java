@@ -10,6 +10,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -141,6 +142,18 @@ class WiredEntity extends BlockEntity {
         if (grid != null) grid.pending.add(this);
     }
 
+    // Repair old boolean arms when either neighboring chunk loads last.
+    boolean connectCable(Direction side) {
+        var pos = worldPosition.relative(side);
+        if (!active || !level.isLoaded(pos)) return false;
+        var state = level.getBlockState(pos);
+        if (!(state.getBlock() instanceof CableBlock)) return false;
+        var face = side.getOpposite();
+        var updated = CableBlock.connect(state, face, getBlockState());
+        if (updated != state) level.setBlock(pos, updated, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        return updated.getValue(CableBlock.SIDES.get(face)) == CableBlock.Connection.DEVICE;
+    }
+
     void link() {
         // One cable group may touch both a permitted face and the front of this device.
         var routes = new HashMap<Node, Boolean>();
@@ -149,7 +162,7 @@ class WiredEntity extends BlockEntity {
             var other = grid.blocks.get(pos);
             if (other == null) {
                 var cable = grid.cables.port(pos);
-                if (cable != null) routes.merge(cable, active && CableBlock.port(getBlockState(), side), Boolean::logicalOr);
+                if (cable != null) routes.merge(cable, connectCable(side), Boolean::logicalOr);
                 continue;
             }
             if (other.port == null) continue;

@@ -1,0 +1,14 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {"particle": "opencomputers:block/cable", "wire": "opencomputers:block/cable", "cap": "opencomputers:block/cablecap"},
+  "elements": [
+    {"from": [6, 6, 5], "to": [10, 10, 6], "faces": {
+      "down": {"texture": "#cap"},
+      "up": {"texture": "#cap"},
+      "north": {"texture": "#cap"},
+      "south": {"texture": "#cap"},
+      "east": {"texture": "#cap"},
+      "west": {"texture": "#cap"}
+    }}
+  ]
+}
