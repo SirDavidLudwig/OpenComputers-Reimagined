@@ -203,7 +203,7 @@ public final class ComponentNetwork {
             neighbors.clear();
             removed = true;
             observers = List.of();
-            view = new View(Map.of(), Map.of());
+            publish(new View(Map.of(), Map.of()));
             refresh(affected);
         }
 
@@ -280,12 +280,22 @@ public final class ComponentNetwork {
                 }
             }
             var previous = view.names;
-            view = new View(Collections.unmodifiableMap(next), devices);
+            publish(new View(Collections.unmodifiableMap(next), devices));
             previous.forEach((id, name) -> {
                 if (!next.containsKey(id)) enqueue("component_removed", id, name);
             });
             next.forEach((id, name) -> {
                 if (!previous.containsKey(id)) enqueue("component_added", id, name);
+            });
+        }
+
+        private void publish(View next) {
+            var previous = view;
+            view = next;
+            previous.devices.forEach((id, old) -> {
+                if (next.devices.get(id) != old && old.component.device() instanceof Component.Shared shared) {
+                    synchronized (shared) { shared.detach(caller); }
+                }
             });
         }
 
@@ -398,7 +408,14 @@ public final class ComponentNetwork {
         }
 
         public Object[] invoke(UUID address, String method, Object... args) throws Exception {
-            return resolve(address).component.invoke(method, caller, args);
+            var target = resolve(address);
+            if (target.component.device() instanceof Component.Shared shared) {
+                synchronized (shared) {
+                    if (resolve(address) != target) throw new NoSuchElementException("Component replaced");
+                    return target.component.invoke(method, caller, args);
+                }
+            }
+            return target.component.invoke(method, caller, args);
         }
     }
 }

@@ -27,6 +27,56 @@ import static org.junit.jupiter.api.Assertions.*;
 class FloppyTest {
     @TempDir Path folder;
 
+    @Test void unreadableExternalDiskDoesNotDisplaceTheBootMedium() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            pc.power("stop");
+            pc.floppy("empty");
+            pc.external("installer");
+            var installer = pc.externalAddress();
+            Files.write(folder.resolve("external.ocdisk"), new byte[]{1, 2, 3});
+            assertThrows(IOException.class, () -> pc.external("data"));
+            assertEquals(installer, pc.externalAddress());
+            assertEquals("filesystem", pc.devices().get(installer));
+            pc.power("start");
+            awaitBoot(pc);
+        }
+    }
+
+    @Test void externalDriveBootsSmallCaseAndResumesIndependentMedia() throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            pc.power("stop");
+            pc.floppy("empty");
+            pc.configure("2 TWO K512 K512 2 0 1 1 0");
+            pc.external("installer");
+            assertTrue(pc.devices().containsValue("disk_drive"));
+            pc.power("start");
+            awaitBoot(pc);
+            expect(pc, "install", "Installation complete!");
+            pc.power("stop");
+            pc.external("data");
+            pc.power("start");
+            assertFalse(awaitBoot(pc).contains("/home is temporary"));
+            expect(pc, "mount Floppy /data", "/home #");
+            expect(pc, "echo independent > /data/note", "/home #");
+        }
+        try (var pc = Computer.open(folder, true)) {
+            assertEquals("data", pc.external());
+            expect(pc, "cat /data/note", "independent");
+            expect(pc, "echo 'print(require(\"component\").disk_drive.eject())' > /tmp/e", "/home #");
+            expect(pc, "lua /tmp/e", "true");
+            assertEquals("empty", pc.external());
+        }
+        try (var pc = Computer.open(folder, true)) {
+            assertEquals("empty", pc.external());
+            pc.external("data");
+            for (int i = 0; i < 30; i++) pc.tick();
+            expect(pc, "mount Floppy /back", "/home #");
+            expect(pc, "cat /back/note", "independent");
+            pc.external("disconnected");
+            assertFalse(pc.devices().containsValue("disk_drive"));
+        }
+    }
+
     private int bootTicks(Computer pc, boolean floppy) {
         pc.power("restart");
         boolean cleared = false;

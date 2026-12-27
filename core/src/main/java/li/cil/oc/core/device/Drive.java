@@ -110,18 +110,19 @@ public final class Drive implements Callback.DirectCost {
 
     private void complete(CallContext caller, int sector) {
         boolean seek = Math.abs(sector % tracks - head) > 128;
-        access(caller, sector, seek ? performance.seekTicks() : 0);
+        access(caller, sector, seek ? performance.seekTicks() : 0, null);
     }
 
     // Only raw operations pay mechanical seek time. Managed files use the filesystem call budget.
-    void fileAccess(CallContext caller, int sector) {
-        access(caller, sector, 0);
+    void fileAccess(CallContext caller, int sector, Runnable activity) {
+        access(caller, sector, 0, activity);
     }
 
-    private void access(CallContext caller, int sector, int seekTicks) {
+    private void access(CallContext caller, int sector, int seekTicks, Runnable activity) {
         long ticks = (long) performance.accessTicks() + seekTicks;
         head = sector % tracks;
-        caller.diskAccess(performance == DrivePerformance.FLOPPY);
+        if (activity == null) caller.diskAccess(performance == DrivePerformance.FLOPPY);
+        else activity.run();
         if (ticks > 0) caller.pause((int) Math.min(Integer.MAX_VALUE, ticks));
     }
 

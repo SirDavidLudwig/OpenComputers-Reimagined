@@ -311,6 +311,10 @@ async function test() {
       null, {timeout:30000});
     assert.equal(await floppy.inputValue(), "empty");
     assert(!(await screen.textContent()).includes("/home is temporary"));
+    const external = page.getByLabel("External drive", {exact:true});
+    assert.equal(await external.inputValue(), "disconnected");
+    await external.selectOption("data");
+    await page.waitForFunction(() => document.querySelector("#hardware").textContent.includes("External floppy"));
     await floppy.selectOption("data");
     await page.waitForFunction(() => document.querySelector("#hardware").textContent.includes("Floppy disk"));
     await floppy.selectOption("empty");
@@ -333,7 +337,12 @@ async function test() {
     assert((await screen.textContent()).includes("No RAM is installed in the computer."));
     assert(await page.isHidden("#overlay"));
     assert.deepEqual(errors, []);
-    console.log("OpenOS installation, floppy ejection and hard drive boot passed");
+    assert.equal(await external.inputValue(), "data");
+    await external.selectOption("empty");
+    await page.waitForFunction(() => !document.querySelector("#hardware").textContent.includes("External floppy"));
+    await external.selectOption("disconnected");
+    await page.waitForFunction(() => !document.querySelector("#hardware").textContent.includes("Disk drive"));
+    console.log("OpenOS installation, floppy ejection, external media and hard drive boot passed");
   } finally {
     await browser.close();
     await stop();

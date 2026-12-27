@@ -23,12 +23,19 @@ record CaseSignal(BlockPos pos, String event, Optional<Beep> tone) implements Cu
                 ByteBufCodecs.stringUtf8(16), CaseSignal::event, ByteBufCodecs.optional(beep), CaseSignal::tone,
                 CaseSignal::new), (signal, context) -> context.queue(() -> {
             var level = context.getPlayer().level();
-            if (level.isLoaded(signal.pos) && level.getBlockEntity(signal.pos) instanceof ComputerCaseEntity computer)
-                CaseSound.receive(computer, signal);
+            if (!level.isLoaded(signal.pos)) return;
+            var entity = level.getBlockEntity(signal.pos);
+            if (entity instanceof ComputerCaseEntity computer) CaseSound.receive(computer, signal);
+            // The sound packet can arrive before this tick's placement update.
+            else if (signal.event.startsWith("floppy_")) {
+                if (entity instanceof DiskDriveEntity drive && signal.event.equals("floppy_access"))
+                    drive.activityUntil = level.getGameTime() + 8;
+                CaseSound.play(signal);
+            }
         }));
     }
 
-    static void send(ComputerCaseEntity computer, String event, Beep tone) {
+    static void send(WiredEntity computer, String event, Beep tone) {
         if (!(computer.getLevel() instanceof ServerLevel level) || computer.isRemoved()) return;
         var pos = computer.getBlockPos();
         var signal = new CaseSignal(pos, event, Optional.ofNullable(tone));

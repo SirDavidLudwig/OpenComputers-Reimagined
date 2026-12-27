@@ -1441,6 +1441,147 @@ public class ComputerCaseGameTest {
         test.succeed();
     }
 
+    private static AbstractContainerMenu driveMenu(GameTestHelper test, BlockPos pos, Player player) {
+        var block = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:disk_drive"));
+        test.assertTrue(block != Blocks.AIR, "External drive missing");
+        test.setBlock(pos, block);
+        return ((MenuProvider) test.getLevel().getBlockEntity(test.absolutePos(pos)))
+                .createMenu(1, player.getInventory(), player);
+    }
+
+    @GameTest
+    public void externalInstaller(GameTestHelper test) {
+        var player = near(test);
+        var pc = place(test, POS, "computer_case");
+        var parts = menu(pc, player);
+        parts.getSlot(0).set(item("cpu_1"));
+        parts.getSlot(1).set(item("ram_2"));
+        parts.getSlot(2).set(item("ram_2"));
+        parts.getSlot(3).set(item("graphics_card_1"));
+        parts.getSlot(6).set(item("hard_drive_1"));
+        parts.getSlot(8).set(item("eeprom"));
+        var display = terminal(test, POS.above(), player, 1);
+        keyboard(test, POS.above(2));
+        cable(test, POS.east());
+        var drive = driveMenu(test, POS.east(2), player);
+        test.assertTrue(!drive.getSlot(0).mayPlace(item("hard_drive_1")) &&
+                drive.getSlot(0).mayPlace(item("openos_disk")), "Wrong drive filter");
+        drive.getSlot(1).set(item("openos_disk"));
+        drive.quickMoveStack(player, 1);
+        test.assertTrue(drive.getSlot(0).hasItem(), "Shift insert failed");
+        pc.toggle();
+        await(test, pc, "OpenOS", 1100);
+        command(display, player, "install");
+        await(test, pc, "Installation complete!", 6500);
+        pc.toggle();
+        drive.quickMoveStack(player, 0);
+        test.assertFalse(drive.getSlot(0).hasItem(), "Shift removal failed");
+        pc.toggle();
+        await(test, pc, "OpenOS", 1100);
+        test.assertFalse(text(pc).contains("/home is temporary"), "Failed to install to internal HDD");
+        pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void resumeExternalFile(GameTestHelper test) {
+        var player = near(test);
+        var pc = place(test, POS, "computer_case_3");
+        var parts = menu(pc, player);
+        equip(parts);
+        var display = terminal(test, POS.above(), player, 2);
+        keyboard(test, POS.above(2));
+        var drive = driveMenu(test, POS.east(), player);
+        drive.getSlot(0).set(parts.getSlot(9).remove(1));
+        pc.toggle();
+        await(test, pc, "OpenOS", 600);
+        command(display, player, "lua");
+        for (int i = 0; i < 100; i++) step(pc);
+        command(display, player, "d=component.disk_drive; fs=component.proxy(d.media())");
+        for (int i = 0; i < 100; i++) step(pc);
+        command(display, player, "h=assert(fs.open('init.lua')); first=fs.read(h,4)");
+        for (int i = 0; i < 100; i++) step(pc);
+        pc = reload(test, pc);
+        command(display, player, "=fs.seek(h,'cur',0)");
+        for (int i = 0; i < 100; i++) step(pc);
+        test.assertTrue(text(pc).endsWith("4\nlua>"), "External descriptor lost on resume " + text(pc));
+        pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void lockedExternalFloppyRemainsRecoverable(GameTestHelper test) throws Exception {
+        var player = near(test);
+        var first = driveMenu(test, POS, player).getSlot(0);
+        var second = driveMenu(test, POS.east(), player).getSlot(0);
+        first.set(item("floppy_disk"));
+        second.set(first.getItem().copy());
+        var drive = test.getBlockEntity(POS.east(), DiskDriveEntity.class);
+        var pc = drive.grid.network.addComputer(UUID.randomUUID(), (name, args) -> true);
+        try {
+            pc.connect(drive.port);
+            var id = drive.port.address();
+            test.assertTrue(pc.invoke(id, "media")[0] == null, "Mounted a locked image twice");
+            var mount = drive.mount;
+            var disk = second.getItem();
+            second.setByPlayer(ItemStack.EMPTY);
+            test.assertTrue(!disk.isEmpty() && !mount.equals(drive.mount), "Failed mount ignored physical ejection");
+            first.remove(1);
+            second.set(disk);
+            test.assertTrue(pc.invoke(id, "media")[0] != null, "Drive could not retry after unlock");
+            test.destroyBlock(POS.east());
+            test.assertItemEntityCountIs(item("floppy_disk").getItem(), POS.east(), 2, 1);
+            test.assertTrue(pc.components().isEmpty(), "Broken drive leaked a component");
+        } finally {
+            pc.remove();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void externalDiskSwap(GameTestHelper test) throws Exception {
+        var player = near(test);
+        var drive = driveMenu(test, POS, player);
+        var block = test.getBlockEntity(POS, WiredEntity.class);
+        var level = test.getLevel();
+        var pos = block.getBlockPos();
+        var state = block.getBlockState();
+        var pc = block.grid.network.addComputer(UUID.randomUUID(), (ev, args) -> true);
+        try {
+            pc.connect(block.port);
+            var id = block.port.address();
+            test.assertTrue((boolean) pc.invoke(id, "isEmpty")[0], "Drive should start empty");
+            drive.getSlot(0).set(item("floppy_disk"));
+            var disk = UUID.fromString((String) pc.invoke(id, "media")[0]);
+            var handle = pc.invoke(disk, "open", "note", "w")[0];
+            pc.invoke(disk, "write", handle, "kept");
+            test.assertTrue(state.getAnalogOutputSignal(level, pos, Direction.NORTH) == 15, "Comparator off");
+            var tag = block.saveWithFullMetadata(level.registryAccess());
+            level.removeBlockEntity(pos);
+            test.assertTrue(pc.components().isEmpty(), "Unloaded drive still visible");
+            var copy = (WiredEntity) BlockEntity.loadStatic(pos, state, tag, level.registryAccess());
+            level.setBlockEntity(copy);
+            pc.connect(copy.port);
+            test.assertTrue(disk.toString().equals(pc.invoke(id, "media")[0]), "Media identity lost");
+            test.assertTrue(pc.invoke(disk, "write", handle, "bad")[0] == null, "Old handle survived");
+            var reader = pc.invoke(disk, "open", "note")[0];
+            test.assertTrue(new String((byte[]) pc.invoke(disk, "read", reader, 4)[0]).equals("kept"), "Lost data");
+            test.assertTrue((boolean) pc.invoke(id, "eject", 0.5)[0] && !pc.components().containsKey(disk)
+                    && state.getAnalogOutputSignal(level, pos, Direction.NORTH) == 0, "Eject failed");
+            test.assertItemEntityCountIs(item("floppy_disk").getItem(), POS, 2, 1);
+            player.setShiftKeyDown(true);
+            player.setItemInHand(InteractionHand.MAIN_HAND, item("openos_disk"));
+            test.useBlock(POS, player);
+            test.assertTrue(!(boolean) pc.invoke(id, "isEmpty")[0] && player.getMainHandItem().isEmpty(), "Sneak insert failed");
+            test.useBlock(POS, player);
+            test.assertTrue((boolean) pc.invoke(id, "isEmpty")[0], "Sneak eject failed");
+            test.assertItemEntityCountIs(item("openos_disk").getItem(), POS, 2, 1);
+        } finally {
+            pc.remove();
+        }
+        test.succeed();
+    }
+
     @GameTest
     public void diskTransfer(GameTestHelper test) {
         var player = near(test);

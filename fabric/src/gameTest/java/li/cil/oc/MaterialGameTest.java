@@ -78,6 +78,8 @@ public class MaterialGameTest {
         for (String name : List.of("screen_1", "screen_2", "screen_3", "keyboard")) {
             test.assertTrue(BuiltInRegistries.BLOCK.getValue(id(name)).asItem() == item(name), name);
         }
+        craft(test, "disk_drive", 1, 3, IRON_INGOT, item("microchip_1"), IRON_INGOT,
+                PISTON, STICK, AIR, IRON_INGOT, item("printed_circuit_board"), IRON_INGOT);
         craft(test, "screen_1", 1, 3, IRON_INGOT, REDSTONE, IRON_INGOT, REDSTONE, item("microchip_1"),
                 GLASS, IRON_INGOT, REDSTONE, IRON_INGOT);
         craft(test, "screen_2", 1, 3, GOLD_INGOT, DYE.red(), GOLD_INGOT, DYE.green(), item("microchip_2"),

@@ -101,6 +101,16 @@ public final class OpenComputers {
                     inventory.player.level().getBlockEntity(pos) instanceof ScreenEntity screen ? screen : null),
                     BlockPos.STREAM_CODEC));
 
+    private static final Identifier DRIVE_ID = Identifier.fromNamespaceAndPath(MOD_ID, "disk_drive");
+    private static final RegistrySupplier<DiskDriveBlock> DRIVE = BLOCKS.register(DRIVE_ID,
+            () -> new DiskDriveBlock(BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK, DRIVE_ID))
+                    .strength(3.5f).sound(BlockSoundSets.METAL).requiresCorrectToolForDrops()));
+    static final RegistrySupplier<BlockEntityType<DiskDriveEntity>> DRIVE_ENTITY = ENTITIES.register(DRIVE_ID,
+            () -> new BlockEntityType<>(DiskDriveEntity::new, Set.of(DRIVE.get())));
+    static final RegistrySupplier<MenuType<DiskDriveMenu>> DRIVE_MENU = MENUS.register(DRIVE_ID,
+            () -> MenuRegistry.ofExtended((id, inventory, pos) -> new DiskDriveMenu(id, inventory, null),
+                    BlockPos.STREAM_CODEC));
+
     private static final RegistrySupplier<CableBlock> CABLE = BLOCKS.register("cable", () -> new CableBlock(wire("cable")));
     private static final RegistrySupplier<KeyboardBlock> KEYBOARD = BLOCKS.register("keyboard", () -> new KeyboardBlock(wire("keyboard")));
     static final RegistrySupplier<BlockEntityType<WiredEntity>> WIRE_ENTITY = ENTITIES.register("wire",
@@ -112,6 +122,7 @@ public final class OpenComputers {
     }
 
     private static void registerHardware() {
+        blockItem(DRIVE);
         blockItem(CABLE);
         blockItem(KEYBOARD);
         for (int i = 1; i <= 3; i++) {
@@ -188,6 +199,8 @@ public final class OpenComputers {
         CaseFrame.register();
         CaseSignal.register();
         if (Platform.getEnvironment() == dev.architectury.utils.Env.CLIENT) {
+            DRIVE_ENTITY.listen(DiskDriveRenderer::register);
+            DRIVE_MENU.listen(DiskDriveScreen::register);
             CASE_MENU.listen(CaseScreen::register);
             TERMINAL_MENU.listen(TerminalScreen::register);
             CASE_ENTITY.listen(CaseRenderer::register);

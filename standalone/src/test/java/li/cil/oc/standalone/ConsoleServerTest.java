@@ -126,6 +126,15 @@ class ConsoleServerTest {
         try (var server = ConsoleServer.start(folder, true); var client = HttpClient.newHttpClient()) {
             var home = server.url();
             var token = "Bearer " + home.getFragment();
+            var external = home.resolve("/external");
+            assertEquals(403, request(client, external, null, "data").statusCode());
+            assertEquals(400, request(client, external, token, "other").statusCode());
+            assertEquals(204, request(client, external, token, "data").statusCode());
+            var shared = JsonParser.parseString(request(client, home.resolve("/state"), token, null).body()).getAsJsonObject();
+            assertEquals("data", shared.get("external").getAsString());
+            assertTrue(shared.getAsJsonObject("devices").toString().contains("disk_drive"));
+            assertNotEquals(shared.get("externalAddress"), shared.get("floppyAddress"));
+            assertEquals(204, request(client, external, token, "disconnected").statusCode());
             var floppy = home.resolve("/floppy");
             var state = home.resolve("/state");
             var live = JsonParser.parseString(request(client, state, token, null).body()).getAsJsonObject();

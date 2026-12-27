@@ -18,9 +18,9 @@ class HardwareResourcesTest {
                 cpu_1 cpu_2 cpu_3 cpu_creative ram_1 ram_2 ram_3 ram_4 ram_5 ram_6
                 graphics_card_1 graphics_card_2 graphics_card_3 network_card eeprom
                 hard_drive_1 hard_drive_2 hard_drive_3 floppy_disk openos_disk
-                computer_case_2 computer_case_3 computer_case_creative cable
+                computer_case_2 computer_case_3 computer_case_creative cable disk_drive
                 """.strip().split("\\s+")) {
-            boolean block = part.startsWith("computer_case") || part.equals("cable");
+            boolean block = part.startsWith("computer_case") || part.equals("cable") || part.equals("disk_drive");
             assertTrue(names.has((block ? "block." : "item.") + "opencomputers." + part), part);
             assertNotNull(getClass().getResource(assets + "items/" + part + ".json"), part);
             if (block) {

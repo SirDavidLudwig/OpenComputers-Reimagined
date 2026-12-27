@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iCi",
+    "ps ",
+    "iPi"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "s": "minecraft:stick",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_1",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:disk_drive"
+  }
+}

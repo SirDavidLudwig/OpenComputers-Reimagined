@@ -1,6 +1,8 @@
 package li.cil.oc;
 
 import li.cil.oc.core.device.DiskStore;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.LevelResource;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -18,6 +20,13 @@ final class CaseMedia implements AutoCloseable {
     final ByteBuffer bytes;
     private final DiskStore store;
     private final FileChannel lock;
+
+    static Path folder(Level level) throws IOException {
+        var folder = level.getServer().getWorldPath(LevelResource.ROOT).resolve("opencomputers");
+        Files.createDirectories(folder);
+        if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) throw new IOException("Invalid computer folder");
+        return folder;
+    }
 
     CaseMedia(Path root, UUID id, int capacity, boolean fresh) throws IOException {
         Files.createDirectories(root);

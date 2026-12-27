@@ -5,6 +5,7 @@
   "subtitles.opencomputers.floppy_access": "Floppy drive whirs",
   "subtitles.opencomputers.hdd_access": "Hard drive clicks",
   "subtitles.opencomputers.beep": "Computer beeps",
+  "block.opencomputers.disk_drive": "Disk Drive",
   "block.opencomputers.computer_case": "Computer Case (Tier 1)",
   "tooltip.opencomputers.cpu.components": "Max components: %s",
   "tooltip.opencomputers.cpu.architecture": "Architecture: %s",

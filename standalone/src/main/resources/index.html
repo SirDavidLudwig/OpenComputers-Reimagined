@@ -90,6 +90,13 @@
               <option value="data">Data floppy</option>
               <option value="empty">Empty drive</option>
             </select>
+            <label for="external">External drive</label>
+            <select id="external" aria-describedby="floppyHelp" disabled>
+              <option value="disconnected">No external drive</option>
+              <option value="empty">Empty drive</option>
+              <option value="installer">OpenOS installer</option>
+              <option value="data">Data floppy</option>
+            </select>
             <div id="floppyHelp">
               <p id="floppyHint">Finish writes before ejecting. Keep your boot disk inserted.</p>
               <p id="installHint" hidden></p>

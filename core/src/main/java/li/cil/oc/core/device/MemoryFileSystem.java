@@ -21,7 +21,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Map.entry;
 
 /** Guest filesystem callbacks for memory media and OCF1 volumes. Mounted files stay on the block device. */
-public final class MemoryFileSystem implements Callback.DirectCost, Component.Detachable {
+public final class MemoryFileSystem implements Callback.DirectCost, Component.Shared {
     private static final int ENTRY_COST = 512;
     private static final int MAX_PATH = 1024;
     private static final int MAX_HANDLES = 16;
@@ -114,16 +114,20 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
         caller.cancelShutdown(release);
     }
 
-    private final Consumer<CallContext> release = caller -> {
+    private final Consumer<CallContext> release = this::release;
+
+    private synchronized void release(CallContext caller) {
         var owned = handles.remove(caller);
         if (owned != null) owned.values().forEach(h -> h.file.open--);
-    };
+    }
+
     private String label;
     // As in OC, avoid reusing a stale descriptor when a disk is reinserted.
     private int nextId = java.util.concurrent.ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE);
     private int used;
     private VolumeStorage volume;
     private Drive drive;
+    Runnable activity;
     private DrivePerformance speed;
     private int firstSector;
     private UUID volumeId;
@@ -303,7 +307,8 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
     }
 
     private void transferred(CallContext caller, File file, int position) {
-        if (drive != null) drive.fileAccess(caller, firstSector + file.blocks.sector(position));
+        if (drive != null) drive.fileAccess(caller, firstSector + file.blocks.sector(position), activity);
+        else if (activity != null) activity.run();
         else if (speed != null) caller.diskAccess(true);
     }
 
@@ -319,7 +324,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
         if (next < 0 || next > Integer.MAX_VALUE) return error("invalid offset");
         if (drive != null && next < h.file.length()) {
             int sector = firstSector + h.file.blocks.sector((int) next);
-            drive.fileAccess(caller, sector);
+            drive.fileAccess(caller, sector, activity);
         }
         return result(h.position = (int) next);
     }
@@ -504,6 +509,8 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.De
         }
         return disk;
     }
+
+    public boolean hasHandles(CallContext owner) { return handles.containsKey(owner); }
 
     /** Companion data for a live CPU checkpoint. File contents stay in the disk image. */
     public void writeHandles(CallContext owner, java.io.DataOutputStream out) throws IOException {

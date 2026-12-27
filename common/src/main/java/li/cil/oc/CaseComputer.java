@@ -13,6 +13,9 @@ import li.cil.oc.core.runtime.MachineHardware.Ram;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -32,6 +35,8 @@ final class CaseComputer implements AutoCloseable {
     final List<ScreenEntity> screens = new ArrayList<>();
     private Map<UUID, String> discovery;
     private static final int FORMAT = 0x4f434301;
+    private final Map<UUID, byte[]> pendingFiles = new HashMap<>();
+    private int reconnectTicks;
     private static final int TMP_SIZE = 256 * 1024;
     private record Installed(ItemStack stack, Node node) {}
     private record Disk(CaseMedia media, Runnable flush) {
@@ -271,7 +276,48 @@ final class CaseComputer implements AutoCloseable {
                     default -> { }
                 }
             }
+            // Old checkpoints end here. Only save descriptors owned by this computer.
+            var handles = new HashMap<>(pendingFiles);
+            for (var id : machine.node().components().keySet()) {
+                var drive = owner.grid.drives.get(id);
+                if (drive == null) continue;
+                var media = ((DiskDrive) machine.device(id)).mediaAddress();
+                if (media == null || !(machine.device(media) instanceof MemoryFileSystem fs)) continue;
+                synchronized (fs) {
+                    if (!drive.saveDisk()) throw new IOException("External floppy save failed");
+                    if (fs.hasHandles(machine)) {
+                        var bytes = new ByteArrayOutputStream();
+                        fs.writeHandles(machine, new DataOutputStream(bytes));
+                        handles.put(drive.mount, bytes.toByteArray());
+                    }
+                }
+            }
+            out.writeInt(handles.size());
+            for (var entry : handles.entrySet()) {
+                out.writeUTF(entry.getKey().toString());
+                writeBytes(out, entry.getValue());
+            }
         }));
+    }
+
+    void reconnectFiles() {
+        if (pendingFiles.isEmpty()) return;
+        for (var id : machine.node().components().keySet()) {
+            var drive = owner.grid.drives.get(id);
+            if (drive == null || !pendingFiles.containsKey(drive.mount)) continue;
+            var media = ((DiskDrive) machine.device(id)).mediaAddress();
+            if (media == null || !(machine.device(media) instanceof MemoryFileSystem fs)) continue;
+            var bytes = pendingFiles.remove(drive.mount);
+            synchronized (fs) {
+                try {
+                    fs.readHandles(machine, new DataInputStream(new ByteArrayInputStream(bytes)));
+                } catch (IOException changed) {
+                    fs.detach(machine);
+                    OpenComputers.LOGGER.warn("Could not reopen external floppy files", changed);
+                }
+            }
+        }
+        if (--reconnectTicks == 0) pendingFiles.clear();
     }
 
     private static void writeBytes(DataOutputStream out, byte[] bytes) throws IOException {
@@ -329,6 +375,13 @@ final class CaseComputer implements AutoCloseable {
                 }
                 default -> { }
             }
+        }
+        if (in.available() > 0) {
+            int countFiles = in.readInt();
+            if (countFiles < 0 || countFiles > 1024) throw new IOException("Invalid external drive count");
+            for (int i = 0; i < countFiles; i++)
+                pendingFiles.put(UUID.fromString(in.readUTF()), DeviceImage.read(in, in.readInt(), 128 * 1024));
+            reconnectTicks = 6;
         }
         if (in.available() != 0) throw new IOException("Trailing case data");
         return uptime;

@@ -37,6 +37,7 @@ final class CableBlock extends PipeBlock implements EntityBlock {
     private static boolean port(BlockState state, Direction side, BlockState other) {
         return switch (state.getBlock()) {
             case CableBlock ignored -> true;
+            case DiskDriveBlock ignored -> true;
             case ComputerCaseBlock ignored -> side != state.getValue(FACING);
             case ScreenBlock ignored -> side != ScreenBlock.front(state) || other.getBlock() instanceof KeyboardBlock;
             case KeyboardBlock ignored -> KeyboardBlock.port(state, side);

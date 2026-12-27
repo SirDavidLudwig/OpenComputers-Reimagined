@@ -6,7 +6,7 @@ const commands = document.querySelectorAll("#commands button");
 const token = location.hash.slice(1);
 const names = {
   screen:"Screen", gpu:"Graphics card", keyboard:"Keyboard",
-  drive:"Hard drive", storage:"Storage", filesystem:"Filesystem", eeprom:"EEPROM", modem:"Wired modem"
+  drive:"Hard drive", disk_drive:"Disk drive", storage:"Storage", filesystem:"Filesystem", eeprom:"EEPROM", modem:"Wired modem"
 };
 let openOS = false, active = false, clipboardTimer, inventory = "", previousFrame = "";
 let pending = Promise.resolve();
@@ -46,7 +46,7 @@ function enable(connected, running) {
   el("power").disabled = !connected;
   el("add").disabled = el("remove").disabled = !connected || editing;
   el("restart").disabled = !connected || !running;
-  el("floppy").disabled = !connected || swapping;
+  el("external").disabled = el("floppy").disabled = !connected || swapping;
   el("caseFields").disabled = !connected || savingParts;
   el("caseTier").disabled = running;
   if (!connected) el("applyParts").disabled = true;
@@ -97,7 +97,7 @@ function icon(type) {
       for(let y=8;y<13;y+=2) for(let x=2;x<18;x+=3) box(x,y,2,1,dark);
       box(5,12,9,1,dark); box(16,8,2,1,"#ba5528");
       break;
-    case "floppy":
+    case "disk_drive": case "floppy":
       box(2,2,16,16,dark); box(3,3,14,14,"#357561"); box(6,2,8,6,steel); box(11,3,2,4,dark);
       box(5,10,10,7,light); box(5,10,10,2,mint); box(7,14,6,1,steel);
       break;
@@ -186,7 +186,7 @@ function assembly(view) {
   const level = Number(values[0]);
   const kib = values.slice(2,4).reduce((sum,s) => sum + (Number(s.slice(1)) || 0),0);
   el("caseSummary").textContent = (level === 4 ? "Creative" : "Tier "+level) + " · " + kib + " KiB";
-  el("floppySlot").hidden = !view.openOS || level < 3;
+  el("floppy").hidden = el("floppy").labels[0].hidden = level < 3;
   if (el("gpuTier")) for (const o of el("gpuTier").options) o.disabled = Number(o.value) > level;
   const tier = Number(el("caseTier").value);
   const max = [3,tier,2*tier,2*tier,tier,tier < 3 ? 1 : 2,2,tier,tier-1];
@@ -268,7 +268,7 @@ function switcher(view) {
 }
 
 function hardware(view) {
-  const key = JSON.stringify([view.devices, view.floppyAddress, view.temporaryAddress, selected]);
+  const key = JSON.stringify([view.devices, view.floppyAddress, view.externalAddress, view.temporaryAddress, selected]);
   if (openOS !== view.openOS) {
     openOS = view.openOS;
     el("system").textContent = openOS ? "OpenOS" : "Lua console";
@@ -294,13 +294,13 @@ function hardware(view) {
   el("hardware").replaceChildren();
   for (const [address, type] of addresses) {
     if (type === "screen" && address !== view.screens[selected]) continue;
-    const floppy = address === view.floppyAddress;
+    const floppy = address === view.floppyAddress || address === view.externalAddress;
     let name = names[type] || type;
     if (type === "drive") {
       const number = media.find(([,id]) => address === id)?.[0];
       if (number) name = "Drive " + disks[number];
     }
-    if (floppy) name = "Floppy disk";
+    if (floppy) name = address === view.externalAddress ? "External floppy" : "Floppy disk";
     else if (address === view.diskAddress) name = "System disk";
     else if (address === view.temporaryAddress) name = "Temporary drive";
     const li = document.createElement("li");
@@ -352,7 +352,7 @@ el("energyForm").onsubmit = async event => {
 };
 
 const sound = el("sound");
-let audio, hum, lastActivity, lastFloppy;
+let audio, hum, lastActivity, lastFloppy, lastExternal;
 const samples = new Map();
 const oscillators = new Set();
 function silence() {
@@ -444,6 +444,10 @@ function feedback(view, running) {
         nextClick[id] = performance.now() + 500;
       }
     }
+    if (view.external !== lastExternal) {
+      if (["installer", "data"].includes(lastExternal)) sample("floppy_eject");
+      if (["installer", "data"].includes(view.external)) sample("floppy_insert");
+    }
     if (view.floppy !== lastFloppy) {
       if (lastFloppy !== "empty") sample("floppy_eject");
       if (view.floppy !== "empty") sample("floppy_insert");
@@ -461,6 +465,7 @@ function feedback(view, running) {
   if (!running) for (const id of ["hdd","fdd"]) el(id).classList.remove("active");
   lastActivity = current;
   lastFloppy = view.floppy;
+  lastExternal = view.external;
 }
 
 function render(view) {
@@ -472,8 +477,9 @@ function render(view) {
   assembly(view);
   if (openOS && !swapping) {
     if (el("floppy").value !== view.floppy) el("floppy").value = view.floppy;
+    if (el("external").value !== view.external) el("external").value = view.external;
     el("floppyHint").hidden = !running;
-    el("installHint").hidden = view.floppy !== "installer";
+    el("installHint").hidden = view.floppy !== "installer" && view.external !== "installer";
   }
   const pair = view.screenTier + " " + view.gpuTier;
   if (pair !== installed) {
@@ -533,9 +539,9 @@ async function poll() {
 }
 
 el("power").onclick = () => send("power", active ? "stop" : "start");
-el("floppy").onchange = async () => {
-  swapping = el("floppy").disabled = true;
-  await send("floppy", el("floppy").value);
+for (const id of ["floppy", "external"]) el(id).onchange = async () => {
+  swapping = el("floppy").disabled = el("external").disabled = true;
+  await send(id, el(id).value);
   swapping = false;
 };
 el("restart").onclick = () => send("power", "restart").then(() => input.focus());

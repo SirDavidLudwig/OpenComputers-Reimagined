@@ -29,6 +29,7 @@ class WiredEntity extends BlockEntity {
     static final class Grid {
         final ComponentNetwork network = new ComponentNetwork();
         final Map<BlockPos, WiredEntity> blocks = new HashMap<>();
+        final Map<UUID, DiskDriveEntity> drives = new HashMap<>();
         final Map<UUID, ScreenEntity> screens = new HashMap<>();
         final Set<ComputerCaseEntity> ticking = new LinkedHashSet<>();
         private final Set<WiredEntity> pending = new LinkedHashSet<>();

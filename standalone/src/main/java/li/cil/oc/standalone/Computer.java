@@ -1,5 +1,6 @@
 package li.cil.oc.standalone;
 
+import li.cil.oc.core.device.DiskDrive;
 import li.cil.oc.core.device.DiskStore;
 
 import li.cil.oc.core.component.CallContext;
@@ -76,6 +77,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int POWER = 0x80;
     private static final int MAX_IMAGE = 24 * CAPACITY;
     private MemoryFileSystem temporary;
+    private static final int EXTERNAL = 0x20;
     private static final int ASSEMBLED = 0x40;
     private boolean restoring;
     private Hardware hardware;
@@ -94,6 +96,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private Eeprom spare;
     private final MemoryFileSystem disk;
     private Floppy floppy;
+    private ComponentNetwork.Node externalPort;
+    private DiskDrive externalDrive;
+    private Floppy externalDisk;
+    private Floppy ejected;
     private final ComputerRuntime runtime;
     private final Machine machine;
     private final Keyboard keyboard;
@@ -139,7 +145,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var checksums = new HashMap<Integer, Integer>();
         var heads = new HashMap<Integer, Integer>();
         hardware = Hardware.stock(2);
-        String selection = "empty";
+        String selection = "empty", externalSelection = "disconnected";
+        Integer externalCrc = null;
+        int externalHead = 0;
         Integer floppyCrc = null;
         int floppyHead = 0;
         var tiers = new TreeMap<Integer, DisplayTier>();
@@ -167,7 +175,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 int version = in.readInt();
                 boolean hasPower = (version & POWER) != 0;
                 boolean assembled = (version & ASSEMBLED) != 0;
-                version &= ~(POWER | ASSEMBLED);
+                boolean external = (version & EXTERNAL) != 0;
+                version &= ~(POWER | ASSEMBLED | EXTERNAL);
+                if (external && (!openOS || !assembled)) throw new IOException("Invalid external drive image");
                 if (assembled && !hasPower) throw new IOException("Invalid case image");
                 if (hasPower && version != FORMAT && version != LIVE_GPU && version != OPEN_OS_MEDIA && version != LIVE_MEDIA_OS)
                     throw new IOException("Unknown powered computer image");
@@ -186,6 +196,13 @@ final class Computer implements RuntimeHost, AutoCloseable {
                     if (selection.equals("data")) {
                         floppyCrc = in.readInt();
                         if (running) floppyHead = in.readInt();
+                    }
+                }
+                if (external) {
+                    externalSelection = in.readUTF();
+                    if (externalSelection.equals("data")) {
+                        externalCrc = in.readInt();
+                        if (running) externalHead = in.readInt();
                     }
                 }
                 if (version >= SINGLE_SCREEN) {
@@ -263,7 +280,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
             modems[i] = modem;
         }
         try {
-            floppy = insert(selection, floppyCrc, floppyHead);
+            floppy = insert(selection, floppyCrc, floppyHead, false);
+            if (!externalSelection.equals("disconnected"))
+                externalDisk = insert(externalSelection, externalCrc, externalHead, true);
             if (openOS) for (int number : hardware.disks())
                 openDrive(number, checksums.get(number), heads.getOrDefault(number, 0));
             install(hardware);
@@ -275,6 +294,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         } catch (Exception | Error e) {
             machine.close();
             if (floppy != null) floppy.close();
+            closeExternal();
             drives.values().forEach(HardDisk::close);
             if (live != null) throw new IOException("Cannot restore live computer", e);
             if (e instanceof IllegalArgumentException) throw new IOException("Invalid hardware", e);
@@ -294,27 +314,91 @@ final class Computer implements RuntimeHost, AutoCloseable {
     UUID floppyAddress() { return floppy == null ? null : floppy.node.address(); }
     String floppy() { return floppy == null ? "empty" : floppy.disk == null ? "installer" : "data"; }
 
-    private Floppy insert(String selection, Integer crc, int head) throws Exception {
-        if (selection.equals("empty")) return null;
+    private Floppy insert(String selection, Integer crc, int head, boolean external) throws Exception {
+        if (selection.equals("empty")) {
+            if (external) changeExternalMedium();
+            return null;
+        }
         if (selection.equals("installer")) {
             var installer = OpenOS.installer();
-            var node = runtime.network().addNode(address("installer"), NETWORK);
-            node.attach(installer, NEIGHBORS);
+            var node = runtime.network().addNode(address(external ? "external-installer" : "installer"), NETWORK);
+            if (external) changeExternalMedium().insert(node, installer);
+            else node.attach(installer, NEIGHBORS);
             return new Floppy(node, installer.device(), null, null, null);
         }
         if (!selection.equals("data")) throw new IOException("Unknown floppy disk");
-        var store = new DiskStore(file.getParent(), FloppyDisk.CAPACITY, "floppy.ocdisk");
+        var store = new DiskStore(file.getParent(), FloppyDisk.CAPACITY, external ? "external.ocdisk" : "floppy.ocdisk");
         try {
             var buffer = store.load(crc);
             var data = new FloppyDisk(BlockDevice.wrap(buffer));
             data.restoreHeadPosition(head);
             var node = runtime.network().addNode(data.address(), NETWORK);
-            node.attach(new Component<>(MemoryFileSystem.TYPE, data.filesystem()), NEIGHBORS);
+            var filesystem = new Component<>(MemoryFileSystem.TYPE, data.filesystem());
+            if (external) changeExternalMedium().insert(node, filesystem);
+            else node.attach(filesystem, NEIGHBORS);
             return new Floppy(node, data.filesystem(), store, buffer, data);
         } catch (Exception | Error failure) {
             store.close();
             throw failure;
         }
+    }
+
+    UUID externalAddress() { return externalDrive == null ? null : externalDrive.mediaAddress(); }
+
+    String external() {
+        if (externalDrive == null) return "disconnected";
+        return externalDisk == null ? "empty" : externalDisk.disk == null ? "installer" : "data";
+    }
+
+    // Only release mounted media once the replacement has loaded successfully.
+    private DiskDrive changeExternalMedium() {
+        if (externalDrive != null) {
+            externalDrive.remove();
+            if (externalDisk != null && externalDisk.store != null) externalDisk.store.close();
+            return externalDrive;
+        }
+        externalPort = node("disk_drive");
+        externalDrive = new DiskDrive(externalPort, velocity -> {
+            // A guest call is inside a CPU slice. Publish its disk and checkpoint after the slice.
+            ejected = externalDisk;
+            externalDisk = null;
+            checkpointDue = true;
+            return true;
+        });
+        return externalDrive;
+    }
+
+    private void closeExternal() {
+        if (externalDrive != null) {
+            externalDrive.remove();
+            externalPort.remove();
+            externalDrive = null;
+            externalPort = null;
+        }
+        if (externalDisk != null && externalDisk.store != null) externalDisk.store.close();
+        externalDisk = null;
+        if (ejected != null && ejected.store != null) ejected.store.close();
+        ejected = null;
+    }
+
+    void external(String selection) throws IOException {
+        if (!openOS || !List.of("installer", "data", "empty", "disconnected").contains(selection))
+            throw new IllegalArgumentException("Invalid external disk");
+        if (selection.equals(external())) return;
+        saveDevices();
+        if (selection.equals("disconnected")) closeExternal();
+        else {
+            try {
+                externalDisk = insert(selection, null, 0, true);
+                if (!running() && selection.equals("installer") && hardware.chip() != 0) {
+                    selectInstaller(externalAddress());
+                    return;
+                }
+            } catch (Exception failure) {
+                throw new IOException("Cannot change external disk", failure);
+            }
+        }
+        saveDevices();
     }
 
     void floppy(String selection) throws IOException {
@@ -326,9 +410,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
         saveDevices();
         var old = floppy;
         try {
-            floppy = insert(selection, null, 0);
+            floppy = insert(selection, null, 0, false);
             install(hardware);
-            if (!running() && selection.equals("installer") && hardware.chip() != 0) selectInstaller();
+            if (!running() && selection.equals("installer") && hardware.chip() != 0) selectInstaller(floppyAddress());
             else saveDevices();
         } catch (Exception failure) {
             if (floppy != old && floppy != null) floppy.close();
@@ -341,12 +425,12 @@ final class Computer implements RuntimeHost, AutoCloseable {
     }
 
     // Upgrade only known stock firmware on explicit installer insertion.
-    private void selectInstaller() throws Exception {
+    private void selectInstaller(UUID installer) throws Exception {
         var rom = new Component<>(Eeprom.TYPE, hardware.chip() == 1 ? chip : spare);
         var code = (byte[]) rom.invoke("get", HOST)[0];
         var data = (byte[]) rom.invoke("getData", HOST)[0];
         try {
-            OpenOS.prepareBoot(rom.device(), floppyAddress());
+            OpenOS.prepareBoot(rom.device(), installer);
             saveDevices();
         } catch (Exception failure) {
             rom.invoke("set", HOST, code);
@@ -593,7 +677,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     Activity activity() {
         var fault = state() == Machine.State.CRASHED && machine.lastError() != null
                 ? Beep.fault(machine.lastError().getMessage()) : null;
-        return new Activity(machine.driveAccesses(), machine.floppyAccesses(), sequence, List.copyOf(tones), fault);
+        return new Activity(machine.driveAccesses(), machine.floppyAccesses() + (externalDrive == null ? 0 : externalDrive.accesses()), sequence, List.copyOf(tones), fault);
     }
 
     Machine.State state() { return machine.state(); }
@@ -712,6 +796,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         out.write(image);
         if (disk != null) disk.writeHandles(machine, out);
         if (floppy != null) floppy.files.writeHandles(machine, out);
+        if (externalDisk != null) externalDisk.files.writeHandles(machine, out);
         if (openOS) {
             temporary.writeHandles(machine, out);
             for (var drive : installedDrives()) drive.volumes().writeHandles(machine, out);
@@ -742,6 +827,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         started = ticks - elapsed;
         if (disk != null) disk.readHandles(machine, in);
         if (floppy != null) floppy.files.readHandles(machine, in);
+        if (externalDisk != null) externalDisk.files.readHandles(machine, in);
         if (openOS) temporary.readHandles(machine, in);
         if (hasDrive) for (var disk : installedDrives()) disk.volumes().readHandles(machine, in);
         for (var monitor : screens.values()) monitor.screen().read(in);
@@ -766,7 +852,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var crc = new CRC32();
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
         boolean live = running();
-        out.writeInt(ASSEMBLED | POWER | (openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT)));
+        out.writeInt(ASSEMBLED | POWER | (externalDrive == null ? 0 : EXTERNAL) | (openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT)));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
         DiskStore data = floppy == null ? null : floppy.store;
@@ -777,6 +863,14 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 floppy.disk.flush();
                 out.writeInt(DiskStore.checksum(floppy.medium));
                 if (live) out.writeInt(floppy.disk.headPosition());
+            }
+        }
+        if (externalDrive != null) {
+            out.writeUTF(external());
+            if (externalDisk != null && externalDisk.disk != null) {
+                externalDisk.disk.flush();
+                out.writeInt(DiskStore.checksum(externalDisk.medium));
+                if (live) out.writeInt(externalDisk.disk.headPosition());
             }
         }
         out.writeByte(screenTier());
@@ -801,6 +895,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
             media.add(disk.store());
         }
         if (data != null) media.add(data);
+        var external = ejected == null ? externalDisk : ejected;
+        if (external != null && external.store != null) media.add(external.store);
         byte[] firmware = chip.snapshot();
         out.writeInt(firmware.length);
         out.write(firmware);
@@ -819,6 +915,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
             disk.store().stage(disk.medium());
         }
         if (data != null) data.stage(floppy.medium);
+        if (external != null && external.store != null) {
+            if (ejected != null) external.disk.flush();
+            external.store.stage(external.medium);
+        }
         Path temp = Files.createTempFile(file.getParent(), "computer-", ".tmp");
         try {
             Files.write(temp, image);
@@ -834,6 +934,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 }
             }
             if (failed != null) throw failed;
+            if (ejected != null && ejected.store != null) ejected.store.close();
+            ejected = null;
             saved = image;
         } finally {
             Files.deleteIfExists(temp);
@@ -852,6 +954,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
             try { saveDevices(); }
             finally {
                 machine.close();
+                closeExternal();
                 drives.values().forEach(HardDisk::close);
             }
         }

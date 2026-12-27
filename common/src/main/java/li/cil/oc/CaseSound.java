@@ -60,7 +60,11 @@ final class CaseSound extends AbstractTickableSoundInstance {
             }
             default -> { return; }
         }
-        manager.play(new SimpleSoundInstance(event(signal.event()), SoundSource.BLOCKS, 0.5f, 1,
+        play(signal);
+    }
+
+    static void play(CaseSignal signal) {
+        Minecraft.getInstance().getSoundManager().play(new SimpleSoundInstance(event(signal.event()), SoundSource.BLOCKS, 0.5f, 1,
                 SoundInstance.createUnseededRandom(), signal.pos()));
     }
 

@@ -97,7 +97,7 @@ final class ConsoleServer implements AutoCloseable {
             }
             String method = switch (path) {
                 case "/state" -> "GET";
-                case "/hardware", "/screens", "/display", "/floppy", "/power", "/energy", "/paste", "/down", "/up" -> "POST";
+                case "/hardware", "/screens", "/display", "/floppy", "/external", "/power", "/energy", "/paste", "/down", "/up" -> "POST";
                 default -> null;
             };
             if (method == null) {
@@ -150,7 +150,8 @@ final class ConsoleServer implements AutoCloseable {
                         Map<UUID, String> devices, Map<Integer, UUID> screens, int selected, int maxScreens,
                         int screenTier, int gpuTier, int width, int height,
                         int depth, boolean on, List<List<Run>> rows, boolean openOS, UUID diskAddress,
-                        String hardware, Map<Integer, UUID> drives, String floppy, UUID floppyAddress, UUID temporaryAddress,
+                        String hardware, Map<Integer, UUID> drives, String floppy, UUID floppyAddress,
+                        String external, UUID externalAddress, UUID temporaryAddress,
                         double energy, double capacity, double supply, boolean unlimited, Computer.Activity activity) {}
 
     private static double energyValue(String text) {
@@ -172,6 +173,7 @@ final class ConsoleServer implements AutoCloseable {
             }
             case "/paste" -> pc.paste(text);
             case "/floppy" -> pc.floppy(text);
+            case "/external" -> pc.external(text);
             case "/screens" -> {
                 String[] parts = text.split(" ", -1);
                 if (parts.length != 2) throw new IllegalArgumentException();
@@ -212,7 +214,8 @@ final class ConsoleServer implements AutoCloseable {
                 return new View(pc.address(), pc.state(), pc.uptime(), pc.error(), pc.devices(),
                         screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.viewportWidth(), screen.viewportHeight(), screen.depth(), on, on ? rows(screen) : List.of(),
                         pc.openOS, pc.diskAddress, pc.hardware(), pc.driveAddresses(), pc.openOS ? pc.floppy() : null,
-                        pc.floppyAddress(), pc.temporaryAddress(), pc.energy(), pc.capacity(), pc.supply(), pc.unlimited(), pc.activity());
+                        pc.floppyAddress(), pc.openOS ? pc.external() : null, pc.externalAddress(),
+                        pc.temporaryAddress(), pc.energy(), pc.capacity(), pc.supply(), pc.unlimited(), pc.activity());
             }
             default -> throw new IllegalArgumentException();
         }

@@ -9,8 +9,10 @@ import li.cil.oc.core.device.DeviceImage;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -34,7 +36,7 @@ public final class Machine implements CallContext, AutoCloseable {
     private final ComputerConfig config;
     private MachineHardware hardware;
     private ComputerCase inventory;
-    private final LinkedHashSet<Consumer<CallContext>> cleanups = new LinkedHashSet<>();
+    private final Set<Consumer<CallContext>> cleanups = Collections.synchronizedSet(new LinkedHashSet<>());
     private volatile ExecutionContext context;
     private Architecture engine;
     private ExecutionResult.HostCall pending;

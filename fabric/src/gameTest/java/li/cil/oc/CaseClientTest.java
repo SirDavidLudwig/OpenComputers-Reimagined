@@ -26,6 +26,43 @@ public class CaseClientTest implements FabricClientGameTest {
                     sounds.put(sound.getIdentifier().getPath(), sound);
             };
             context.runOnClient(mc -> mc.getSoundManager().addListener(listener));
+            var external = context.computeOnClient(mc -> mc.player.blockPosition().west(2));
+            world.getServer().runOnServer(server -> {
+                var level = connection.getServerLevel();
+                var player = connection.getServerPlayer();
+                var block = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:disk_drive"));
+                level.setBlockAndUpdate(external, block.defaultBlockState());
+                block.defaultBlockState().useWithoutItem(level, player,
+                        new BlockHitResult(player.position(), Direction.NORTH, external, false));
+                player.containerMenu.getSlot(0).set(BuiltInRegistries.ITEM.getValue(
+                        Identifier.parse("opencomputers:openos_disk")).getDefaultInstance());
+            });
+            context.waitFor(mc -> mc.gui.screen() instanceof DiskDriveScreen && mc.player.containerMenu.getSlot(0).hasItem());
+            context.takeScreenshot("disk-drive");
+            context.waitTicks(5);
+            context.runOnClient(mc -> {
+                var drive = (DiskDriveEntity) mc.level.getBlockEntity(external);
+                if (drive.slot.isEmpty() || !sounds.containsKey("floppy_insert"))
+                    throw new AssertionError("External floppy " + drive.slot.getItem(0) + " sounds " + sounds.keySet());
+            });
+            world.getServer().runOnServer(server -> {
+                var drive = (DiskDriveEntity) connection.getServerLevel().getBlockEntity(external);
+                var pc = drive.grid.network.addComputer(java.util.UUID.randomUUID(), (name, values) -> true);
+                try {
+                    pc.connect(drive.port);
+                    var disk = java.util.UUID.fromString((String) pc.invoke(drive.port.address(), "media")[0]);
+                    var handle = pc.invoke(disk, "open", "init.lua")[0];
+                    pc.invoke(disk, "read", handle, 4);
+                } catch (Exception e) { throw new AssertionError(e); }
+                finally { pc.remove(); }
+            });
+            context.waitFor(mc -> sounds.containsKey("floppy_access"));
+            world.getServer().runOnServer(server -> connection.getServerPlayer().containerMenu.getSlot(0).remove(1));
+            context.waitFor(mc -> sounds.containsKey("floppy_eject")
+                    && ((DiskDriveEntity) mc.level.getBlockEntity(external)).slot.isEmpty());
+            context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+            world.getServer().runOnServer(server -> connection.getServerLevel().removeBlock(external, false));
+            sounds.clear();
             world.getServer().runOnServer(server -> {
                 var player = connection.getServerPlayer();
                 var level = connection.getServerLevel();

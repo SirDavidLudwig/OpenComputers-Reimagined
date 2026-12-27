@@ -21,6 +21,9 @@ public final class Component<T> {
         void detach(CallContext caller);
     }
 
+    /** Network-wide resources with per-computer state. Calls and disconnection share the device lock. */
+    public interface Shared extends Detachable {}
+
     public interface DeviceInfo {
         java.util.Map<String, String> deviceInfo();
     }

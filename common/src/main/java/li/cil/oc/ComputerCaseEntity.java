@@ -26,7 +26,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
@@ -171,6 +170,7 @@ final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, Exten
             if (!session.machine.executing()) {
                 awaitExecution();
                 if (session == null) return;
+                session.reconnectFiles();
                 session.refreshDisplays();
                 if (saveDue) session.save();
                 saveDue = false;
@@ -302,10 +302,7 @@ final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, Exten
     @Override public long worldTime() { return level.getGameTime(); }
 
     private Path folder() throws IOException {
-        var folder = level.getServer().getWorldPath(LevelResource.ROOT).resolve("opencomputers");
-        Files.createDirectories(folder);
-        if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) throw new IOException("Invalid computer folder");
-        return folder;
+        return CaseMedia.folder(level);
     }
 
     // Only a reference goes in block data. Native continuations must come from server storage.
