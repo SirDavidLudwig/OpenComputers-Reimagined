@@ -74,8 +74,7 @@ final class ScreenBlock extends HorizontalDirectionalBlock implements EntityBloc
     @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                          BlockHitResult hit) {
         if (tier != DisplayTier.ONE && hit.getDirection() == front(state) && player.mayBuild()
-                && !player.isSpectator() && player.getMainHandItem().isEmpty()
-                && level.getBlockEntity(pos) instanceof ScreenEntity screen
+                && !player.isSpectator() && level.getBlockEntity(pos) instanceof ScreenEntity screen
                 && screen.touch(player, hit.getLocation(), false)) return InteractionResult.SUCCESS;
         return open(level, pos, player);
     }
@@ -99,7 +98,7 @@ final class ScreenBlock extends HorizontalDirectionalBlock implements EntityBloc
     }
 
     static InteractionResult open(Level level, BlockPos pos, Player player) {
-        if (pos == null || !player.getMainHandItem().isEmpty() || !player.mayBuild() || player.isSpectator())
+        if (pos == null || !player.mayBuild() || player.isSpectator())
             return InteractionResult.PASS;
         if (player instanceof ServerPlayer server && level.getBlockEntity(pos) instanceof ScreenEntity screen)
             MenuRegistry.openExtendedMenu(server, screen);

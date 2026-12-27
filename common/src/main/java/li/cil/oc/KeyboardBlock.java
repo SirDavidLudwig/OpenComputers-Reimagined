@@ -53,11 +53,14 @@ final class KeyboardBlock extends FaceAttachedHorizontalDirectionalBlock impleme
         return side != normal && (!normal.getAxis().isVertical() || side != state.getValue(FACING).getOpposite());
     }
 
-    // Right-click and legacy keyboard IDs use the original screen preference, independent of shared input.
+    // Preserve the original screen priority, then try the two side connections.
     static List<Direction> preferredScreens(BlockState state) {
         var support = getConnectedDirection(state).getOpposite();
-        return support.getAxis().isVertical() ? List.of(support, state.getValue(FACING))
-                : List.of(support, Direction.UP, Direction.DOWN);
+        var facing = state.getValue(FACING);
+        var left = facing.getCounterClockWise();
+        var right = facing.getClockWise();
+        return support.getAxis().isVertical() ? List.of(support, facing, left, right)
+                : List.of(support, Direction.UP, Direction.DOWN, left, right);
     }
 
     @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,

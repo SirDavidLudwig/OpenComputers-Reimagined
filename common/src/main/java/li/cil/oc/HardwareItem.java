@@ -3,10 +3,12 @@ package li.cil.oc;
 import li.cil.oc.core.runtime.MachineHardware.Cpu;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.TooltipDisplay;
+import net.minecraft.world.item.context.UseOnContext;
 
 import java.util.function.Consumer;
 
@@ -20,6 +22,23 @@ final class HardwareItem extends Item {
         super(properties.stacksTo(1));
         this.type = type;
         this.model = model;
+    }
+
+    // Crouching with an item skips the block's interaction and calls the item instead.
+    @Override public InteractionResult useOn(UseOnContext context) {
+        var player = context.getPlayer();
+        var stack = context.getItemInHand();
+        if (player == null || !context.isSecondaryUseActive() || !DiskDriveEntity.accepts(stack)
+                || !player.mayBuild() || player.isSpectator()
+                || !(context.getClickedBlockState().getBlock() instanceof DiskDriveBlock)) return InteractionResult.PASS;
+        var level = context.getLevel();
+        if (!level.isClientSide() && level.getBlockEntity(context.getClickedPos()) instanceof DiskDriveEntity drive
+                && (drive.slot.isEmpty() || drive.eject(0))) {
+            // Creative restores the original stack count. Transfer the disk without duplicating its ID.
+            player.setItemInHand(context.getHand(), stack.copyWithCount(stack.getCount() - 1));
+            drive.slot.setItem(0, stack.copyWithCount(1));
+        }
+        return InteractionResult.SUCCESS;
     }
 
     @Override public void appendHoverText(ItemStack stack, TooltipContext context, TooltipDisplay display,

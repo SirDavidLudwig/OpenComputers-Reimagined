@@ -11,8 +11,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.sdl.SDLKeyboard;
 
 import javax.imageio.ImageIO;
@@ -113,10 +117,19 @@ public class CaseClientTest implements FabricClientGameTest {
                         .defaultBlockState().setValue(ScreenBlock.FACING, Direction.WEST));
                 level.setBlockAndUpdate(pos.above(2), BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:keyboard"))
                         .defaultBlockState().setValue(KeyboardBlock.FACE, net.minecraft.world.level.block.state.properties.AttachFace.FLOOR));
-                state.useWithoutItem(level, player, new BlockHitResult(player.position(), Direction.WEST, pos, false));
-                if (!(player.containerMenu instanceof CaseMenu)) throw new AssertionError("No case menu");
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STONE));
+            });
+            context.waitFor(mc -> mc.player.getMainHandItem().is(Items.STONE)
+                    && mc.level.getBlockEntity(mc.player.blockPosition().east(2)) instanceof ComputerCaseEntity);
+            context.runOnClient(mc -> {
+                var pos = mc.player.blockPosition().east(2);
+                var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(-0.5, 0, 0), Direction.WEST, pos, false);
+                var before = mc.level.getBlockState(pos.west());
+                mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
+                if (mc.level.getBlockState(pos.west()) != before) throw new AssertionError("Client predicted placement");
             });
             context.waitFor(mc -> mc.gui.screen() instanceof CaseScreen);
+            world.getServer().runOnServer(server -> connection.getServerPlayer().setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY));
             checkInventory(context, world);
             world.getServer().runOnServer(server -> {
                 var menu = connection.getServerPlayer().containerMenu;

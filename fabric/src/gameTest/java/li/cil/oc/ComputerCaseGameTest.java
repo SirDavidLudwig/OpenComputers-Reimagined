@@ -27,6 +27,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.Blocks;
@@ -78,6 +79,50 @@ public class ComputerCaseGameTest {
         menu.getSlot(6).set(item("hard_drive_1"));
         menu.getSlot(8).set(item("eeprom"));
         menu.getSlot(9).set(item("openos_disk"));
+    }
+
+    @GameTest
+    public void interactBeforePlacing(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            var pc = place(test, POS, "computer_case");
+            terminal(test, POS.above(), player, 2);
+            keyboard(test, POS.above(2));
+            test.setBlock(POS.east(), BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:disk_drive")));
+            keyboard(test, POS.east().above()); // Only the side of this keyboard touches a screen.
+            pc.grid.flush();
+            var targets = java.util.Map.of(POS, CaseMenu.class, POS.above(), TerminalMenu.class,
+                    POS.above(2), TerminalMenu.class, POS.east().above(), TerminalMenu.class, POS.east(), DiskDriveMenu.class);
+            var hand = InteractionHand.MAIN_HAND;
+            for (var target : targets.entrySet()) {
+                var pos = test.absolutePos(target.getKey());
+                var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(0, 0, -0.5), Direction.NORTH, pos, false);
+                var stack = new ItemStack(Items.STONE);
+                player.setItemInHand(hand, stack);
+                player.setShiftKeyDown(false);
+                player.gameMode.useItemOn(player, level, stack, hand, hit);
+                test.assertTrue(target.getValue().isInstance(player.containerMenu) && level.isEmptyBlock(pos.north())
+                        && stack.getCount() == 1, "Expected interaction before placement on " + level.getBlockState(pos));
+                player.closeContainer();
+                player.setShiftKeyDown(true);
+                player.gameMode.useItemOn(player, level, stack, hand, hit);
+                test.assertTrue(player.containerMenu == player.inventoryMenu && level.getBlockState(pos.north()).is(Blocks.STONE),
+                        "Crouch placement failed on " + level.getBlockState(pos));
+            }
+            test.assertBlockProperty(POS, LIT, false);
+            var drive = test.getBlockEntity(POS.east(), DiskDriveEntity.class);
+            player.setShiftKeyDown(true);
+            var pos = drive.getBlockPos();
+            var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(0.5, 0, 0), Direction.EAST, pos, false);
+            player.setItemInHand(hand, item("openos_disk"));
+            player.gameMode.useItemOn(player, level, player.getMainHandItem(), hand, hit);
+            test.assertTrue(drive.slot.getItem(0).is(item("openos_disk").getItem()) && player.getMainHandItem().isEmpty(),
+                    "Crouch-click did not transfer the floppy into the drive");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
     }
 
     @GameTest
@@ -605,13 +650,17 @@ public class ComputerCaseGameTest {
             state.useWithoutItem(level, player, hit);
             test.assertTrue(events.size() == 1 && events.getFirst().equals(java.util.List.of(
                     id.toString(), 81, 26, 0, player.getName().getString())), "Touch missed the seam: " + events);
+            player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STONE));
+            test.useBlock(POS, player, hit);
+            test.assertTrue(events.size() == 2 && events.getLast().equals(events.getFirst()), "Held block prevented touch");
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
             observer.invoke(id, "setPrecise", true);
             var arrow = new net.minecraft.world.entity.projectile.arrow.Arrow(level, player, new ItemStack(Items.ARROW), null);
             state.onProjectileHit(level, state, hit, arrow);
-            test.assertTrue(events.size() == 2 && events.getLast().get(1).equals(80.0), "Arrow missed the origin");
+            test.assertTrue(events.size() == 3 && events.getLast().get(1).equals(80.0), "Arrow missed the origin");
             state.useWithoutItem(level, player, new BlockHitResult(Vec3.atCenterOf(pos).add(-0.49, 0, -0.5),
                     Direction.NORTH, pos, false));
-            test.assertTrue(events.size() == 2, "Bezel generated a touch");
+            test.assertTrue(events.size() == 3, "Bezel generated a touch");
 
             test.setBlock(POS.above(), Blocks.REDSTONE_BLOCK);
             test.assertTrue(observer.invoke(id, "isOn")[0].equals(false), "Remote redstone did not turn wall off");
@@ -1807,7 +1856,8 @@ public class ComputerCaseGameTest {
             test.assertItemEntityCountIs(item("floppy_disk").getItem(), POS, 2, 1);
             player.setShiftKeyDown(true);
             player.setItemInHand(InteractionHand.MAIN_HAND, item("openos_disk"));
-            test.useBlock(POS, player);
+            player.getMainHandItem().useOn(new UseOnContext(player, InteractionHand.MAIN_HAND,
+                    new BlockHitResult(Vec3.atCenterOf(pos), Direction.NORTH, pos, false)));
             test.assertTrue(!(boolean) pc.invoke(id, "isEmpty")[0] && player.getMainHandItem().isEmpty(), "Sneak insert failed");
             test.useBlock(POS, player);
             test.assertTrue((boolean) pc.invoke(id, "isEmpty")[0], "Sneak eject failed");
