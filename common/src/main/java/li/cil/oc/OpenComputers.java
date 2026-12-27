@@ -3,6 +3,7 @@ package li.cil.oc;
 import dev.architectury.attachment.AttachmentRegistry;
 import dev.architectury.attachment.AttachmentType;
 import dev.architectury.event.events.common.LifecycleEvent;
+import dev.architectury.event.events.common.TickEvent;
 import dev.architectury.extensions.injected.InjectedAttachmentHolderExtension;
 import dev.architectury.platform.Platform;
 import li.cil.oc.config.OCConfig;
@@ -171,6 +172,8 @@ public final class OpenComputers {
     }
 
     public static void init() {
+        TickEvent.SERVER_LEVEL_POST.register(level ->
+                WIRING.getOrCreate((InjectedAttachmentHolderExtension) level).update(level::isLoaded));
         LifecycleEvent.SERVER_LEVEL_UNLOAD.register(level -> {
             WIRING.remove((InjectedAttachmentHolderExtension) level);
             var workers = WORKERS.remove((InjectedAttachmentHolderExtension) level);

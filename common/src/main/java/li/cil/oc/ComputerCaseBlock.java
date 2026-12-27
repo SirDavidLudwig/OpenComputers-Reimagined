@@ -51,7 +51,10 @@ final class ComputerCaseBlock extends HorizontalDirectionalBlock implements Enti
         if (!state.getValue(LIT) && (level.isClientSide() || tier == 4 ||
                 OCConfig.UNLIMITED_POWER.get() || OCConfig.ENERGY_PER_TICK.get() == 0)) return null;
         if (level.isClientSide()) return (world, pos, current, entity) -> CaseSound.hum((ComputerCaseEntity) entity);
-        return (world, pos, current, entity) -> ((ComputerCaseEntity) entity).tick();
+        return (world, pos, current, entity) -> {
+            var pc = (ComputerCaseEntity) entity;
+            pc.grid.ticking.add(pc);
+        };
     }
 
     @Override

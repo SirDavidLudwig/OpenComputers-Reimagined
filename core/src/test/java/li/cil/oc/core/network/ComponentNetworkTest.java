@@ -152,6 +152,57 @@ class ComponentNetworkTest {
     }
 
     @Test
+    void batchPublishesOnlyTheSettledTopologyEvenOnFailure() {
+        computer.connect(device);
+        device.attach(new Component<>(TYPE, state), NETWORK);
+        var neighbor = network.addNode(NETWORK);
+        neighbor.attach(new Component<>(TYPE, new AtomicInteger()), NONE);
+        device.connect(neighbor);
+        var before = computer.components();
+        events.clear();
+        network.batch(() -> {
+            device.setVisibility(NONE);
+            network.batch(() -> neighbor.setVisibility(NETWORK));
+            assertSame(before, computer.components());
+            neighbor.remove();
+            device.setVisibility(NETWORK);
+        });
+        assertSame(state, computer.device(DEVICE));
+        assertTrue(events.isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> network.batch(() -> {
+            device.setVisibility(NONE);
+            computer.connect(computer);
+        }));
+        assertEquals(List.of(removed(DEVICE)), events);
+        assertNull(computer.device(DEVICE));
+        device.setVisibility(NETWORK);
+        assertEquals(List.of(removed(DEVICE), added(DEVICE)), events);
+    }
+
+    @Test
+    void hidingALeafBeforeCuttingItsLastLinkStillRefreshesTheComputer() {
+        computer.connect(device);
+        device.attach(new Component<>(TYPE, state), NETWORK);
+        events.clear();
+        network.batch(() -> {
+            device.setVisibility(NONE);
+            computer.disconnect(device);
+        });
+        assertEquals(List.of(removed(DEVICE)), events);
+        assertNull(computer.device(DEVICE));
+
+        device.setVisibility(NETWORK);
+        computer.connect(device);
+        events.clear();
+        network.batch(() -> {
+            device.setVisibility(NONE);
+            device.remove();
+        });
+        assertEquals(List.of(removed(DEVICE)), events);
+        assertTrue(computer.components().isEmpty());
+    }
+
+    @Test
     void visibilityChangesAffectOnlyComputersThatGainOrLoseAccess() {
         var remoteEvents = new ArrayList<List<Object>>();
         var remote = network.addComputer(UUID.randomUUID(),

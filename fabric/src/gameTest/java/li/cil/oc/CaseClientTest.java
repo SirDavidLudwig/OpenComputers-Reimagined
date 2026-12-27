@@ -234,7 +234,60 @@ public class CaseClientTest implements FabricClientGameTest {
             context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu &&
                     menu.screen.currentDisplay().cell(1, 1).background() == 0x0000ff);
             context.takeScreenshot("ram-removed");
+            checkPartialWall(context, world);
         }
+    }
+
+    private static void checkPartialWall(ClientGameTestContext context, TestSingleplayerContext world) {
+        var connection = world.getConnection();
+        var left = context.computeOnClient(mc -> {
+            var p = mc.player.blockPosition();
+            return new net.minecraft.core.BlockPos((p.getX() & ~15) + 31, p.getY() + 5, p.getZ());
+        });
+        var right = left.east();
+        world.getServer().runOnServer(server -> {
+            var level = connection.getServerLevel();
+            var source = (ScreenEntity) level.getBlockEntity(connection.getServerPlayer().blockPosition().east(2).above());
+            var state = source.getBlockState().setValue(ScreenBlock.FACING, Direction.SOUTH);
+            level.setBlockAndUpdate(left, state);
+            level.setBlockAndUpdate(right, state);
+            level.setBlockAndUpdate(left.above(), BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:keyboard"))
+                    .defaultBlockState().setValue(KeyboardBlock.FACE, net.minecraft.world.level.block.state.properties.AttachFace.FLOOR));
+            var origin = (ScreenEntity) level.getBlockEntity(left);
+            origin.display = CaseFrame.decode(CaseFrame.snapshot(source.display));
+            origin.sync();
+        });
+        context.waitFor(mc -> mc.level.getBlockEntity(right) instanceof ScreenEntity panel
+                && panel.currentDisplay() != null && panel.hasKeyboard() && !panel.rendersDisplay()
+                && mc.level.getBlockEntity(left) instanceof ScreenEntity origin && origin.rendersDisplay());
+        var chunk = net.minecraft.world.level.ChunkPos.containing(left);
+        context.runOnClient(mc -> mc.getConnection().handleForgetLevelChunk(
+                new net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket(chunk)));
+        context.waitTicks(3);
+        context.runOnClient(mc -> {
+            var panel = (ScreenEntity) mc.level.getBlockEntity(right);
+            if (mc.level.isLoaded(left) || panel.currentDisplay() == null || !panel.hasKeyboard())
+                throw new AssertionError("Losing the origin chunk blanked the terminal or lost its keyboard");
+            var renderer = new ScreenRenderer();
+            var state = renderer.createRenderState();
+            renderer.extractRenderState(panel, state, 0, net.minecraft.world.phys.Vec3.atCenterOf(right.south()), null);
+            if (state.display == null) throw new AssertionError("No renderer for the remaining chunk");
+        });
+        world.getServer().runOnServer(server -> {
+            var level = connection.getServerLevel();
+            var origin = (ScreenEntity) level.getBlockEntity(left);
+            origin.display = null;
+            origin.sync();
+            level.removeBlock(left.above(), false);
+        });
+        context.waitFor(mc -> mc.level.getBlockEntity(right) instanceof ScreenEntity panel
+                && panel.currentDisplay() == null && !panel.hasKeyboard());
+        world.getServer().runOnServer(server -> {
+            var level = connection.getServerLevel();
+            connection.getServerPlayer().connection.send(new net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket(
+                    level.getChunkAt(left), level.getChunkSource().getLightEngine(), null, null));
+        });
+        context.waitFor(mc -> mc.level.getBlockEntity(left) instanceof ScreenEntity);
     }
 
     private static void checkFlatDisplay(ClientGameTestContext context, TestSingleplayerContext world,

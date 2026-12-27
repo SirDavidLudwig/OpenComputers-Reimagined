@@ -16,8 +16,11 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import static li.cil.oc.core.network.Visibility.*;
 
@@ -27,9 +30,55 @@ class WiredEntity extends BlockEntity {
         final ComponentNetwork network = new ComponentNetwork();
         final Map<BlockPos, WiredEntity> blocks = new HashMap<>();
         final Map<UUID, ScreenEntity> screens = new HashMap<>();
+        final Set<ComputerCaseEntity> ticking = new LinkedHashSet<>();
+        private final Set<WiredEntity> pending = new LinkedHashSet<>();
+
+        // Minecraft can drop a chunk below FULL without disposing its block entities.
+        void update(Predicate<BlockPos> loaded) {
+            for (var block : blocks.values()) {
+                boolean available = loaded.test(block.worldPosition);
+                if (available != block.active) {
+                    block.active = available;
+                    pending.add(block);
+                }
+            }
+            flush();
+            // Only run cases Minecraft ticked, after all peripherals have joined.
+            for (var pc : ticking) if (pc.active && !pc.isRemoved()) pc.tick();
+            ticking.clear();
+        }
+
+        void flush() {
+            if (pending.isEmpty()) return;
+            var changes = new LinkedHashSet<>(pending);
+            pending.clear();
+            network.batch(() -> {
+                // Release old addresses before registering replacements from the same save.
+                for (var block : changes) {
+                    if (blocks.get(block.worldPosition) != block) block.removePort();
+                }
+                var affected = new LinkedHashSet<ScreenEntity>();
+                for (var block : changes) {
+                    if (blocks.get(block.worldPosition) == block) {
+                        if (block.port == null) block.port = block.createPort();
+                        block.link();
+                        if (block instanceof ScreenEntity screen) {
+                            if (screen.active) affected.add(screen);
+                            else screen.deactivate();
+                        }
+                    }
+                    for (var side : Direction.values()) {
+                        var neighbor = blocks.get(block.worldPosition.relative(side));
+                        if (neighbor instanceof ScreenEntity screen && screen.active) affected.add(screen);
+                    }
+                }
+                while (!affected.isEmpty()) affected.getFirst().rebuild(affected);
+            });
+        }
     }
 
     Grid grid;
+    boolean active = true;
     Node port;
     private UUID keyboardId;
 
@@ -43,12 +92,17 @@ class WiredEntity extends BlockEntity {
 
     @Override public void clearRemoved() {
         super.clearRemoved();
-        if (level == null || level.isClientSide() || port != null) return;
+        if (level == null || level.isClientSide() || (grid != null && grid.blocks.get(worldPosition) == this)) return;
         grid = OpenComputers.WIRING.getOrCreate((InjectedAttachmentHolderExtension) level);
         var previous = grid.blocks.put(worldPosition, this);
         if (previous != null && previous != this) previous.leave();
-        port = createPort();
-        link();
+        if (this instanceof ScreenEntity) {
+            grid.pending.add(this);
+        } else {
+            port = createPort();
+            link();
+            if (getBlockState().getBlock() instanceof KeyboardBlock) grid.pending.add(this);
+        }
     }
 
     Node createPort() {
@@ -80,23 +134,35 @@ class WiredEntity extends BlockEntity {
         if (keyboardId != null) output.store("keyboard", UUIDUtil.CODEC, keyboardId);
     }
 
-    private void link() {
+    void changedWiring() {
+        if (grid != null) grid.pending.add(this);
+    }
+
+    void link() {
         for (var side : Direction.values()) {
             var other = grid.blocks.get(worldPosition.relative(side));
-            if (other == null) continue;
-            if (CableBlock.connects(getBlockState(), side, other.getBlockState())) port.connect(other.port);
+            if (other == null || other.port == null) continue;
+            if (active && other.active && CableBlock.connects(getBlockState(), side, other.getBlockState())) port.connect(other.port);
             else port.disconnect(other.port);
         }
     }
 
     @Override public void setBlockState(BlockState state) {
         super.setBlockState(state);
-        if (port != null && !(state.getBlock() instanceof CableBlock)) link();
+        if (grid == null || state.getBlock() instanceof CableBlock) return;
+        if (this instanceof ScreenEntity || state.getBlock() instanceof KeyboardBlock) grid.pending.add(this);
+        else if (port != null) link();
     }
 
     void leave() {
-        if (port == null) return;
+        if (grid == null) return;
         grid.blocks.remove(worldPosition, this);
+        if (this instanceof ScreenEntity || getBlockState().getBlock() instanceof KeyboardBlock) grid.pending.add(this);
+        if (!(this instanceof ScreenEntity)) removePort();
+    }
+
+    void removePort() {
+        if (port == null) return;
         grid.screens.remove(port.address());
         port.remove();
         port = null;

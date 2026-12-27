@@ -45,11 +45,12 @@ final class ScreenRenderer implements BlockEntityRenderer<ScreenEntity, ScreenRe
         var pos = entity.getBlockPos();
         state.lightCoords = net.minecraft.util.LightCoordsUtil.getLightCoords(entity.getLevel(), pos.relative(front));
         state.display = null;
-        if (entity.tile.origin() && entity.display != null
+        if (entity.rendersDisplay()
                 && camera.subtract(Vec3.atCenterOf(pos)).dot(front.getUnitVec3()) > 0) {
             int w = entity.tile.width(), h = entity.tile.height();
-            var end = pos.relative(entity.right(), w - 1).relative(entity.up(), h - 1);
-            var bounds = AABB.encapsulatingFullBlocks(pos, end);
+            var origin = entity.originPos();
+            var end = origin.relative(entity.right(), w - 1).relative(entity.up(), h - 1);
+            var bounds = AABB.encapsulatingFullBlocks(origin, end);
             // The old renderer measured from a box twice the wall's size.
             var range = bounds.inflate(bounds.getXsize() / 2, bounds.getYsize() / 2, bounds.getZsize() / 2);
             if (range.distanceToSqr(camera) <= 20 * 20 * Math.min(w, h)) state.display = entity.display;
@@ -77,7 +78,7 @@ final class ScreenRenderer implements BlockEntityRenderer<ScreenEntity, ScreenRe
         state.pitch = entity.getBlockState().getValue(ScreenBlock.PITCH);
     }
 
-    // The origin draws the entire text surface, which may cross a section boundary.
+    // One loaded panel draws the entire text surface, which may cross a section boundary.
     @Override public boolean shouldRenderOffScreen() { return true; }
 
     private static String part(int x, int y, int w, int h, boolean upright) {
@@ -144,7 +145,7 @@ final class ScreenRenderer implements BlockEntityRenderer<ScreenEntity, ScreenRe
         int width = display.viewportWidth() * 4, height = display.viewportHeight() * 8;
         int w = state.tile.width(), h = state.tile.height();
         float scale = (float) state.tile.scale(display.viewportWidth(), display.viewportHeight()) / 4;
-        pose.translate((w - 1) / 2f, (h - 1) / 2f, 0.504);
+        pose.translate((w - 1) / 2f - state.tile.x(), (h - 1) / 2f - state.tile.y(), 0.504);
         pose.scale(scale, -scale, scale);
         pose.translate(-width / 2f, -height / 2f, 0);
         for (int y = 0; y < height; y += 8) {

@@ -24,6 +24,7 @@ public final class ComponentNetwork {
     private final Map<UUID, Node> nodes = new HashMap<>();
     private final ArrayDeque<Runnable> signals = new ArrayDeque<>();
     private boolean dispatching;
+    private Set<Node> deferred;
 
     public boolean contains(UUID address) { return nodes.containsKey(address); }
 
@@ -47,8 +48,29 @@ public final class ComponentNetwork {
         return node;
     }
 
+    /** Publish discovery once for a host topology edit. Completed changes stand if the edit fails. */
+    public void batch(Runnable edit) {
+        if (deferred != null) {
+            edit.run();
+            return;
+        }
+        var roots = new LinkedHashSet<Node>();
+        deferred = roots;
+        try {
+            edit.run();
+        } finally {
+            deferred = null;
+            roots.removeIf(node -> node.removed);
+            refresh(roots);
+        }
+    }
+
     // A cut can leave several disjoint groups. Visit each affected group once.
     private void refresh(Collection<Node> roots) {
+        if (deferred != null) {
+            deferred.addAll(roots);
+            return;
+        }
         var pending = new LinkedHashSet<>(roots);
         while (!pending.isEmpty()) {
             var group = pending.getFirst().connected();
@@ -159,9 +181,9 @@ public final class ComponentNetwork {
             return true;
         }
 
-        // Adding or removing a cable end cannot change any computer's visible components.
+        // During a batch even a hidden leaf may still be visible in the published view.
         private boolean isPassiveLeaf() {
-            return caller == null && visibility == Visibility.NONE && neighbors.size() == 1;
+            return deferred == null && caller == null && visibility == Visibility.NONE && neighbors.size() == 1;
         }
 
         public boolean disconnect(Node other) {

@@ -32,6 +32,8 @@ Place screens of the same tier, color and orientation in a rectangle up to **8 b
 
 The bottom-left panel as seen from the front keeps its address and picture. The other panels clear their old images. The wall counts as one screen, shares every attached keyboard and uses the same GPU resolution limits as one panel. Power use scales with the panel count and lit area. `component.screen.getAspectRatio()` returns the width and height in blocks. Removing a panel or unloading its chunk can split the wall. A redstone pulse on any panel toggles the whole screen once, even with overlapping signals.
 
+At the end of each server tick, the mod groups loaded panels in a fixed order. Computers see only the resulting screens, so loading a wall panel by panel does not temporarily use extra component slots. Only the bottom-left panel saves the picture. If the server still has the whole wall loaded, you can view it and use its keyboard from any visible panel, even when the bottom-left panel is outside your client’s view distance.
+
 On Tier 2 and 3, use the glass with an empty hand to send a `touch` event. With a keyboard attached, sneak to touch and use normally to open the terminal. `component.screen.setTouchModeInverted(true)` swaps those actions. Without a keyboard, sneak to open the read-only terminal. Player-fired arrows can also touch the glass. Tier 3 supports fractional, zero-based coordinates with `component.screen.setPrecise(true)`. Otherwise coordinates start at one. Walking on a face-up display sends `walk` with the panel column and row from the upper left.
 
 ### Connecting computers

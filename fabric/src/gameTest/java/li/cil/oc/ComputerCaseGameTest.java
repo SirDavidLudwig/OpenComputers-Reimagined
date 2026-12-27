@@ -238,6 +238,7 @@ public class ComputerCaseGameTest {
     private static void step(ComputerCaseEntity pc) {
         pc.awaitExecution();
         pc.clock = () -> pc.uptime() * 50_000_000L;
+        pc.grid.flush();
         pc.tick();
         pc.awaitExecution();
     }
@@ -267,6 +268,180 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void noIntermediateScreenEvents(GameTestHelper test) {
+        var player = near(test);
+        var panel = ((TerminalMenu) terminal(test, POS, player, 2)).screen;
+        var grid = panel.grid;
+        grid.update(test.getLevel()::isLoaded);
+        var events = new java.util.ArrayList<String>();
+        var observer = grid.network.addComputer(UUID.randomUUID(), (name, args) -> events.add(name));
+        try {
+            observer.connect(panel.port);
+            events.clear();
+            terminal(test, POS.east(), player, 2);
+            terminal(test, POS.east(2), player, 2);
+            test.assertTrue(events.isEmpty() && observer.device(panel.address()) != null,
+                    "Unsettled origin was announced: " + events);
+            grid.update(test.getLevel()::isLoaded);
+            test.assertTrue(events.equals(java.util.List.of("component_removed", "component_added")),
+                    "Expected a single origin swap: " + events);
+        } finally {
+            observer.remove();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void screenReattachedWithinTick(GameTestHelper test) {
+        var panel = ((TerminalMenu) terminal(test, POS, near(test), 2)).screen;
+        var level = test.getLevel();
+        panel.grid.update(level::isLoaded);
+        var port = panel.port;
+        level.removeBlockEntity(panel.getBlockPos());
+        level.setBlockEntity(panel);
+        panel.grid.update(level::isLoaded);
+        test.assertTrue(port != null && panel.port == port && panel.grid.blocks.get(panel.getBlockPos()) == panel,
+                "Reattached screen lost its port");
+        test.succeed();
+    }
+
+    @GameTest
+    public void pendingOriginCannotReceiveInput(GameTestHelper test) {
+        var player = near(test);
+        var panel = ((TerminalMenu) terminal(test, POS, player, 2)).screen;
+        var origin = ((TerminalMenu) terminal(test, POS.east(), player, 2)).screen;
+        panel.grid.flush();
+        test.destroyBlock(POS.east());
+        terminal(test, POS.east(), player, 2);
+        test.assertTrue(!panel.touch(player, Vec3.atCenterOf(panel.getBlockPos()), false),
+                "Touch went to an uncommitted replacement origin");
+        panel.grid.flush();
+        test.assertTrue(panel.touch(player, Vec3.atCenterOf(panel.getBlockPos()), false),
+                "Touch did not recover after replacing " + origin.address());
+        test.succeed();
+    }
+
+    @GameTest
+    public void inactiveOriginCannotOverwriteNewWall(GameTestHelper test) {
+        var level = test.getLevel();
+        var base = test.absolutePos(POS);
+        var west = new BlockPos(base.getX() | 15, base.getY() + 20, base.getZ());
+        var east = west.east();
+        var state = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:screen_2"))
+                .defaultBlockState().setValue(FACING, Direction.SOUTH);
+        level.setBlockAndUpdate(west, state);
+        level.setBlockAndUpdate(east, state);
+        try {
+            var origin = (ScreenEntity) level.getBlockEntity(west);
+            var relay = (ScreenEntity) level.getBlockEntity(east);
+            origin.grid.flush();
+            test.assertTrue(!relay.tile.origin(), "Expected one cross-chunk wall");
+            origin.grid.update(pos -> !pos.equals(west));
+            test.assertTrue(relay.tile.origin(), "Missing replacement origin");
+            // The worker can finish after the two panels have stopped sharing a display.
+            origin.display = new TextScreen(DisplayTier.TWO);
+            origin.sync();
+            var registries = level.registryAccess();
+            test.assertTrue(relay.getUpdateTag(registries).getByteArray("display").orElseThrow().length == 0,
+                    "Late frame overwrote a different wall");
+            origin.grid.update(level::isLoaded);
+            test.assertTrue(relay.getUpdateTag(registries).getByteArray("display").orElseThrow().length > 0,
+                    "Lost the last frame when the wall rejoined");
+        } finally {
+            level.removeBlock(west, false);
+            level.removeBlock(east, false);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void stagedWallReload(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        var player = near(test);
+        var pc = place(test, POS, "computer_case_3");
+        var parts = menu(pc, player);
+        equip(parts);
+        parts.getSlot(0).set(item("cpu_1"));
+        var base = POS.above();
+        var state = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:screen_2"))
+                .defaultBlockState().setValue(FACING, Direction.SOUTH);
+        var copies = new BlockEntity[20];
+        for (int i = 0; i < 20; i++) {
+            var pos = test.absolutePos(base.east(i / 5).above(i % 5));
+            level.setBlockAndUpdate(pos, state);
+            var panel = level.getBlockEntity(pos);
+            copies[i] = BlockEntity.loadStatic(pos, state, panel.saveWithFullMetadata(level.registryAccess()), level.registryAccess());
+        }
+        var origin = test.getBlockEntity(base, ScreenEntity.class);
+        var grid = origin.grid;
+        grid.update(level::isLoaded);
+        var events = new java.util.ArrayList<String>();
+        var observer = grid.network.addComputer(UUID.randomUUID(), (event, args) -> events.add(event));
+        try {
+            observer.connect(origin.port);
+            pc.toggle();
+            await(test, pc, "OpenOS", 500);
+            var original = origin.display;
+            events.clear();
+            // Model the chunk becoming unavailable while Minecraft still retains its block entities.
+            var west = new java.util.HashSet<BlockPos>();
+            var east = new java.util.HashSet<BlockPos>();
+            for (int i = 0; i < copies.length; i++) (i < 5 ? west : east).add(copies[i].getBlockPos());
+            grid.update(pos -> !east.contains(pos));
+            test.assertTrue(origin.tile.width() == 1 && origin.tile.height() == 5
+                    && !observer.canReach(test.getBlockEntity(base.east(), ScreenEntity.class).address()),
+                    "Unavailable panels stayed on the network");
+            grid.update(level::isLoaded);
+            test.assertTrue(origin.tile.width() == 4 && origin.tile.height() == 5, "Failed to restore retained panels");
+
+            for (int i = 5; i < 20; i++) level.removeBlockEntity(copies[i].getBlockPos());
+            grid.update(level::isLoaded);
+            test.assertTrue(events.isEmpty(), "Transient components while shrinking: " + events);
+            for (int index : new int[]{18, 14, 16, 8, 9, 12, 19, 15, 13, 5, 7, 10, 11, 6, 17}) {
+                level.setBlockEntity(copies[index]);
+                if (index == 5) {
+                    var current = pc.getBlockState();
+                    current.getTicker(level, OpenComputers.CASE_ENTITY.get()).tick(level, pc.getBlockPos(), current, pc);
+                }
+                test.assertTrue(observer.components().size() == 1 && origin.tile.width() == 1,
+                        "Published a partial wall");
+            }
+            grid.update(level::isLoaded);
+            for (int i = 0; i < 24; i++) step(pc);
+            test.assertTrue(events.isEmpty() && observer.components().size() == 1
+                    && origin.tile.width() == 4 && origin.tile.height() == 5, "Fragmented wall: " + events);
+            test.assertTrue(pc.powered() && original == pc.screen() && text(pc).contains("OpenOS"), "Lost CPU or origin frame");
+            grid.update(pos -> !west.contains(pos));
+            var second = (ScreenEntity) copies[5];
+            test.assertTrue(observer.components().isEmpty() && second.tile.origin() && second.tile.width() == 3,
+                    "Unavailable origin stayed visible");
+            grid.update(level::isLoaded);
+            test.assertTrue(original == origin.display && text(original).contains("OpenOS"), "Origin was cleared while absent");
+        } finally {
+            observer.remove();
+            pc.toggle();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void previousTickCannotFreezePartialMerges(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = near(test);
+        var bottom = ((TerminalMenu) terminal(test, POS, player, 2)).screen;
+        terminal(test, POS.east(), player, 2);
+        bottom.grid.update(level::isLoaded);
+        test.runAfterDelay(2, () -> {
+            terminal(test, POS.above(), player, 2);
+            test.runAfterDelay(2, () -> {
+                test.assertTrue(bottom.tile.origin() && bottom.tile.height() == 2,
+                        "Earlier horizontal merge changed the final L layout");
+                test.succeed();
+            });
+        });
+    }
+
+    @GameTest
     public void mergedScreens(GameTestHelper test) throws Exception {
         var player = near(test);
         var left = (TerminalMenu) terminal(test, POS.east(2), player, 2);
@@ -277,10 +452,12 @@ public class ComputerCaseGameTest {
         });
         var id = left.screen.address();
         try {
+            left.screen.grid.flush();
             observer.connect(left.screen.port);
             changes.clear();
             var middle = (TerminalMenu) terminal(test, POS.east(), player, 2);
             var right = (TerminalMenu) terminal(test, POS, player, 2);
+            left.screen.grid.flush();
             test.assertTrue(changes.isEmpty(), "Hidden panels announced themselves: " + changes);
             test.assertTrue(observer.device(middle.screen.address()) == null && observer.device(right.screen.address()) == null,
                     "Merged panels took extra component slots");
@@ -298,13 +475,16 @@ public class ComputerCaseGameTest {
             var registries = level.registryAccess();
             var data = middle.screen.saveWithFullMetadata(registries);
             level.removeBlockEntity(pos);
+            left.screen.grid.flush();
             test.assertTrue(observer.device(id) != null && !left.screen.hasKeyboard()
                     && java.util.Arrays.equals(observer.invoke(id, "getAspectRatio"), new Object[]{1, 1}), "Unloaded gap bridged");
             level.setBlockEntity(BlockEntity.loadStatic(pos, level.getBlockState(pos), data, registries));
+            left.screen.grid.flush();
             test.assertTrue(left.screen.hasKeyboard() && observer.device(right.screen.address()) == null,
                     "Panel did not rejoin on reload");
             test.destroyBlock(POS.east());
             terminal(test, POS.east(), player, 1);
+            left.screen.grid.flush();
             test.assertTrue(observer.device(right.screen.address()) != null && !left.screen.hasKeyboard()
                     && !left.clickMenuButton(player, 321), "Different tier bridged the displays");
         } finally {
@@ -323,6 +503,7 @@ public class ComputerCaseGameTest {
         var side = ((TerminalMenu) terminal(test, POS.east(), player, 2)).screen;
         var observer = bottom.grid.network.addComputer(UUID.randomUUID(), (event, args) -> true);
         try {
+            bottom.grid.flush();
             observer.connect(bottom.port);
             bottom.display = (TextScreen) observer.device(bottom.address());
             observer.invoke(bottom.address(), "setTouchModeInverted", true);
@@ -338,6 +519,7 @@ public class ComputerCaseGameTest {
             test.assertTrue(restored.getUpdateTag(registries).getByteArray("display").orElseThrow().length == 0,
                     "Hidden frame leaked to clients");
             level.setBlockEntity(copies.get(2));
+            restored.grid.flush();
             observer.connect(restored.port);
             test.assertTrue(restored.display != null && observer.invoke(restored.address(), "isTouchModeInverted")[0].equals(true),
                     "Temporary horizontal merge erased the vertical display");
@@ -366,14 +548,35 @@ public class ComputerCaseGameTest {
         var origin = (ScreenEntity) panels.get(6);
         var observer = origin.grid.network.addComputer(UUID.randomUUID(), (event, args) -> true);
         try {
+            origin.grid.flush();
             observer.connect(origin.port);
             test.assertTrue(observer.components().size() == 1 && java.util.Arrays.equals(
                     observer.invoke(origin.address(), "getAspectRatio"), new Object[]{3, 3}),
                     "Reload order fragmented a full wall: " + observer.components());
             observer.invoke(origin.address(), "setTouchModeInverted", true);
             test.destroyBlock(POS.above(2));
+            origin.grid.flush();
             test.assertTrue(observer.invoke(origin.address(), "isTouchModeInverted")[0].equals(false),
                     "Split wall retained inverted mode");
+        } finally {
+            observer.remove();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void wallPowerDuringAssembly(GameTestHelper test) throws Exception {
+        var player = near(test);
+        var origin = ((TerminalMenu) terminal(test, POS.east(), player, 2)).screen;
+        terminal(test, POS, player, 2);
+        test.setBlock(POS.above(), Blocks.REDSTONE_BLOCK);
+        test.setBlock(POS.east().above(), Blocks.REDSTONE_BLOCK);
+        origin.grid.flush();
+        var observer = origin.grid.network.addComputer(UUID.randomUUID(), (name, args) -> true);
+        try {
+            observer.connect(origin.port);
+            test.assertTrue(observer.invoke(origin.address(), "isOn")[0].equals(false),
+                    "Power during assembly did not toggle the final wall exactly once");
         } finally {
             observer.remove();
         }
@@ -392,6 +595,7 @@ public class ComputerCaseGameTest {
             return true;
         });
         try {
+            left.grid.flush();
             observer.connect(left.port);
             var id = left.address();
             var pos = right.getBlockPos();
@@ -422,6 +626,7 @@ public class ComputerCaseGameTest {
             var flat = state.setValue(ScreenBlock.PITCH, Direction.UP);
             level.setBlockAndUpdate(pos, flat);
             level.setBlockAndUpdate(left.getBlockPos(), flat);
+            left.grid.flush();
             events.clear();
             block.stepOn(level, pos, flat, player);
             block.stepOn(level, pos, flat, player);
@@ -443,18 +648,22 @@ public class ComputerCaseGameTest {
         var level = test.getLevel();
         var observer = left.grid.network.addComputer(UUID.randomUUID(), (event, args) -> true);
         try {
+            left.grid.flush();
             observer.connect(left.port);
             var pos = right.getBlockPos();
             var state = right.getBlockState();
             var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.NORTH, pos, false);
             var red = new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:red_dye")));
             state.useItemOn(red, level, player, InteractionHand.MAIN_HAND, hit);
+            left.grid.flush();
             test.assertTrue(observer.device(right.address()) != null && red.getCount() == 1, "Dye did not split the wall");
             var data = right.saveWithFullMetadata(level.registryAccess());
             level.removeBlockEntity(pos);
             level.setBlockEntity(BlockEntity.loadStatic(pos, state, data, level.registryAccess()));
+            left.grid.flush();
             test.assertTrue(observer.device(right.address()) != null, "Color lost on reload");
             state.useItemOn(new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:yellow_dye"))), level, player, InteractionHand.MAIN_HAND, hit);
+            left.grid.flush();
             test.assertTrue(observer.device(right.address()) == null, "Tier color did not rejoin the wall");
         } finally {
             observer.remove();
@@ -478,16 +687,19 @@ public class ComputerCaseGameTest {
                 var origin = (ScreenEntity) level.getBlockEntity(pos);
                 var observer = origin.grid.network.addComputer(UUID.randomUUID(), (event, args) -> true);
                 try {
+                    origin.grid.flush();
                     observer.connect(origin.port);
                     var id = origin.address();
                     test.assertTrue(observer.device(id) != null && java.util.Arrays.equals(observer.invoke(id, "getAspectRatio"),
                             new Object[]{2, 2}), "Wrong 2x2 origin " + state);
                     level.setBlockAndUpdate(corner, state.setValue(FACING, yaw.getClockWise()));
+                    origin.grid.flush();
                     var other = (ScreenEntity) level.getBlockEntity(corner);
                     var shape = observer.invoke(id, "getAspectRatio");
                     test.assertTrue((int) shape[0] * (int) shape[1] == 2
                             && observer.device(other.address()) != null, "Rotated corner remained joined " + state);
                     level.setBlockAndUpdate(corner, state);
+                    origin.grid.flush();
                     test.assertTrue(java.util.Arrays.equals(observer.invoke(id, "getAspectRatio"), new Object[]{2, 2}),
                             "Failed to rejoin " + state);
                 } finally {
@@ -521,6 +733,7 @@ public class ComputerCaseGameTest {
                     test.assertTrue(state.getValue(FACING) == heading.getOpposite(), "Lost screen heading: " + state);
                     level.setBlockAndUpdate(pos, state);
                     var screen = (ScreenEntity) level.getBlockEntity(pos);
+                    screen.grid.flush();
                     for (var side : Direction.values()) {
                         var cable = (WiredEntity) level.getBlockEntity(pos.relative(side));
                         var arm = PipeBlock.PROPERTY_BY_DIRECTION.get(side.getOpposite());
@@ -591,6 +804,7 @@ public class ComputerCaseGameTest {
         // A legacy wall keyboard belonged to its supporting screen, even with a screen above it.
         var upper = (TerminalMenu) terminal(test, pos.east().above(), player, 1);
         test.getLevel().removeBlockEntity(test.absolutePos(pos.east()));
+        upper.screen.grid.flush();
         test.assertTrue(upper.clickMenuButton(player, 321), "Upper panel couldn't share wall keyboard");
         var wallId = UUID.nameUUIDFromBytes((((TerminalMenu) terminal).screen.address() + "/east")
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -752,6 +966,7 @@ public class ComputerCaseGameTest {
         level.removeBlockEntity(absolute);
         var panel = (ScreenEntity) BlockEntity.loadStatic(absolute, level.getBlockState(absolute), saved, registries);
         level.setBlockEntity(panel);
+        panel.grid.flush();
         var restored = CaseFrame.decode(panel.getUpdateTag(registries).getByteArray("display").orElseThrow());
         test.assertTrue(restored != null && text(restored).contains("\nresumed\n"), "Detached screen lost its saved frame");
         cable(test, POS.above());
@@ -786,6 +1001,7 @@ public class ComputerCaseGameTest {
             return true;
         });
         try {
+            base.screen.grid.flush();
             observer.connect(base.screen.port);
             test.assertTrue(base.screen.hasKeyboard() && side.screen.hasKeyboard(), "Only one adjacent screen found the keyboard");
             for (var menu : java.util.List.of(base, side)) {
@@ -898,6 +1114,7 @@ public class ComputerCaseGameTest {
             stations.add(new Station(pc, player, display, "station" + i));
             pc.toggle();
         }
+        stations.getFirst().pc.grid.flush();
         // GameTest fast-forwards time. Queue the entire batch before waiting on any worker.
         int sentAt = 0;
         for (int tick = 1; tick <= 500; tick++) {

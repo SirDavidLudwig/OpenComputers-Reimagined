@@ -24,6 +24,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
@@ -45,7 +46,9 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
     ScreenLayout tile = ScreenLayout.SINGLE;
     DyeColor color;
     private boolean redstone;
-    private long joinedAt;
+    private boolean pendingRedstone;
+    private boolean keyboard;
+    private List<ScreenEntity> relays = List.of();
     private final Map<Entity, BlockPos> steps = new WeakHashMap<>();
 
     ScreenEntity(BlockPos pos, BlockState state) {
@@ -91,13 +94,42 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
     private ScreenEntity panel(int x, int y) {
         if (tile.x() == x && tile.y() == y) return this;
         var pos = worldPosition.relative(right(), x - tile.x()).relative(up(), y - tile.y());
-        var entity = port != null ? grid.blocks.get(pos) : level.isLoaded(pos) ? level.getBlockEntity(pos) : null;
-        return entity instanceof ScreenEntity panel && panel.getBlockState() == getBlockState() && panel.color == color ? panel : null;
+        var entity = grid != null ? grid.blocks.get(pos) : level.isLoaded(pos) ? level.getBlockEntity(pos) : null;
+        if (!(entity instanceof ScreenEntity panel) || !panel.active || (grid != null && panel.port == null)
+                || panel.getBlockState() != getBlockState() || panel.color != color) return null;
+        return panel.tile.x() == x && panel.tile.y() == y
+                && panel.tile.width() == tile.width() && panel.tile.height() == tile.height() ? panel : null;
+    }
+
+    BlockPos originPos() {
+        return worldPosition.relative(right(), -tile.x()).relative(up(), -tile.y());
+    }
+
+    // One frame per intersecting chunk, including walls crossing a corner on the floor.
+    private boolean relay() {
+        long chunk = ChunkPos.pack(worldPosition);
+        return (tile.x() == 0 || ChunkPos.pack(worldPosition.relative(right(), -1)) != chunk)
+                && (tile.y() == 0 || ChunkPos.pack(worldPosition.relative(up(), -1)) != chunk);
+    }
+
+    private ScreenEntity source() {
+        if (tile.origin()) return this;
+        for (int y = 0; y < tile.height(); y++) {
+            for (int x = 0; x < tile.width(); x++) {
+                var other = panel(x, y);
+                if (other != null && other.relay()) return other;
+            }
+        }
+        return null;
+    }
+
+    boolean rendersDisplay() {
+        return display != null && relay() && source() == this;
     }
 
     TextScreen currentDisplay() {
-        var origin = panel(0, 0);
-        return origin == null ? null : origin.display;
+        var panel = level.isClientSide() ? source() : panel(0, 0);
+        return panel == null ? null : panel.display;
     }
 
     private List<ScreenEntity> panels() {
@@ -112,97 +144,78 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
         return members;
     }
 
-    @Override public void clearRemoved() {
-        boolean joining = port == null;
-        super.clearRemoved();
-        if (joining && port != null) {
-            joinedAt = level.getGameTime();
-            rebuild(List.of(this));
-        }
-    }
-
-    @Override void leave() {
-        if (port == null) return;
-        var old = panels();
-        super.leave();
-        tile = ScreenLayout.SINGLE;
-        rebuildOthers(old);
-    }
-
-    private void rebuildOthers(List<ScreenEntity> old) {
-        for (var screen : old) screen.buffer.setTouchModeInverted(false);
-        if (old.size() <= 1) return;
-        old.remove(this);
-        rebuild(old);
-    }
-
     void dye(DyeColor dye) {
         if (color == dye) return;
-        var old = panels();
         color = dye;
-        rebuildOthers(old);
-        rebuild(List.of(this));
+        changedWiring();
         publish();
     }
 
-    @Override public void setBlockState(BlockState state) {
-        var old = port != null && state != getBlockState() ? panels() : null;
-        super.setBlockState(state);
-        if (old != null) {
-            rebuildOthers(old);
-            rebuild(List.of(this));
-        }
-    }
-
-    private void rebuild(List<ScreenEntity> broken) {
-        var first = broken.getFirst();
-        var right = first.right();
-        var up = first.up();
+    void rebuild(Set<ScreenEntity> affected) {
+        var right = right();
+        var up = up();
         var sides = List.of(right, right.getOpposite(), up, up.getOpposite());
         var plane = new TreeSet<ScreenEntity>(Comparator.comparingInt((ScreenEntity s) -> s.worldPosition.getX())
                 .thenComparingInt(s -> s.worldPosition.getY()).thenComparingInt(s -> s.worldPosition.getZ()));
-        var queue = new ArrayDeque<>(broken);
+        var queue = new ArrayDeque<ScreenEntity>();
+        queue.add(this);
         while (!queue.isEmpty()) {
             var current = queue.remove();
             if (!plane.add(current)) continue;
+            affected.remove(current);
             for (var side : sides) {
                 var neighbor = grid.blocks.get(current.worldPosition.relative(side));
-                if (neighbor instanceof ScreenEntity screen && screen.port != null
-                        && screen.getBlockState() == first.getBlockState() && screen.color == first.color) queue.add(screen);
+                if (neighbor instanceof ScreenEntity screen && screen.active && screen.port != null
+                        && screen.getBlockState() == getBlockState() && screen.color == color) queue.add(screen);
             }
         }
-        // A chunk's block entities arrive one at a time. Match the original end-of-tick merge order.
-        boolean fresh = plane.stream().allMatch(screen -> screen.joinedAt == level.getGameTime());
+        // A previous tick's rectangles cannot constrain the layout of the now-loaded plane.
         var layout = new LinkedHashMap<Point, ScreenLayout>();
         for (var screen : plane) {
             var pos = screen.worldPosition;
             var point = new Point(pos.get(right.getAxis()) * right.getAxisDirection().getStep(),
                     pos.get(up.getAxis()) * up.getAxisDirection().getStep());
-            layout.put(point, fresh || broken.contains(screen) ? ScreenLayout.SINGLE : screen.tile);
+            layout.put(point, ScreenLayout.SINGLE);
         }
         ScreenLayout.merge(layout);
         var tiles = layout.values().iterator();
         for (var screen : plane) screen.apply(tiles.next());
+        for (var screen : plane) if (screen.tile.origin()) screen.updateRelays();
+        for (var screen : plane) if (screen.pendingRedstone) screen.redstone();
+    }
+
+    void deactivate() {
+        // A late worker completion may update our frame, never a former neighbor's.
+        relays = List.of();
+        if (!tile.origin()) frame = new byte[0];
+        port.setVisibility(NONE);
+    }
+
+    private void updateRelays() {
+        var members = panels();
+        relays = members.stream().filter(ScreenEntity::relay).toList();
+        boolean attached = members.stream().anyMatch(ScreenEntity::localKeyboard);
+        for (var relay : relays) {
+            if (relay.keyboard != attached || relay.frame != frame) {
+                relay.keyboard = attached;
+                relay.frame = frame;
+                relay.publish();
+            }
+        }
     }
 
     private void apply(ScreenLayout next) {
         if (!tile.equals(next)) {
+            relays = List.of();
+            if (!tile.origin() || !next.origin()) frame = new byte[0];
+            if (!next.origin() || next.width() < tile.width() || next.height() < tile.height())
+                buffer.setTouchModeInverted(false);
             tile = next;
-            // During chunk load an apparent secondary can still become the final origin.
-            if (tile.origin()) buffer.layout(tile);
-            else if (display != null && joinedAt == level.getGameTime())
-                level.scheduleTick(worldPosition, getBlockState().getBlock(), 1);
-            else clearSecondary();
+            buffer.layout(tile);
+            if (!tile.origin()) display = null;
             publish();
-        }
+        } else if (tile.origin() && relays.isEmpty()) publish();
         port.setVisibility(tile.origin() ? NETWORK : NONE);
-    }
-
-    void clearSecondary() {
-        if (port == null || tile.origin()) return;
-        buffer.layout(tile);
-        display = null;
-        frame = new byte[0];
     }
 
     void shutdown() {
@@ -210,13 +223,18 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
         if (!display.showingError()) display = null;
         sync();
         // The last case released its device. Start the next session with a fresh buffer.
-        super.leave();
-        super.clearRemoved();
-        port.setVisibility(NETWORK);
+        grid.network.batch(() -> {
+            removePort();
+            port = createPort();
+            link();
+            port.setVisibility(active && tile.origin() ? NETWORK : NONE);
+        });
     }
 
     private boolean keyboardAt(BlockPos pos, Direction side) {
         if (!level.isLoaded(pos)) return false;
+        var neighbor = grid.blocks.get(pos);
+        if (neighbor != null && !neighbor.active) return false;
         var state = level.getBlockState(pos);
         return state.getBlock() instanceof KeyboardBlock && CableBlock.connects(getBlockState(), side, state);
     }
@@ -237,6 +255,10 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
     }
 
     boolean hasKeyboard() {
+        if (level.isClientSide()) {
+            var panel = source();
+            return panel != null && panel.keyboard;
+        }
         for (var panel : panels()) if (panel.localKeyboard()) return true;
         return false;
     }
@@ -248,7 +270,7 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
     }
 
     boolean touch(Player player, Vec3 location, boolean arrow) {
-        if (port == null) return false;
+        if (!active || port == null || isRemoved()) return false;
         var origin = panel(0, 0);
         if (origin == null) return false;
         if (!arrow && (hasKeyboard() ? player.isCrouching() == origin.buffer.inverted() : player.isCrouching()))
@@ -262,7 +284,7 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
     }
 
     void walk(Entity entity) {
-        if (port == null) return;
+        if (!active || port == null || isRemoved()) return;
         var origin = panel(0, 0);
         if (origin == null || worldPosition.equals(origin.steps.put(entity, worldPosition))) return;
         int x = tile.x() + 1, y = tile.height() - tile.y();
@@ -271,7 +293,10 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
     }
 
     void redstone() {
-        if (port == null) return;
+        if (isRemoved()) return;
+        var origin = panel(0, 0);
+        pendingRedstone = !active || port == null || origin == null;
+        if (pendingRedstone) return;
         boolean powered = false;
         for (var side : Direction.values()) {
             var pos = worldPosition.relative(side);
@@ -285,15 +310,13 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
         setChanged();
         if (!powered) return;
         for (var member : panels()) if (member != this && member.redstone) return;
-        var origin = panel(0, 0);
-        if (origin == null) return;
         var listeners = origin.port.observers();
         origin.buffer.togglePower(listeners.isEmpty() ? (event, args) -> false : listeners.getFirst());
         origin.sync();
     }
 
     boolean key(int character, int code, boolean control) {
-        if (port == null) return false;
+        if (!active || port == null || isRemoved()) return false;
         if (!tile.origin()) {
             var origin = panel(0, 0);
             return origin != null && origin.tile.origin() && origin.key(character, code, control);
@@ -311,12 +334,15 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
 
     void sync() {
         long current = display == null ? 0 : display.revision();
-        if (isRemoved() || current == revision) return;
+        if (isRemoved() || !tile.origin() || current == revision) return;
         revision = current;
         var next = CaseFrame.encode(display);
         if (Arrays.equals(frame, next)) return;
         frame = next;
-        publish();
+        for (var relay : relays) {
+            relay.frame = next;
+            relay.publish();
+        }
     }
 
     private void publish() {
@@ -330,7 +356,8 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
 
     @Override public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
         var tag = new CompoundTag();
-        tag.putByteArray("display", tile.origin() ? frame : new byte[0]);
+        tag.putByteArray("display", grid == null || (active && port != null && relay()) ? frame : new byte[0]);
+        tag.putBoolean("keyboard", keyboard);
         tag.putString("color", color.getName());
         tag.putIntArray("layout", new int[]{tile.x(), tile.y(), tile.width(), tile.height()});
         return tag;
@@ -342,6 +369,7 @@ final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider
         if (port != null) return;
         // Geometry comes from the server's loaded network, never from saved block data.
         if (level != null && level.isClientSide()) {
+            keyboard = input.getBooleanOr("keyboard", false);
             input.getIntArray("layout").ifPresent(v -> tile = new ScreenLayout(v[0], v[1], v[2], v[3]));
         }
         redstone = input.getBooleanOr("redstone", false);

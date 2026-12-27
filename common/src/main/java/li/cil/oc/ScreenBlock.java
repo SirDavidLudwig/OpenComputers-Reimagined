@@ -5,9 +5,7 @@ import li.cil.oc.core.device.DisplayTier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
@@ -92,10 +90,6 @@ final class ScreenBlock extends HorizontalDirectionalBlock implements EntityBloc
     @Override public void stepOn(Level level, BlockPos pos, BlockState state, Entity entity) {
         if (!level.isClientSide() && tier != DisplayTier.ONE && front(state) == Direction.UP
                 && level.getBlockEntity(pos) instanceof ScreenEntity screen) screen.walk(entity);
-    }
-
-    @Override protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-        if (level.getBlockEntity(pos) instanceof ScreenEntity screen) screen.clearSecondary();
     }
 
     @Override protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighbor,
