@@ -9,6 +9,7 @@ import li.cil.oc.world.level.block.entity.DiskDriveEntity;
 import li.cil.oc.world.level.block.entity.RelayEntity;
 import li.cil.oc.world.level.block.entity.RaidEntity;
 import li.cil.oc.world.level.block.entity.RackEntity;
+import li.cil.oc.world.level.block.entity.RackDrive;
 import li.cil.oc.world.level.block.entity.ServerBlade;
 import li.cil.oc.world.level.block.entity.WiredEntity;
 import net.minecraft.core.BlockPos;
@@ -57,7 +58,12 @@ public record CaseSignal(BlockPos pos, int bay, String event, Optional<Beep> ton
     public static void send(WiredEntity computer, String event, Beep tone) {
         if (!(computer.getLevel() instanceof ServerLevel level) || computer.isRemoved()) return;
         var pos = computer.getBlockPos();
-        var signal = new CaseSignal(pos, computer instanceof ServerBlade blade ? blade.bay : -1, event, Optional.ofNullable(tone));
+        int bay = switch (computer) {
+            case ServerBlade blade -> blade.bay;
+            case RackDrive drive -> drive.bay;
+            default -> -1;
+        };
+        var signal = new CaseSignal(pos, bay, event, Optional.ofNullable(tone));
         for (var player : level.players())
             if (pos.closerToCenterThan(player.position(), 16)) NetworkManager.sendToPlayer(player, signal);
     }

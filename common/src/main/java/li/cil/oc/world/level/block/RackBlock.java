@@ -70,18 +70,23 @@ public final class RackBlock extends HorizontalDirectionalBlock implements Entit
         return (world, pos, current, entity) -> ((RackEntity) entity).scheduleTick();
     }
 
+    public static int bay(BlockState state, BlockPos pos, Direction face, net.minecraft.world.phys.Vec3 location) {
+        double y = (location.y - pos.getY()) * 16;
+        return face == state.getValue(FACING) && y > 2 && y <= 14 ? (int) ((14 - y) / 3) : -1;
+    }
+
     @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos,
                                                          Player player, BlockHitResult hit) {
         if (!player.mayBuild() || player.isSpectator()) return InteractionResult.PASS;
         if (!level.isClientSide() && level.getBlockEntity(pos) instanceof RackEntity rack
                 && player instanceof ServerPlayer server) {
-            double y = (hit.getLocation().y - pos.getY()) * 16;
-            if (hit.getDirection() == state.getValue(FACING) && y > 2 && y <= 14) {
-                var blade = rack.blade((int) ((14 - y) / 3));
-                if (blade != null) {
-                    MenuRegistry.openExtendedMenu(server, blade);
+            int bay = bay(state, pos, hit.getDirection(), hit.getLocation());
+            if (bay >= 0) {
+                if (player.isShiftKeyDown() && rack.drive(bay) != null) {
+                    rack.drive(bay).eject(0);
                     return InteractionResult.SUCCESS;
                 }
+                if (rack.pair(bay, server) || rack.open(bay, server)) return InteractionResult.SUCCESS;
             }
             MenuRegistry.openExtendedMenu(server, rack);
         }

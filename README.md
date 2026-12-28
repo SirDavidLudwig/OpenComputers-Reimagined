@@ -103,7 +103,7 @@ Tracked images store the counters and durability in a 36-byte header inside the 
 
 ### Server racks
 
-A **Server Rack** holds four independent servers. Right-click a server item in your main hand to fit hardware. Right-click the rack to insert the blade, choose its connection and turn it on. **Edit** opens its board. You can also click an installed blade on the rack front. Use the rim or another face to reopen the rack controls.
+A **Server Rack** has four bays. Each takes a server blade, a rack-mounted disk drive or a terminal server. Right-click a server item in your main hand to fit hardware. Right-click the rack to insert the blade, choose its connection and turn it on. **Edit** opens its board. You can also click an installed blade on the rack front. Use the rim or another face to reopen the rack controls.
 
 | Server | CPU and RAM tier | RAM slots | HDD slots | Card tiers | Component buses |
 | --- | --- | --- | --- | --- | --- |
@@ -114,7 +114,15 @@ A **Server Rack** holds four independent servers. Right-click a server item in y
 
 Each server takes one EEPROM. A component bus adds 8, 12 or 16 to the CPU's component limit. Buses leave CPU speed unchanged.
 
-For a first boot, install a CPU, RAM, graphics card, EEPROM and HDD. Select **Top** for that bay. Connect a screen with a keyboard and an external disk drive containing the OpenOS installer to the top network. Servers have no internal floppy slot. Use the same installation steps as a computer case.
+For a self-contained OpenOS setup, put these three items on the same bus. The default **Back** works without cables.
+
+1. Fit a server blade with a CPU, RAM, graphics card, EEPROM and HDD.
+2. Add a **Rack-Mounted Disk Drive**. Click **Edit** or the drive on the rack front and insert an OpenOS disk. Crouch-click with an empty hand to eject, or with a floppy to swap. The drive keeps its disk when moved. Blades have no internal floppy slot.
+3. Add a **Terminal Server**. Right-click its panel with a **Remote Terminal** in your main hand to pair, then turn on the blade. Use the handheld in the air and keep holding it. Follow the same installation steps as a computer case.
+
+The terminal server provides a tier 3 screen and a keyboard. Resolution also depends on the blade’s graphics card. Four remotes can share the console. Pairing a fifth replaces the oldest pairing. Pairings travel with the terminal server. You must be in the same dimension, less than 400 blocks away, with the rack loaded. A remote never loads chunks. The remote recipe uses a daylight detector in place of the original solar upgrade.
+
+External drives, screens and keyboards also work. For example, select **Top** for a blade and cable those peripherals to the top face. Keep other displays on separate buses if you want OpenOS to use the remote screen automatically.
 
 - The middle button cycles through back, top, bottom, left, right and isolated. Directions are relative to someone facing the rack. Bays default to the back. Choose distinct sides for independent consoles, or the same side to share peripherals. External cables can also join networks.
 - The rack balances power across all sides and blades even when a blade is isolated. Connect generators to any face except the front. Turn on **Relay** to forward packets between the five buses without sharing components. The switch defaults to off. Like a basic relay it queues 20 packets, forwards one every five ticks and saves pending traffic across reloads. Switching it off discards queued packets.

@@ -62,6 +62,9 @@ public final class OCItems {
         blockItem(OCBlocks.DISK_DRIVE);
         blockItem(OCBlocks.RAID);
         blockItem(OCBlocks.RACK);
+        part("rack_disk_drive", HardwareItem.Type.RACK_DRIVE, 1);
+        part("terminal_server", HardwareItem.Type.TERMINAL_SERVER, 1);
+        part("remote_terminal", HardwareItem.Type.REMOTE, 1);
         part("server_creative", HardwareItem.Type.SERVER, 4);
         blockItem(OCBlocks.RELAY);
         blockItem(OCBlocks.REDSTONE_IO);

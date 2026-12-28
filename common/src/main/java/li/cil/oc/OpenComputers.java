@@ -4,6 +4,7 @@ import dev.architectury.platform.Platform;
 import dev.architectury.utils.Env;
 import li.cil.oc.client.OpenComputersClient;
 import li.cil.oc.network.protocol.common.custom.CaseFrame;
+import li.cil.oc.network.protocol.common.custom.TerminalFrame;
 import li.cil.oc.network.protocol.common.custom.CaseSignal;
 import li.cil.oc.world.inventory.OCMenuTypes;
 import li.cil.oc.world.item.OCCreativeModeTabs;
@@ -37,6 +38,7 @@ public final class OpenComputers {
         OCCreativeModeTabs.register();
 
         CaseFrame.register();
+        TerminalFrame.register();
         CaseSignal.register();
         Analyzer.register();
         if (Platform.getEnvironment() == Env.CLIENT) OpenComputersClient.init();

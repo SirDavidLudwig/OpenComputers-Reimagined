@@ -3,6 +3,7 @@ package li.cil.oc.client.gui.screens.inventory;
 import dev.architectury.registry.client.gui.MenuScreenRegistry;
 import li.cil.oc.OpenComputers;
 import li.cil.oc.world.inventory.RackMenu;
+import li.cil.oc.world.item.HardwareItem;
 import li.cil.oc.world.level.block.entity.RackEntity;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -71,8 +72,15 @@ public final class RackScreen extends AbstractContainerScreen<RackMenu> {
             }
             boards[i].setMessage(Component.translatable("gui.opencomputers.rack.edit"));
             routes[i].active = true;
-            power[i].active = boards[i].active = menu.getSlot(i).hasItem();
+            var type = menu.getSlot(i).getItem().getItem() instanceof HardwareItem item ? item.type : null;
+            power[i].active = type == HardwareItem.Type.SERVER;
+            boards[i].active = power[i].active || type == HardwareItem.Type.RACK_DRIVE;
             power[i].setMessage(Component.translatable(menu.running(i) ? "gui.opencomputers.stop" : "gui.opencomputers.start"));
+            if (type == HardwareItem.Type.TERMINAL_SERVER || type == HardwareItem.Type.RACK_DRIVE) {
+                power[i].setMessage(Component.translatable(type == HardwareItem.Type.RACK_DRIVE
+                        ? "gui.opencomputers.rack.drive" : "gui.opencomputers.rack.terminal"));
+                if (!boards[i].active) boards[i].setMessage(Component.empty());
+            }
             routes[i].setMessage(label(menu.route(i)));
         }
     }

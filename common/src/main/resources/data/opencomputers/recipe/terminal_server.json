@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "oRo",
+    "RCR",
+    "oPo"
+  ],
+  "key": {
+    "o": "minecraft:obsidian",
+    "C": "opencomputers:microchip_2",
+    "P": "opencomputers:printed_circuit_board",
+    "R": "opencomputers:wireless_network_card_2"
+  },
+  "result": {
+    "id": "opencomputers:terminal_server"
+  }
+}

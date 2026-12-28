@@ -4,7 +4,6 @@ import dev.architectury.registry.client.gui.MenuScreenRegistry;
 import li.cil.oc.OpenComputers;
 import li.cil.oc.core.device.DisplayTier;
 import li.cil.oc.world.inventory.TerminalMenu;
-import li.cil.oc.world.level.block.ScreenBlock;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.input.CharacterEvent;
@@ -36,7 +35,7 @@ public final class TerminalScreen extends AbstractContainerScreen<TerminalMenu> 
 
     private TerminalScreen(TerminalMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
-        var tier = menu.screen == null ? DisplayTier.TWO : ((ScreenBlock) menu.screen.getBlockState().getBlock()).tier;
+        var tier = menu.remote ? DisplayTier.THREE : menu.screen == null ? DisplayTier.TWO : menu.screen.tier();
         columns = tier.width;
         rows = tier.height;
     }
@@ -48,13 +47,13 @@ public final class TerminalScreen extends AbstractContainerScreen<TerminalMenu> 
     }
 
     private void send(int id) {
-        if (menu.screen != null && menu.screen.hasKeyboard())
+        if (menu.hasKeyboard())
             minecraft.gameMode.handleInventoryButtonClick(menu.containerId, id);
     }
 
     @Override public void extractRenderState(GuiGraphicsExtractor g) {
-        if (menu.screen == null) return;
-        var screen = menu.screen.currentDisplay();
+        if (!menu.remote && menu.screen == null) return;
+        var screen = menu.display();
         // A powered-down monitor has no frame data. Keep its bezel at the last resolution.
         if (screen != null) {
             columns = screen.viewportWidth();
@@ -66,7 +65,7 @@ public final class TerminalScreen extends AbstractContainerScreen<TerminalMenu> 
         int innerWidth = (int) (w * scale), innerHeight = (int) (h * scale);
         int left = (width - innerWidth) / 2, top = (height - innerHeight) / 2;
         g.blitSprite(TEXTURED, BORDER, left - 8, top - 8, innerWidth + 16, innerHeight + 16);
-        if (!menu.screen.hasKeyboard())
+        if (!menu.hasKeyboard())
             g.blit(TEXTURED, MISSING, left + innerWidth - 16, top, 0, 0, 16, 16, 16, 16);
         if (screen == null) return;
         g.pose().pushMatrix();

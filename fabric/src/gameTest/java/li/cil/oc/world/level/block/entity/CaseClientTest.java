@@ -95,6 +95,13 @@ public class CaseClientTest implements FabricClientGameTest {
             context.waitFor(mc -> mc.player.containerMenu instanceof li.cil.oc.world.inventory.RackMenu r
                     && r.getSlot(0).hasItem() && mc.gui.screen() != null);
             context.waitTicks(3);
+            world.getServer().runOnServer(server -> {
+                var menu = connection.getServerPlayer().containerMenu;
+                menu.getSlot(1).set(part("terminal_server"));
+                menu.getSlot(2).set(part("rack_disk_drive"));
+            });
+            context.waitFor(mc -> mc.player.containerMenu.getSlot(2).hasItem());
+            context.waitTicks(3);
             context.takeScreenshot("rack");
             context.runOnClient(mc -> {
                 var gui = mc.gui.screen();
@@ -122,10 +129,36 @@ public class CaseClientTest implements FabricClientGameTest {
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu board && !board.error().isEmpty());
             context.waitTicks(5);
             if (!sounds.containsKey("tone_640")) throw new AssertionError("Missing server failure sound");
-            sounds.clear();
             context.getInput().pressKey(InputConstants.KEY_ESCAPE);
             context.waitFor(mc -> mc.gui.screen() == null);
+            world.getServer().runOnServer(server -> {
+                var level = connection.getServerLevel();
+                var player = connection.getServerPlayer();
+                var rack = (RackEntity)level.getBlockEntity(external);
+                var board = rack.blade(0).inventory();
+                board.setItem(0,part("cpu_3"));
+                board.setItem(1,part("ram_6"));
+                board.setItem(3,part("graphics_card_3"));
+                board.setItem(8,part("eeprom"));
+                rack.drive(2).inventory().setItem(0,part("openos_disk"));
+                var remote = part("remote_terminal");
+                player.setItemInHand(InteractionHand.MAIN_HAND,remote);
+                rack.getBlockState().useWithoutItem(level, player, new BlockHitResult(
+                        Vec3.atCenterOf(external).add(0,0.1,-0.5),Direction.NORTH,external,false));
+                remote.use(level,player,InteractionHand.MAIN_HAND);
+                rack.blade(0).toggle();
+            });
+            context.waitFor(mc -> mc.gui.screen() instanceof TerminalScreen
+                    && mc.player.containerMenu instanceof TerminalMenu menu && menu.remote);
+            awaitText(context, "/home #");
+            context.getInput().typeChars("echo remote");
+            context.getInput().pressKey(InputConstants.KEY_RETURN);
+            awaitText(context, "remote\n/home #");
+            world.getServer().runOnServer(server -> connection.getServerPlayer()
+                    .setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY));
+            context.waitFor(mc -> mc.gui.screen() == null);
             world.getServer().runOnServer(server -> connection.getServerLevel().removeBlock(external, false));
+            sounds.clear();
             world.getServer().runOnServer(server -> {
                 var level = connection.getServerLevel();
                 var player = connection.getServerPlayer();
@@ -142,6 +175,8 @@ public class CaseClientTest implements FabricClientGameTest {
                     && r.getSlot(3).hasItem() && r.stat(0)==2 && r.stat(1)==5 && r.stat(3)==50);
             context.takeScreenshot("relay");
             context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+            context.waitFor(mc -> mc.gui.screen() == null);
+            context.waitTicks(2);
             world.getServer().runOnServer(server -> connection.getServerLevel().removeBlock(external, false));
             world.getServer().runOnServer(server -> {
                 var level = connection.getServerLevel();
@@ -605,12 +640,16 @@ public class CaseClientTest implements FabricClientGameTest {
         }, 100);
     }
 
+    private static ItemStack part(String name) {
+        return BuiltInRegistries.ITEM.getValue(Identifier.parse("opencomputers:" + name)).getDefaultInstance();
+    }
+
     private static void awaitText(ClientGameTestContext context, String expected) {
         context.waitFor(mc -> {
-            if (!(mc.player.containerMenu instanceof TerminalMenu menu) || menu.screen.currentDisplay() == null) return false;
+            if (!(mc.player.containerMenu instanceof TerminalMenu menu) || menu.display() == null) return false;
             var lines = new StringBuilder();
-            for (int i = 1; i <= menu.screen.currentDisplay().viewportHeight(); i++)
-                lines.append(menu.screen.currentDisplay().line(i).stripTrailing()).append('\n');
+            for (int i = 1; i <= menu.display().viewportHeight(); i++)
+                lines.append(menu.display().line(i).stripTrailing()).append('\n');
             return lines.toString().contains(expected);
         }, 600);
     }

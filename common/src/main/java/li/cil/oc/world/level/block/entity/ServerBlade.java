@@ -10,12 +10,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
-
-import java.util.UUID;
 
 /** A case owned and ticked by its rack. Only the rack occupies the world position. */
 public final class ServerBlade extends ComputerCaseEntity {
@@ -66,22 +63,7 @@ public final class ServerBlade extends ComputerCaseEntity {
         this.item = item;
         this.bay = bay;
         item.getOrDefault(DataComponents.CONTAINER, ItemContainerContents.EMPTY).copyInto(parts.getItems());
-        var tag = item.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        if (tag.contains("oc_id")) {
-            try { address = UUID.fromString(tag.getStringOr("oc_id", "")); }
-            catch (IllegalArgumentException ignored) { /* Keep the new address. */ }
-        }
-        CustomData.update(DataComponents.CUSTOM_DATA, item, data -> data.putString("oc_id", address.toString()));
-    }
-
-    void mount() {
-        setLevel(rack.getLevel());
-        clearRemovalFlag();
-        grid = rack.grid;
-        active = rack.active;
-        port = createPort();
-        updateStandby();
-        sample();
+        address = RackEntity.address(item);
     }
 
     // Never register this child as a second world block or remove the rack's grid entry.

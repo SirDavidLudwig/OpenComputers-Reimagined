@@ -43,14 +43,14 @@ import java.util.UUID;
 import static li.cil.oc.core.network.Visibility.NETWORK;
 import static net.minecraft.core.component.DataComponents.CUSTOM_DATA;
 
-public final class DiskDriveEntity extends WiredEntity implements ExtendedMenuDataProvider<BlockPos> {
+public class DiskDriveEntity extends WiredEntity implements ExtendedMenuDataProvider<BlockPos> {
     final SimpleContainer slot = new SimpleContainer(1) {
         @Override public void setChanged() {
             super.setChanged();
             changed();
         }
     };
-    private UUID address = UUID.randomUUID();
+    UUID address = UUID.randomUUID();
     // A physical ejection invalidates suspended handles even if the same floppy comes back.
     UUID mount = UUID.randomUUID();
     private DiskDrive drive;
@@ -62,6 +62,14 @@ public final class DiskDriveEntity extends WiredEntity implements ExtendedMenuDa
 
     public DiskDriveEntity(BlockPos pos, BlockState state) {
         super(OCBlockEntityTypes.DISK_DRIVE.get(), pos, state);
+    }
+
+    DiskDriveEntity(RackEntity rack) {
+        super(OCBlockEntityTypes.RACK.get(), rack.getBlockPos(), rack.getBlockState());
+    }
+
+    public boolean accessible(Player player) {
+        return net.minecraft.world.Container.stillValidBlockEntity(this, player);
     }
 
     public SimpleContainer inventory() { return slot; }
@@ -179,13 +187,13 @@ public final class DiskDriveEntity extends WiredEntity implements ExtendedMenuDa
         if (floppy != null && now % 100 == 0) saveDisk();
     }
 
-    @Override void leave() {
+    @Override void removePort() {
         if (drive != null) {
             release();
             grid.drives.remove(address, this);
             drive = null;
         }
-        super.leave();
+        super.removePort();
     }
 
     @Override public void preRemoveSideEffects(BlockPos pos, BlockState state) {
@@ -217,6 +225,7 @@ public final class DiskDriveEntity extends WiredEntity implements ExtendedMenuDa
         if (port != null) return;
         mount = input.read("mount", UUIDUtil.CODEC).orElse(mount);
         address = input.read("address", UUIDUtil.CODEC).orElse(address);
+        if (this instanceof RackDrive) return;
         slot.getItems().clear();
         ContainerHelper.loadAllItems(input, slot.getItems());
     }
@@ -226,7 +235,7 @@ public final class DiskDriveEntity extends WiredEntity implements ExtendedMenuDa
         saveDisk();
         output.store("mount", UUIDUtil.CODEC, mount);
         output.store("address", UUIDUtil.CODEC, address);
-        ContainerHelper.saveAllItems(output, slot.getItems());
+        if (!(this instanceof RackDrive)) ContainerHelper.saveAllItems(output, slot.getItems());
     }
 
     @Override public net.minecraft.network.chat.Component getDisplayName() { return getBlockState().getBlock().getName(); }

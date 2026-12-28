@@ -1,6 +1,7 @@
 package li.cil.oc.world.level.block.entity;
 
 import dev.architectury.registry.menu.ExtendedMenuDataProvider;
+import dev.architectury.registry.menu.MenuRegistry;
 import com.mojang.serialization.Codec;
 import li.cil.oc.OpenComputers;
 import li.cil.oc.core.device.Relay;
@@ -12,6 +13,8 @@ import li.cil.oc.world.item.HardwareItem;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -41,7 +44,9 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     public static final int BAYS = 4;
     public enum Bus { BACK, TOP, BOTTOM, LEFT, RIGHT, NONE }
     private static final Bus[] BUSES = Bus.values();
-    private final ServerBlade[] blades = new ServerBlade[BAYS];
+    private final WiredEntity[] mounts = new WiredEntity[BAYS];
+    public static final int DRIVE = 1 << 8;
+    public static final int TERMINAL = 1 << 12;
     private final int[] routes = new int[BAYS];
     private int lights;
     private Relay relay;
@@ -88,16 +93,16 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
             if (port == null) return;
             for (int i = 0; i < BAYS; i++) {
                 var stack = getItem(i);
-                var blade = blades[i];
-                if (blade != null && !stack.isEmpty() && blade.item == stack) continue;
-                if (blade != null) {
-                    blade.setRemoved();
-                    blades[i] = null;
-                }
-                if (accepts(stack)) {
-                    blades[i] = new ServerBlade(RackEntity.this, i, stack);
-                    mount(i);
-                }
+                var current = mounts[i];
+                if (current != null && !stack.isEmpty() && stack == switch (current) {
+                    case ServerBlade blade -> blade.item;
+                    case RackDrive drive -> drive.item;
+                    case TerminalServer terminal -> terminal.item;
+                    default -> null;
+                }) continue;
+                if (current != null) current.setRemoved();
+                mounts[i] = createMount(i, stack);
+                if (mounts[i] != null) mount(i);
             }
             sync();
         }
@@ -107,12 +112,47 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
         super(OCBlockEntityTypes.RACK.get(), pos, state);
     }
 
+    static UUID address(ItemStack item) {
+        var tag = item.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        try { return UUID.fromString(tag.getStringOr("oc_id", "")); }
+        catch (IllegalArgumentException invalid) {
+            var id = UUID.randomUUID();
+            CustomData.update(DataComponents.CUSTOM_DATA, item, data -> data.putString("oc_id", id.toString()));
+            return id;
+        }
+    }
+
     public static boolean accepts(ItemStack stack) {
-        return stack.getCount() == 1 && stack.getItem() instanceof HardwareItem item && item.type == HardwareItem.Type.SERVER;
+        return stack.getCount() == 1 && stack.getItem() instanceof HardwareItem item && switch (item.type) {
+            case SERVER, RACK_DRIVE, TERMINAL_SERVER -> true;
+            default -> false;
+        };
+    }
+
+    private WiredEntity createMount(int bay, ItemStack stack) {
+        if (!accepts(stack)) return null;
+        return switch (((HardwareItem) stack.getItem()).type) {
+            case SERVER -> new ServerBlade(this, bay, stack);
+            case RACK_DRIVE -> new RackDrive(this, bay, stack);
+            case TERMINAL_SERVER -> new TerminalServer(this, bay, stack);
+            default -> null;
+        };
     }
 
     public SimpleContainer inventory() { return bays; }
-    public ServerBlade blade(int bay) { return blades[bay]; }
+    public ServerBlade blade(int bay) { return mounts[bay] instanceof ServerBlade blade ? blade : null; }
+    public DiskDriveEntity drive(int bay) { return mounts[bay] instanceof RackDrive drive ? drive : null; }
+
+    public boolean open(int bay, ServerPlayer player) {
+        if (mounts[bay] instanceof ServerBlade blade) MenuRegistry.openExtendedMenu(player, blade);
+        else if (mounts[bay] instanceof RackDrive drive) MenuRegistry.openExtendedMenu(player, drive);
+        else return false;
+        return true;
+    }
+
+    public boolean pair(int bay, ServerPlayer player) {
+        return mounts[bay] instanceof TerminalServer terminal && terminal.pair(player);
+    }
     public int route(int bay) { return routes[bay]; }
     public int lights() { return lights; }
 
@@ -131,20 +171,31 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     }
 
     private void mount(int bay) {
-        var blade = blades[bay];
-        blade.mount();
+        var device = mounts[bay];
+        device.setLevel(level);
+        device.clearRemovalFlag();
+        device.grid = grid;
+        device.active = active;
+        device.port = device.createPort();
+        if (device instanceof ServerBlade blade) {
+            blade.updateStandby();
+            blade.sample();
+        }
+        connect(bay);
+    }
+
+    void connect(int bay) {
         var bus = bus(bay);
-        if (bus != null) blade.port.connect(bus);
+        if (bus != null) mounts[bay].port.connect(bus);
     }
 
     public void cycle(int bay) {
-        var blade = blades[bay];
+        var device = mounts[bay];
         var previous = bus(bay);
         routes[bay] = (routes[bay] + 1) % BUSES.length;
-        if (blade != null) grid.network.batch(() -> {
-            if (previous != null) blade.port.disconnect(previous);
-            var next = bus(bay);
-            if (next != null) blade.port.connect(next);
+        if (device != null) grid.network.batch(() -> {
+            if (previous != null) device.port.disconnect(previous);
+            connect(bay);
         });
         setChanged();
     }
@@ -152,12 +203,12 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     @Override Node createPort() {
         var node = super.createPort();
         if (pending != null) connectRelay();
-        for (int i = 0; i < BAYS; i++) if (blades[i] != null) mount(i);
+        for (int i = 0; i < BAYS; i++) if (mounts[i] != null) mount(i);
         return node;
     }
 
     @Override void removePort() {
-        for (var blade : blades) if (blade != null) blade.setRemoved();
+        for (var device : mounts) if (device != null) device.setRemoved();
         if (relay != null) {
             pending = relay.save();
             relay.close();
@@ -169,29 +220,35 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     @Override void link() {
         super.link();
         if (relay != null) relay.active(active);
-        for (var blade : blades) if (blade != null) blade.active = active;
+        for (var device : mounts) if (device != null) device.active = active;
     }
 
     @Override void balance(List<EnergyBuffer> cells) {
         // Isolating the data bus must not unplug a blade from the backplane's power.
         List<EnergyBuffer> buffers = cells;
         for (int i = 0; i < BAYS; i++) {
-            if (blades[i] == null || BUSES[routes[i]] != Bus.NONE) continue;
+            if (blade(i) == null || BUSES[routes[i]] != Bus.NONE) continue;
             if (buffers == cells) buffers = new ArrayList<>(cells);
-            buffers.add(blades[i].port.buffer());
+            buffers.add(blade(i).port.buffer());
         }
         EnergyBuffer.balance(buffers);
     }
 
     public void scheduleTick() {
         if (relay != null) relay.tick();
-        for (var blade : blades) if (blade != null) blade.scheduleTick();
+        for (var device : mounts) {
+            if (device instanceof ServerBlade blade) blade.scheduleTick();
+            if (device instanceof RackDrive drive) drive.tick();
+        }
     }
 
     void sync() {
         int value = 0;
         for (int i = 0; i < BAYS; i++) {
-            var blade = blades[i];
+            if (mounts[i] instanceof RackDrive) value |= DRIVE << i;
+            if (mounts[i] instanceof TerminalServer terminal)
+                value |= (TERMINAL << i) | (terminal.paired() << (16 + 3 * i));
+            var blade = blade(i);
             if (blade != null) value |= (blade.powered() ? 2 : blade.error().isEmpty() ? 1 : 3) << (2 * i);
         }
         setChanged();
@@ -216,7 +273,7 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
         lights = input.getIntOr("lights", 0);
         for (int i = 0; i < BAYS; i++) if (feedback[i] != null) {
             feedback[i].fault = status(i) == 3;
-            if (status(i) != 2) feedback[i].clearDisk();
+            if (status(i) != 2 && (lights & (DRIVE << i)) == 0) feedback[i].clearDisk();
         }
         if (port != null || level != null && level.isClientSide()) return;
         pending = input.read("relay", Codec.BYTE_BUFFER).map(data -> {
@@ -229,8 +286,8 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
         for (int i = 0; i < BAYS; i++) {
             routes[i] = Math.clamp(input.getIntOr("route" + i, 0), 0, BUSES.length - 1);
             var item = bays.getItem(i);
-            blades[i] = accepts(item) ? new ServerBlade(this, i, item) : null;
-            if (blades[i] != null) blades[i].loadAdditional(input.childOrEmpty("blade" + i));
+            mounts[i] = createMount(i, item);
+            if (mounts[i] != null) mounts[i].loadAdditional(input.childOrEmpty("blade" + i));
         }
     }
 
@@ -241,14 +298,14 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
         if (queue != null) output.store("relay", Codec.BYTE_BUFFER, ByteBuffer.wrap(queue));
         for (int i = 0; i < BAYS; i++) {
             output.putInt("route" + i, routes[i]);
-            if (blades[i] != null) blades[i].saveAdditional(output.child("blade" + i));
+            if (mounts[i] != null) mounts[i].saveAdditional(output.child("blade" + i));
         }
         ContainerHelper.saveAllItems(output, bays.getItems());
     }
 
     @Override public void preRemoveSideEffects(BlockPos pos, BlockState state) {
         if (!level.isClientSide()) {
-            for (var blade : blades) if (blade != null) {
+            for (var device : mounts) if (device instanceof ServerBlade blade) {
                 if (blade.powered()) blade.toggle();
                 blade.pack();
             }

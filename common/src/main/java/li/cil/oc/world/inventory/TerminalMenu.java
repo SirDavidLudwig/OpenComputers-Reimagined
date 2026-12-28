@@ -1,6 +1,12 @@
 package li.cil.oc.world.inventory;
 
+import dev.architectury.networking.NetworkManager;
+import li.cil.oc.core.device.TextScreen;
+import li.cil.oc.network.protocol.common.custom.CaseFrame;
+import li.cil.oc.network.protocol.common.custom.TerminalFrame;
 import li.cil.oc.world.level.block.entity.ScreenEntity;
+import li.cil.oc.world.level.block.entity.TerminalServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -8,17 +14,48 @@ import net.minecraft.world.item.ItemStack;
 
 public final class TerminalMenu extends AbstractContainerMenu {
     public final ScreenEntity screen;
+    public final boolean remote;
+    private final Player viewer;
+    private TextScreen received;
+    private byte[] last;
 
     public TerminalMenu(int id, ScreenEntity screen) {
         super(OCMenuTypes.TERMINAL.get(), id);
         this.screen = screen;
+        remote = false;
+        viewer = null;
+    }
+
+    public TerminalMenu(int id, TerminalServer terminal, Player viewer) {
+        super(OCMenuTypes.TERMINAL.get(), id);
+        screen = terminal;
+        remote = true;
+        this.viewer = viewer;
+    }
+
+    public boolean hasKeyboard() { return remote || screen != null && screen.hasKeyboard(); }
+
+    public TextScreen display() { return remote ? received : screen == null ? null : screen.currentDisplay(); }
+
+    public void receive(byte[] bytes) { received = CaseFrame.decode(bytes); }
+
+    @Override public void broadcastChanges() {
+        super.broadcastChanges();
+        if (!(viewer instanceof ServerPlayer player) || player.containerMenu != this || !stillValid(player)) return;
+        var frame = screen.frame();
+        if (last != frame) {
+            NetworkManager.sendToPlayer(player, new TerminalFrame(containerId, frame));
+            last = frame;
+        }
     }
 
     @Override public ItemStack quickMoveStack(Player player, int index) { return ItemStack.EMPTY; }
 
     @Override public boolean stillValid(Player player) {
         return screen != null && player.mayBuild() && !player.isSpectator()
-                && Container.stillValidBlockEntity(screen, player);
+                && (screen instanceof TerminalServer terminal
+                    ? player == viewer && terminal.accessible(player)
+                    : Container.stillValidBlockEntity(screen, player));
     }
 
     @Override public boolean clickMenuButton(Player player, int id) {

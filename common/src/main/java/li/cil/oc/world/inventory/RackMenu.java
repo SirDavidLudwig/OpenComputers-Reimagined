@@ -1,6 +1,5 @@
 package li.cil.oc.world.inventory;
 
-import dev.architectury.registry.menu.MenuRegistry;
 import li.cil.oc.world.level.block.entity.RackEntity;
 import li.cil.oc.world.level.block.entity.ServerBlade;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,7 +24,9 @@ public final class RackMenu extends AbstractContainerMenu {
             addSlot(new Slot(parts, i, 8, 6 + 18 * i, Slot.Section.CONTAINER) {
                 @Override public boolean mayPlace(ItemStack stack) { return RackEntity.accepts(stack); }
                 @Override public boolean mayPickup(Player player) {
-                    return stillValid(player) && !running(getContainerSlot());
+                    int bay = getContainerSlot();
+                    return stillValid(player) && !running(bay)
+                            && (rack == null || rack.drive(bay) == null || rack.drive(bay).saveDisk());
                 }
                 @Override public int getMaxStackSize() { return 1; }
             });
@@ -69,8 +70,7 @@ public final class RackMenu extends AbstractContainerMenu {
         var blade = rack.blade(index);
         if (id < RackEntity.BAYS) return blade != null && blade.toggle();
         if (id < 2 * RackEntity.BAYS) rack.cycle(index);
-        else if (blade != null && player instanceof ServerPlayer server) MenuRegistry.openExtendedMenu(server, blade);
-        else return false;
+        else return player instanceof ServerPlayer server && rack.open(index,server);
         return true;
     }
 

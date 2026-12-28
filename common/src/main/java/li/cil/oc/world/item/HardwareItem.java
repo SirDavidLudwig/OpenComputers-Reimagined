@@ -7,7 +7,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import li.cil.oc.world.level.block.DiskDriveBlock;
+import li.cil.oc.world.level.block.RackBlock;
+import li.cil.oc.world.level.block.entity.RackEntity;
+import li.cil.oc.world.level.block.entity.TerminalServer;
 import li.cil.oc.world.level.block.entity.DiskDriveEntity;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
@@ -24,7 +26,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 public final class HardwareItem extends Item {
-    public enum Type { CPU, RAM, GPU, MODEM, WIRELESS, LINKED, REDSTONE, EEPROM, HDD, FLOPPY, INSTALLER, SERVER, BUS }
+    public enum Type { CPU, RAM, GPU, MODEM, WIRELESS, LINKED, REDSTONE, EEPROM, HDD, FLOPPY, INSTALLER, SERVER, BUS, RACK_DRIVE, TERMINAL_SERVER, REMOTE }
 
     public final Type type;
     public final int model;
@@ -36,6 +38,11 @@ public final class HardwareItem extends Item {
     }
 
     @Override public InteractionResult use(Level level, Player player, InteractionHand hand) {
+        if (type == Type.REMOTE && hand == InteractionHand.MAIN_HAND && !player.isShiftKeyDown()
+                && player.mayBuild() && !player.isSpectator()) {
+            if (player instanceof ServerPlayer server) TerminalServer.open(server);
+            return InteractionResult.SUCCESS;
+        }
         if (type != Type.SERVER || hand != InteractionHand.MAIN_HAND || player.isShiftKeyDown()
                 || !player.mayBuild() || player.isSpectator()) return super.use(level, player, hand);
         if (player instanceof ServerPlayer server)
@@ -48,11 +55,17 @@ public final class HardwareItem extends Item {
         var player = context.getPlayer();
         var stack = context.getItemInHand();
         if (player == null || !context.isSecondaryUseActive() || !DiskDriveEntity.accepts(stack)
-                || !player.mayBuild() || player.isSpectator()
-                || !(context.getClickedBlockState().getBlock() instanceof DiskDriveBlock)) return InteractionResult.PASS;
+                || !player.mayBuild() || player.isSpectator()) return InteractionResult.PASS;
         var level = context.getLevel();
-        if (!level.isClientSide() && level.getBlockEntity(context.getClickedPos()) instanceof DiskDriveEntity drive
-                && (drive.inventory().isEmpty() || drive.eject(0))) {
+        var entity = level.getBlockEntity(context.getClickedPos());
+        DiskDriveEntity drive;
+        if (entity instanceof DiskDriveEntity external) drive = external;
+        else if (entity instanceof RackEntity rack) {
+            int bay = RackBlock.bay(context.getClickedBlockState(), context.getClickedPos(), context.getClickedFace(), context.getClickLocation());
+            if (bay < 0 || (rack.lights() & (RackEntity.DRIVE << bay)) == 0) return InteractionResult.PASS;
+            drive = rack.drive(bay);
+        } else return InteractionResult.PASS;
+        if (!level.isClientSide() && drive != null && (drive.inventory().isEmpty() || drive.eject(0))) {
             // Creative restores the original stack count. Transfer the disk without duplicating its ID.
             player.setItemInHand(context.getHand(), stack.copyWithCount(stack.getCount() - 1));
             drive.inventory().setItem(0, stack.copyWithCount(1));

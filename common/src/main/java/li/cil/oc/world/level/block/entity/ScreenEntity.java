@@ -6,6 +6,7 @@ import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.device.Keyboard;
+import li.cil.oc.core.device.DisplayTier;
 import li.cil.oc.core.device.ScreenLayout.Point;
 import li.cil.oc.core.device.ScreenLayout;
 import li.cil.oc.core.device.TextScreen;
@@ -42,8 +43,8 @@ import java.util.*;
 import static li.cil.oc.core.network.Visibility.NETWORK;
 import static li.cil.oc.core.network.Visibility.NONE;
 
-public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider<BlockPos> {
-    private UUID address = UUID.randomUUID();
+public class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvider<Optional<BlockPos>> {
+    UUID address = UUID.randomUUID();
     private long revision;
     private byte[] frame = new byte[0];
     TextScreen display;
@@ -63,6 +64,15 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
         color = ((ScreenBlock) state.getBlock()).color;
     }
 
+    ScreenEntity(RackEntity rack) {
+        super(OCBlockEntityTypes.RACK.get(), rack.getBlockPos(), rack.getBlockState());
+        color = DyeColor.WHITE;
+    }
+
+    public byte[] frame() { return frame; }
+
+    public DisplayTier tier() { return ((ScreenBlock) getBlockState().getBlock()).tier; }
+
     public ScreenLayout tile() { return tile; }
     public DyeColor color() { return color; }
     public TextScreen display() { return display; }
@@ -79,7 +89,7 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
         grid.screens.put(address, this);
         var node = grid.network.addNode(address, NETWORK);
         buffer = display == null || display.showingError()
-                ? new TextScreen(((ScreenBlock) getBlockState().getBlock()).tier) : display;
+                ? new TextScreen(tier()) : display;
         buffer.layout(tile);
         var methods = new HashMap<>(TextScreen.TYPE.methods());
         methods.put("getKeyboards", new Callback<>("Attached keyboard addresses",
@@ -276,7 +286,7 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
         return keys;
     }
 
-    private List<Keyboard> localKeyboards() {
+    List<Keyboard> localKeyboards() {
         // Older saves have keyboard blocks without block entities. Minecraft creates them on lookup.
         for (var side : Direction.values()) {
             var pos = worldPosition.relative(side);
@@ -418,7 +428,7 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
     private void receive(ByteBuffer buffer) {
         var bytes = new byte[buffer.remaining()];
         buffer.get(bytes);
-        display = CaseFrame.decode(bytes, ((ScreenBlock) getBlockState().getBlock()).tier);
+        display = CaseFrame.decode(bytes, tier());
         frame = display != null && display.isOn() ? bytes : new byte[0];
     }
 
@@ -438,8 +448,8 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
     @Override public TerminalMenu createMenu(int id, Inventory inventory, Player player) {
         return new TerminalMenu(id, this);
     }
-    @Override public BlockPos getExtraData(ServerPlayer player) { return worldPosition; }
-    @Override public StreamCodec<? super RegistryFriendlyByteBuf, BlockPos> getExtraDataCodec() {
-        return BlockPos.STREAM_CODEC;
+    @Override public Optional<BlockPos> getExtraData(ServerPlayer player) { return Optional.of(worldPosition); }
+    @Override public StreamCodec<? super RegistryFriendlyByteBuf, Optional<BlockPos>> getExtraDataCodec() {
+        return net.minecraft.network.codec.ByteBufCodecs.optional(BlockPos.STREAM_CODEC);
     }
 }

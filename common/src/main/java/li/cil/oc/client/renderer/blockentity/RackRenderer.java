@@ -16,7 +16,14 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.phys.Vec3;
 
+import static net.minecraft.util.LightCoordsUtil.FULL_BRIGHT;
+
 public final class RackRenderer implements BlockEntityRenderer<RackEntity, RackRenderer.State> {
+    private static final Identifier DRIVE = OpenComputers.id("textures/block/rack_disk_drive.png");
+    private static final Identifier FLOPPY = OpenComputers.id("textures/block/rack_disk_drive_activity.png");
+    private static final Identifier TERMINAL = OpenComputers.id("textures/block/rack_terminal_server.png");
+    private static final Identifier ON = OpenComputers.id("textures/block/rack_terminal_server_on.png");
+    private static final Identifier PAIRED = OpenComputers.id("textures/block/rack_terminal_server_presence.png");
     private static final Identifier PANEL = OpenComputers.id("textures/block/rack_server.png");
     private static final Identifier ACTIVITY = OpenComputers.id("textures/block/rack_server_activity.png");
     private static final Identifier LIGHT = OpenComputers.id("textures/block/rack_server_on.png");
@@ -37,7 +44,8 @@ public final class RackRenderer implements BlockEntityRenderer<RackEntity, RackR
         state.lights = entity.lights();
         state.activity = 0;
         for (int i = 0; i < RackEntity.BAYS; i++)
-            if (entity.status(i) == 2 && entity.feedback(i).diskActive()) state.activity |= 1 << i;
+            if ((entity.status(i) == 2 || (state.lights & RackEntity.DRIVE << i) != 0)
+                    && entity.feedback(i).diskActive()) state.activity |= 1 << i;
         state.rotation = -entity.getBlockState().getValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING).toYRot();
     }
 
@@ -48,20 +56,33 @@ public final class RackRenderer implements BlockEntityRenderer<RackEntity, RackR
         pose.rotateDegrees(Axis.YP, state.rotation);
         for (int i = 0; i < RackEntity.BAYS; i++) {
             int status = (state.lights >> (2 * i)) & 3;
-            if (status == 0) continue;
-            panel(pose, collector, i, PANEL, 0.501f, state.lightCoords);
+            if ((state.lights & RackEntity.TERMINAL << i) != 0) {
+                panel(pose, collector, i, TERMINAL, 0.501f, state.lightCoords);
+                panel(pose, collector, i, ON, 0.502f, FULL_BRIGHT);
+                int paired = (state.lights >> (16 + 3 * i)) & 7;
+                if (paired > 0) panel(pose, collector, i, PAIRED, 0.503f, FULL_BRIGHT, 7/16f, (6 + 2 * paired)/16f);
+                continue;
+            }
+            boolean drive = (state.lights & RackEntity.DRIVE << i) != 0;
+            if (status == 0 && !drive) continue;
+            panel(pose, collector, i, drive ? DRIVE : PANEL, 0.501f, state.lightCoords);
             if ((state.activity & (1 << i)) != 0)
-                panel(pose, collector, i, ACTIVITY, 0.503f, net.minecraft.util.LightCoordsUtil.FULL_BRIGHT);
+                panel(pose, collector, i, drive ? FLOPPY : ACTIVITY, 0.503f, FULL_BRIGHT);
             if (status > 1) panel(pose, collector, i, status == 2 ? LIGHT : ERROR,
-                    0.502f, net.minecraft.util.LightCoordsUtil.FULL_BRIGHT);
+                    0.502f, FULL_BRIGHT);
         }
         pose.popPose();
     }
 
     private static void panel(PoseStack pose, SubmitNodeCollector collector, int bay, Identifier texture, float z, int light) {
+        panel(pose, collector, bay, texture, z, light, 0, 1);
+    }
+
+    private static void panel(PoseStack pose, SubmitNodeCollector collector, int bay, Identifier texture,
+                              float z, int light, float left, float right) {
         collector.submitCustomGeometry(pose, RenderTypes.entityCutout(texture), (transform, vertices) -> {
             for (int i = 0; i < 4; i++) {
-                float u = i == 1 || i == 2 ? 1 : 0;
+                float u = i == 1 || i == 2 ? right : left;
                 float v = (2 + 3 * (bay + (i < 2 ? 1 : 0))) / 16f;
                 vertices.addVertex(transform, u - 0.5f, 0.5f - v, z).setColor(-1).setUv(u, v)
                         .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(transform, 0, 0, 1);

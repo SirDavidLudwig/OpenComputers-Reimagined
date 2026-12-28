@@ -2861,4 +2861,217 @@ public class ComputerCaseGameTest {
         second.remove();
         test.succeed();
     }
+
+    @GameTest
+    public void testRackDrive(GameTestHelper test) {
+        var player = test.makeMockServerPlayerInLevel();
+        var level = test.getLevel();
+        try {
+            test.setBlock(POS, OCBlocks.RACK.get());
+            var rack = test.getBlockEntity(POS, RackEntity.class);
+            var pos = rack.getBlockPos();
+            player.setPos(pos.getX(), pos.getY(), pos.getZ());
+            var menu = rack.createMenu(1, player.getInventory(), player);
+            var drive = item("rack_disk_drive");
+            test.assertTrue(menu.getSlot(2).mayPlace(drive), "Missing rack disk drive");
+            menu.getSlot(2).set(drive);
+            test.assertFalse(menu.clickMenuButton(player,2), "Drive has power switch");
+            test.assertTrue(menu.clickMenuButton(player,10), "Cannot edit drive");
+            var disk = player.containerMenu;
+            test.assertTrue(disk instanceof DiskDriveMenu && disk.stillValid(player), "Wrong drive menu");
+            disk.getSlot(0).set(item("floppy_disk"));
+            var media = disk.getSlot(0).getItem().get(DataComponents.CUSTOM_DATA);
+            var reader = rack.grid.network.addComputer(UUID.randomUUID(), (name, args) -> true);
+            reader.connect(rack.port(Direction.SOUTH));
+            var devices = reader.components();
+            test.assertTrue(media != null && devices.containsValue("filesystem") && devices.containsValue("disk_drive"),
+                    "Missing mounted floppy " + devices);
+            rack.cycle(2);
+            test.assertFalse(reader.components().containsValue("filesystem"), "Drive ignored route");
+            reader.connect(rack.port(Direction.UP));
+            test.assertTrue(reader.components().equals(devices), "Drive changed identity");
+            var saved = rack.saveWithFullMetadata(level.registryAccess());
+            level.removeBlockEntity(pos);
+            test.assertFalse(disk.stillValid(player), "Stale disk menu");
+            rack = (RackEntity) BlockEntity.loadStatic(pos,level.getBlockState(pos),saved,level.registryAccess());
+            level.setBlockEntity(rack);
+            reader.connect(rack.port(Direction.UP));
+            test.assertTrue(reader.components().equals(devices), "Lost drive on load");
+            menu = rack.createMenu(2, player.getInventory(), player);
+            menu.clickMenuButton(player,10);
+            disk = player.containerMenu;
+            var packed = rack.inventory().removeItem(2,1);
+            test.assertFalse(disk.stillValid(player) || reader.components().containsValue("filesystem"), "Leaked drive");
+            rack.inventory().setItem(2,packed);
+            test.assertTrue(reader.components().equals(devices), "Lost media after moving drive");
+            var state = rack.getBlockState();
+            state.useWithoutItem(level, player, new BlockHitResult(Vec3.atCenterOf(pos).add(0,-0.1,-0.5), Direction.NORTH, pos, false));
+            test.assertTrue(player.containerMenu instanceof DiskDriveMenu
+                    && media.equals(player.containerMenu.getSlot(0).getItem().get(DataComponents.CUSTOM_DATA)), "Front panel");
+            player.containerMenu.getSlot(0).set(ItemStack.EMPTY);
+            test.assertFalse(reader.components().containsValue("filesystem"), "Stale media");
+            reader.remove();
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRackRemote(GameTestHelper test) {
+        var player = test.makeMockServerPlayerInLevel();
+        var level = test.getLevel();
+        var hand = InteractionHand.MAIN_HAND;
+        try {
+            test.setBlock(POS, OCBlocks.RACK.get());
+            var rack = test.getBlockEntity(POS, RackEntity.class);
+            var pos = rack.getBlockPos();
+            var center = Vec3.atCenterOf(pos);
+            player.setPos(center);
+            var menu = rack.createMenu(1, player.getInventory(), player);
+            var terminal = item("terminal_server");
+            test.assertTrue(menu.getSlot(1).mayPlace(terminal), "Missing terminal server");
+            menu.getSlot(0).set(item("server_3"));
+            menu.getSlot(1).set(terminal);
+            menu.getSlot(2).set(item("rack_disk_drive"));
+            var first = item("remote_terminal");
+            test.assertFalse(first.isEmpty() || menu.getSlot(3).mayPlace(first), "Remote is not rack hardware");
+            player.setItemInHand(hand, first);
+            first.use(level,player,hand);
+            test.assertFalse(player.containerMenu instanceof TerminalMenu, "Unbound access");
+            var hit = new BlockHitResult(center.add(0,0.1,-0.5), Direction.NORTH, pos, false);
+            var state = rack.getBlockState();
+            state.useWithoutItem(level,player,hit);
+            player.setPos(center.add(100,0,0));
+            first.use(level,player,hand);
+            var display = player.containerMenu;
+            test.assertTrue(display instanceof TerminalMenu && display.stillValid(player), "No remote access");
+            player.setPos(center.add(401,0,0));
+            test.assertFalse(display.stillValid(player), "Out of range");
+            player.setPos(center);
+            player.setItemInHand(hand,ItemStack.EMPTY);
+            test.assertFalse(display.stillValid(player), "Dropped key");
+            player.setItemInHand(hand,first);
+            menu.clickMenuButton(player,10);
+            player.containerMenu.getSlot(0).set(item("openos_disk"));
+            player.closeContainer();
+            first.use(level,player,hand);
+            var pc = rack.blade(0);
+            var board = menu(pc,player);
+            board.getSlot(0).set(item("cpu_3"));
+            board.getSlot(1).set(item("ram_6"));
+            board.getSlot(3).set(item("graphics_card_3"));
+            board.getSlot(8).set(item("eeprom"));
+            pc.toggle();
+            await(test,pc,"OpenOS",650);
+            test.assertTrue(pc.screen().viewportWidth() == 160 && pc.screen().viewportHeight() == 50, "Not a tier 3 display");
+            command(player.containerMenu,player,"echo remote-ok");
+            await(test,pc,"\nremote-ok",180);
+            var saved = rack.saveWithFullMetadata(level.registryAccess());
+            test.assertTrue(rack.getUpdateTag(level.registryAccess()).keySet().equals(java.util.Set.of("lights")), "Private data leaked");
+            level.removeBlockEntity(pos);
+            test.assertFalse(player.containerMenu.stillValid(player), "Unloaded rack");
+            player.closeContainer();
+            rack = (RackEntity) BlockEntity.loadStatic(pos,state,saved,level.registryAccess());
+            level.setBlockEntity(rack);
+            pc = rack.blade(0);
+            first.use(level,player,hand);
+            step(pc);
+            test.assertTrue(player.containerMenu instanceof TerminalMenu && text(pc).contains("remote-ok"), "Terminal lost on resume");
+            command(player.containerMenu,player,"echo resumed-ok");
+            await(test,pc,"\nresumed-ok",180);
+            pc.toggle();
+            player.closeContainer();
+            var packed = rack.inventory().removeItem(1,1);
+            rack.inventory().setItem(1, packed);
+            first.use(level,player,hand);
+            test.assertTrue(player.containerMenu instanceof TerminalMenu, "Lost pairing after remount");
+            var session = player.containerMenu;
+            for (int i = 0; i < 4; i++) {
+                player.setItemInHand(hand,item("remote_terminal"));
+                state.useWithoutItem(level,player,hit);
+                player.setItemInHand(hand,first);
+                test.assertTrue(session.stillValid(player) == (i < 3), "Wrong eviction at " + i);
+            }
+            test.assertFalse(session.clickMenuButton(player,256 + 'x'), "Revoked key accepted");
+            player.closeContainer();
+            first.use(level,player,hand);
+            test.assertFalse(player.containerMenu instanceof TerminalMenu, "Revoked key reopened");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRackParallelBoot(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        var player = near(test);
+        test.setBlock(POS, OCBlocks.RACK.get());
+        var rack = test.getBlockEntity(POS,RackEntity.class);
+        var menu = rack.createMenu(1,player.getInventory(),player);
+        var graph = rack.grid.network;
+        var messages = new java.util.HashSet<String>();
+        var listener = graph.addComputer(UUID.randomUUID(), (name,args) -> {
+            if (name.equals("modem_message")) messages.add((String)args[1]);
+            return true;
+        });
+        var receiver = graph.addNode(li.cil.oc.core.network.Visibility.NETWORK);
+        li.cil.oc.core.device.Modem.attach(receiver,li.cil.oc.core.device.Modem.Kind.WIRED,null,null);
+        listener.connect(receiver);
+        listener.connect(rack.port(Direction.UP));
+        listener.invoke(receiver.address(),"open",42);
+        var chip = new li.cil.oc.core.device.Eeprom();
+        var program = """
+                local modem = component.list("modem")()
+                while true do
+                  component.invoke(modem,"broadcast",42,"tick")
+                  computer.pullSignal(0)
+                end
+                """;
+        new Component<>(li.cil.oc.core.device.Eeprom.TYPE,chip).invoke("set",(name,args) -> true,program.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        byte[] firmware = chip.snapshot();
+        for (int i = 0; i < 4; i++) {
+            menu.getSlot(i).set(item("server_3"));
+            var blade = rack.blade(i);
+            var parts = blade.inventory();
+            parts.setItem(0,item("cpu_3"));
+            parts.setItem(1,item("ram_6"));
+            parts.setItem(3,item("network_card"));
+            var eeprom = item("eeprom");
+            net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA,eeprom,tag -> {
+                tag.putString("oc_id",UUID.randomUUID().toString());
+                tag.putByteArray("oc_chip",firmware);
+            });
+            parts.setItem(8,eeprom);
+            blade.cyclePatch(0);
+            blade.cyclePatch(0);
+            blade.toggle();
+        }
+        for (int round = 0; round < 3; round++) {
+            messages.clear();
+            for (int tick = 0; tick < 50 && messages.size() < 4; tick++) {
+                for (int i = 0; i < 4; i++) rack.blade(i).tick();
+                for (int i = 0; i < 4; i++) {
+                    var blade = rack.blade(i);
+                    blade.awaitExecution();
+                    test.assertTrue(blade.powered(), "Blade " + i + " stopped " + blade.error());
+                }
+            }
+            test.assertTrue(messages.size() == 4 && listener.components().size() == 1,
+                    "Missing independent modem traffic after " + round + " reloads: " + messages);
+            if (round == 2) break;
+            var pos = rack.getBlockPos();
+            var saved = rack.saveWithFullMetadata(level.registryAccess());
+            level.removeBlockEntity(pos);
+            test.assertTrue(listener.connected().size() == 2, "Leaked packet endpoint");
+            rack = (RackEntity) BlockEntity.loadStatic(pos,level.getBlockState(pos),saved,level.registryAccess());
+            level.setBlockEntity(rack);
+            listener.connect(rack.port(Direction.UP));
+        }
+        for (int i = 0; i < 4; i++) rack.blade(i).toggle();
+        listener.remove();
+        receiver.remove();
+        test.succeed();
+    }
 }

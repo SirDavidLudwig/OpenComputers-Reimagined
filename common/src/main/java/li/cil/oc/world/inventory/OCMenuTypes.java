@@ -18,9 +18,10 @@ public final class OCMenuTypes {
             () -> MenuRegistry.ofExtended((id, inventory, tier) -> new CaseMenu(id, inventory, tier, null),
                     ByteBufCodecs.VAR_INT));
     public static final RegistrySupplier<MenuType<TerminalMenu>> TERMINAL = MENUS.register("terminal",
-            () -> MenuRegistry.ofExtended((id, inventory, pos) -> new TerminalMenu(id,
-                    inventory.player.level().getBlockEntity(pos) instanceof ScreenEntity screen ? screen : null),
-                    BlockPos.STREAM_CODEC));
+            () -> MenuRegistry.ofExtended((id, inventory, pos) -> pos.isEmpty()
+                    ? new TerminalMenu(id, null, null)
+                    : new TerminalMenu(id, inventory.player.level().getBlockEntity(pos.get()) instanceof ScreenEntity screen
+                            ? screen : null), ByteBufCodecs.optional(BlockPos.STREAM_CODEC)));
     public static final RegistrySupplier<MenuType<RelayMenu>> RELAY = MENUS.register("relay",
             () -> MenuRegistry.ofExtended((id, inventory, pos) -> new RelayMenu(id, inventory, null),
                     BlockPos.STREAM_CODEC));

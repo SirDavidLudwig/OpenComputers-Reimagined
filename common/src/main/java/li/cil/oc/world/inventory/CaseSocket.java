@@ -84,7 +84,7 @@ public enum CaseSocket {
             case CPU -> this == CPU;
             case RAM -> this == RAM1 || this == RAM2 || this == RAM3 || this == RAM4;
             case BUS -> this == BUS1 || this == BUS2 || this == BUS3;
-            case SERVER -> false;
+            case SERVER, RACK_DRIVE, TERMINAL_SERVER, REMOTE -> false;
             case GPU, MODEM, WIRELESS, LINKED, REDSTONE -> kind == Kind.CARD;
             case HDD -> kind == Kind.DRIVE;
             case EEPROM -> this == EEPROM;

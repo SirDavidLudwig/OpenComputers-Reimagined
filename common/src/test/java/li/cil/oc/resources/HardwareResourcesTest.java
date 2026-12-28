@@ -33,7 +33,7 @@ class HardwareResourcesTest {
         var names = JsonParser.parseReader(new InputStreamReader(getClass().getResourceAsStream(
                 assets + "lang/en_us.json"), StandardCharsets.UTF_8)).getAsJsonObject();
         for (String part : """
-                rack server_1 server_2 server_3 server_creative component_bus_1 component_bus_2 component_bus_3
+                rack rack_disk_drive terminal_server remote_terminal server_1 server_2 server_3 server_creative component_bus_1 component_bus_2 component_bus_3
                 cpu_1 cpu_2 cpu_3 cpu_creative ram_1 ram_2 ram_3 ram_4 ram_5 ram_6
                 graphics_card_1 graphics_card_2 graphics_card_3 network_card wireless_network_card_1 wireless_network_card_2 linked_card redstone_card eeprom
                 hard_drive_1 hard_drive_2 hard_drive_3 floppy_disk openos_disk wrench analyzer capacitor power_converter power_distributor
@@ -54,6 +54,17 @@ class HardwareResourcesTest {
             }
             assertEquals(!part.endsWith("creative"),
                     getClass().getResource("/data/opencomputers/recipe/" + part + ".json") != null, part);
+        }
+    }
+
+    @Test void rackPanelsAndPairedRemoteHaveTextures() throws Exception {
+        for (String texture : java.util.List.of("block/rack_disk_drive", "block/rack_disk_drive_activity",
+                "block/rack_terminal_server", "block/rack_terminal_server_on", "block/rack_terminal_server_presence",
+                "item/remote_terminal_on")) {
+            try (var in = getClass().getResourceAsStream("/assets/opencomputers/textures/" + texture + ".png")) {
+                assertNotNull(in, texture);
+                assertNotNull(ImageIO.read(in), texture);
+            }
         }
     }
 }

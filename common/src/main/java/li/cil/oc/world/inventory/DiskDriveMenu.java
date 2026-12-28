@@ -1,7 +1,6 @@
 package li.cil.oc.world.inventory;
 
 import li.cil.oc.world.level.block.entity.DiskDriveEntity;
-import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -26,7 +25,7 @@ public final class DiskDriveMenu extends AbstractContainerMenu {
     }
 
     @Override public boolean stillValid(Player player) {
-        return drive == null || (player.mayBuild() && !player.isSpectator() && Container.stillValidBlockEntity(drive, player));
+        return drive == null || (player.mayBuild() && !player.isSpectator() && drive.accessible(player));
     }
 
     @Override public ItemStack quickMoveStack(Player player, int index) {

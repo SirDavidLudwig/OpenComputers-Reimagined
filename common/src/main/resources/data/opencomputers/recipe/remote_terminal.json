@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iSi",
+    "CMR",
+    "iKi"
+  ],
+  "key": {
+    "i": "minecraft:iron_nugget",
+    "S": "minecraft:daylight_detector",
+    "C": "opencomputers:microchip_3",
+    "M": "opencomputers:screen_2",
+    "R": "opencomputers:wireless_network_card_2",
+    "K": "opencomputers:keyboard"
+  },
+  "result": {
+    "id": "opencomputers:remote_terminal"
+  }
+}

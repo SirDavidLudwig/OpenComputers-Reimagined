@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "oCo",
+    "fDf",
+    "oPo"
+  ],
+  "key": {
+    "o": "minecraft:obsidian",
+    "C": "opencomputers:microchip_1",
+    "f": "minecraft:iron_bars",
+    "D": "opencomputers:disk_drive",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:rack_disk_drive"
+  }
+}
