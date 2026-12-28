@@ -269,7 +269,8 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
         array.checkpoint();
         DiskFile.saveGroup(files.values().stream().filter(f -> {
             int i = array.index(f.id);
-            return i >= 0 && (array.present(i) || f.health().failed());
+            // A spare may have taken the failed disk's member index before this checkpoint.
+            return f.health().failed() || (i >= 0 && array.present(i));
         }).toList());
         array.saved();
         pending = false;

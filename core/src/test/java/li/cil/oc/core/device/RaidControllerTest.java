@@ -193,4 +193,42 @@ class RaidControllerTest {
             raid.save();
         }
     }
+
+    @Test void preinstalledSpareCannotHideTheFailureOfTheReplacedDisk() throws Exception {
+        var id = UUID.randomUUID();
+        try (var raid = connect()) {
+            var original = new DiskFile(folder,id,65536,true);
+            original.health().configure(new DriveHealth.Settings(true,1,1,0));
+            raid.insert(1,original);
+            for (int i=2; i<=3; i++) raid.insert(i,new DiskFile(folder,UUID.randomUUID(),65536,true));
+            raid.create("1",List.of(1,2));
+            pc.invoke(find("drive"), "readByte", 1);
+            raid.rebuild(3,0);
+            raid.eject(1);
+            try (var failed = new DiskFile(folder,id,65536,false)) {
+                assertTrue(failed.health().failed(), "Removing replaced media reset its durability");
+            }
+        }
+    }
+
+    @Test void managedMirrorFinishesLastWriteAndKeepsServingTheSurvivor() throws Exception {
+        try (var raid = connect()) {
+            var first = new DiskFile(folder,UUID.randomUUID(),65536,true);
+            first.health().configure(new DriveHealth.Settings(true,1,0,1));
+            raid.insert(1,first);
+            raid.insert(2,new DiskFile(folder,UUID.randomUUID(),65536,true));
+            raid.create("1",List.of(1,2));
+            pc.invoke(find("storage"),"format",1,127,"mirror");
+            var fs = find("filesystem");
+            var writer = pc.invoke(fs,"open","note","w")[0];
+            assertEquals(true,pc.invoke(fs,"write",writer,"hello")[0]);
+            pc.invoke(fs,"close",writer);
+            assertEquals("degraded",raid.status());
+            raid.save();
+            assertEquals(true, pc.invoke(find("storage"),"unmount",1)[0]);
+            assertEquals(fs.toString(),pc.invoke(find("storage"),"mount",1,127)[0]);
+            var reader = pc.invoke(fs,"open","note","r")[0];
+            assertArrayEquals("hello".getBytes(), (byte[])pc.invoke(fs,"read",reader,5)[0]);
+        }
+    }
 }
