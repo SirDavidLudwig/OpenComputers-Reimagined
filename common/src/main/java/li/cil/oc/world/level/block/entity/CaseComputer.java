@@ -72,6 +72,13 @@ final class CaseComputer implements AutoCloseable {
         }, () -> owner.executionFinished(this));
     }
 
+    void driveHealth(java.util.function.BiConsumer<Integer, Double> report) {
+        disks.forEach((slot, disk) -> {
+            if (slot != CaseSocket.FLOPPY) report.accept(slot == CaseSocket.HDD1 ? 1 : 2,
+                    (Double) disk.media.health().smart().get("health"));
+        });
+    }
+
     void refreshDisplays() {
         var devices = machine.node().components();
         if (discovery == devices) return;

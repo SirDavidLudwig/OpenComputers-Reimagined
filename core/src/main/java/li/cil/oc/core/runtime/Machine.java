@@ -169,12 +169,16 @@ public final class Machine implements CallContext, AutoCloseable {
         cleanups.remove(cleanup);
     }
 
-    private void checkComponents() {
+    public long componentCount() {
         long quarters = 0;
         for (var id : node.components().keySet()) {
             if (!id.equals(node.address())) quarters += node.type(id).slotQuarters();
-            if (quarters / 4 > hardware.cpu().maxComponents) throw new IllegalStateException("too many components");
         }
+        return quarters / 4;
+    }
+
+    private void checkComponents() {
+        if (componentCount() > hardware.cpu().maxComponents) throw new IllegalStateException("too many components");
     }
 
     @Override public boolean start() { return start(false); }

@@ -19,6 +19,8 @@ import static li.cil.oc.OpenComputers.MOD_ID;
 public final class OCItems {
     static final DeferredRegister<Item> ITEMS = DeferredRegister.create(MOD_ID, Registries.ITEM);
 
+    public static final RegistrySupplier<Item> ANALYZER = material("analyzer", p -> p.stacksTo(1));
+
     private OCItems() {}
 
     public static void register() {
@@ -55,7 +57,6 @@ public final class OCItems {
         blockItem(OCBlocks.CAPACITOR);
         blockItem(OCBlocks.CONVERTER);
         blockItem(OCBlocks.DISTRIBUTOR);
-        material("analyzer", p -> p.stacksTo(1));
         var wrench = OpenComputers.id("wrench");
         ITEMS.register(wrench, () -> new WrenchItem(new Item.Properties().setId(ResourceKey.create(Registries.ITEM, wrench))));
         blockItem(OCBlocks.DISK_DRIVE);

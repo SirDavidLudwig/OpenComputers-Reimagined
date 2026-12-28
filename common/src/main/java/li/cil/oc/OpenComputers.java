@@ -10,6 +10,7 @@ import li.cil.oc.world.item.OCCreativeModeTabs;
 import li.cil.oc.world.item.OCItems;
 import li.cil.oc.world.item.crafting.OCRecipeSerializers;
 import li.cil.oc.world.level.block.OCBlocks;
+import li.cil.oc.world.level.block.entity.Analyzer;
 import li.cil.oc.world.level.block.entity.LevelComputers;
 import li.cil.oc.world.level.block.entity.OCBlockEntityTypes;
 import net.minecraft.resources.Identifier;
@@ -37,6 +38,7 @@ public final class OpenComputers {
 
         CaseFrame.register();
         CaseSignal.register();
+        Analyzer.register();
         if (Platform.getEnvironment() == Env.CLIENT) OpenComputersClient.init();
 
         LOGGER.info("Initialized OpenComputers Reimagined for Minecraft {}", Platform.getMinecraftVersion());

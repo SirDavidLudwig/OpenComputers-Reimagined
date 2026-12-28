@@ -259,6 +259,7 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
 
     @Override public ComponentNetwork componentNetwork() { return grid.network; }
     UUID address() { return address; }
+    CaseComputer session() { return session; }
     long uptime() { return uptime; }
     Machine.State state() { return session == null ? Machine.State.STOPPED : session.machine.state(); }
     public String error() { return error; }

@@ -2512,4 +2512,47 @@ public class ComputerCaseGameTest {
         }
         test.succeed();
     }
+
+    @GameTest
+    public void analyzerReadsOriginAndCaseWithoutOpeningMenus(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            var computer = place(test, POS, "computer_case_3");
+            var panel = ((TerminalMenu) terminal(test, POS.above(), player, 2)).screen;
+            var origin = ((TerminalMenu) terminal(test, POS.above().east(), player, 2)).screen;
+            computer.grid.flush();
+            var hand = InteractionHand.MAIN_HAND;
+            var tool = item("analyzer");
+            player.setItemInHand(hand, tool);
+            var hit = new BlockHitResult(Vec3.atCenterOf(panel.getBlockPos()), Direction.NORTH, panel.getBlockPos(), false);
+            player.gameMode.useItemOn(player, level, tool, hand, hit);
+            test.assertTrue(player.containerMenu == player.inventoryMenu && tool.getCount() == 1,
+                    "Analyzer opened screen instead of inspecting it");
+            var pos = computer.getBlockPos();
+            player.gameMode.useItemOn(player, level, tool, hand,
+                    new BlockHitResult(Vec3.atCenterOf(pos), Direction.NORTH, pos, false));
+            test.assertTrue(player.containerMenu == player.inventoryMenu, "Analyzer opened the case");
+            var report = Analyzer.inspect(level, panel.getBlockPos(), Direction.NORTH);
+            test.assertTrue(origin.address().equals(report.address()) && report.message().getString().contains("2 × 1")
+                    && report.message().getString().contains(origin.address().toString()), "Wrong screen origin or dimensions");
+            computer.toggle();
+            step(computer);
+            var failed = Analyzer.inspect(level, computer.getBlockPos(), Direction.EAST);
+            test.assertTrue(computer.address().equals(failed.address()) && !computer.error().isBlank()
+                    && failed.message().getString().contains(computer.error()), "Missing last error");
+            equip(menu(computer, player));
+            computer.toggle();
+            step(computer);
+            var running = Analyzer.inspect(level, computer.getBlockPos(), Direction.EAST).message().getString();
+            test.assertTrue(running.contains("/12") && running.contains("100.0%") && running.contains("Network"),
+                    "Missing component limit, drive health or power: " + running);
+            computer.toggle();
+            test.assertTrue(Analyzer.inspect(level, test.absolutePos(POS.south(2)), Direction.NORTH) == null,
+                    "Analyzer captured unrelated interactions");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
 }
