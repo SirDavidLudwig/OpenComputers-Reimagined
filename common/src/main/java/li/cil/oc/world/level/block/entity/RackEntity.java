@@ -52,7 +52,7 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     private final ComputerFeedback[] feedback = new ComputerFeedback[BAYS];
     private final int[] routes = new int[BAYS];
     private int lights;
-    private int open;
+    private int open, networkLights;
     private final ChestLidController[] drawers = new ChestLidController[BAYS];
     private Relay relay;
     private byte[] pending;
@@ -162,6 +162,7 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
 
     public int route(int bay) { return routes[bay]; }
     public int lights() { return lights; }
+    public int networkLights() { return networkLights; }
 
     private Node bus(int bay) { return bus(BUSES[routes[bay]]); }
 
@@ -215,7 +216,7 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     }
 
     @Override void removePort() {
-        open = 0;
+        open = networkLights = 0;
         for (var device : mounts) if (device != null) device.setRemoved();
         if (relay != null) {
             pending = relay.save();
@@ -244,15 +245,17 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
 
     public void scheduleTick() {
         if (relay != null) relay.tick();
-        int editing = 0;
+        int editing = 0, traffic = 0;
         for (var device : mounts) {
             if (device instanceof ServerBlade blade) {
                 blade.scheduleTick();
                 if (blade.editing()) editing |= 1 << blade.bay;
+                if (blade.tickNetworkLight()) traffic |= 1 << blade.bay;
             }
             if (device instanceof RackDrive drive) drive.tick();
         }
-        if (open != editing) {
+        if (open != editing || networkLights != traffic) {
+            networkLights = traffic;
             open = editing;
             var state = getBlockState();
             level.sendBlockUpdated(worldPosition, state, state, Block.UPDATE_CLIENTS);
@@ -305,6 +308,7 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
         tag.putInt("lights", lights);
         // Editors are transient. New chunk watchers need the current target, world saves do not.
         if (open != 0) tag.putInt("open", open);
+        if (networkLights != 0) tag.putInt("network", networkLights);
         return tag;
     }
 
@@ -312,6 +316,7 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
         super.loadAdditional(input);
         lights = input.getIntOr("lights", 0);
         open = input.getIntOr("open", 0);
+        networkLights = input.getIntOr("network", 0);
         for (int i = 0; i < BAYS; i++) if (status(i) == 0) drawers[i] = null;
         for (int i = 0; i < BAYS; i++) if (feedback[i] != null) {
             feedback[i].fault = status(i) == 3;

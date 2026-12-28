@@ -24,7 +24,18 @@ public final class ServerBlade extends ComputerCaseEntity {
     final ItemStack item;
     public final int bay;
     private boolean running;
+    volatile boolean traffic;
+    private int networkTicks;
     final Set<ServerPlayer> editors = new HashSet<>();
+
+    // Coalesce packets from every card on this blade into one six-tick activity window.
+    boolean tickNetworkLight() {
+        if (traffic) {
+            traffic = false;
+            networkTicks = 6;
+        } else if (networkTicks > 0) networkTicks--;
+        return running && networkTicks > 0;
+    }
 
     boolean editing() {
         if (editors.isEmpty()) return false;
@@ -124,6 +135,8 @@ public final class ServerBlade extends ComputerCaseEntity {
         if (port == null || isRemoved()) return false;
         running = !running;
         if (!running) powerOff();
+        traffic = false;
+        networkTicks = 0;
         updateStandby();
         setChanged();
         rack.sync();

@@ -158,6 +158,10 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
                 return active && !isRemoved() && level.isLoaded(worldPosition);
             }
 
+            @Override public void activity() {
+                if (ComputerCaseEntity.this instanceof ServerBlade blade) blade.traffic = true;
+            }
+
             @Override public void wake() {
                 if (!powered() && active()) toggle();
             }

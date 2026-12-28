@@ -561,6 +561,31 @@ public class CaseClientTest implements FabricClientGameTest {
         context.waitFor(mc -> mc.level.getBlockEntity(pos) instanceof RackEntity rack && rack.openness(2,0) == 1);
         context.takeScreenshot("rack-extended");
         world.getServer().runOnServer(server -> {
+            var rack = (RackEntity) world.getConnection().getServerLevel().getBlockEntity(pos);
+            try {
+                ComputerCaseGameTest.equipBroadcaster(rack.blade(2));
+            } catch (Exception e) { throw new AssertionError(e); }
+            rack.blade(2).toggle();
+        });
+        context.waitFor(mc -> mc.level.getBlockEntity(pos) instanceof RackEntity rack && rack.networkLights() == 4);
+        context.waitTicks(12);
+        boolean lit = false, dark = false;
+        for (int i = 0; i < 6 && !(lit && dark); i++) {
+            var frame = screenshot(context, "rack-network-" + i);
+            int blue = 0;
+            for (int y = frame.getHeight()/2; y < frame.getHeight()/2 + 60; y++) {
+                for (int x = frame.getWidth()/2; x < frame.getWidth()/2 + 80; x++) {
+                    int rgb = frame.getRGB(x,y);
+                    int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+                    if (b > 150 && b > g + 20 && g > r + 20) blue++;
+                }
+            }
+            lit |= blue > 20;
+            dark |= blue == 0;
+            context.waitTicks(1);
+        }
+        if (!lit || !dark) throw new AssertionError("Network light did not blink, lit=" + lit + " dark=" + dark);
+        world.getServer().runOnServer(server -> {
             var level = world.getConnection().getServerLevel();
             level.removeBlock(pos, false);
             level.removeBlock(pos.west(), false);

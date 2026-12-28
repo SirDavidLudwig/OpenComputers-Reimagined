@@ -3015,6 +3015,29 @@ public class ComputerCaseGameTest {
         test.succeed();
     }
 
+    static void equipBroadcaster(ServerBlade blade) throws Exception {
+        var chip = new li.cil.oc.core.device.Eeprom();
+        var program = """
+                local modem = component.list("modem")()
+                while true do
+                  component.invoke(modem,"broadcast",42,"tick")
+                  computer.pullSignal(0)
+                end
+                """;
+        new Component<>(li.cil.oc.core.device.Eeprom.TYPE,chip).invoke("set",(name,args) -> true,program.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        byte[] firmware = chip.snapshot();
+        var parts = blade.inventory();
+        parts.setItem(0,item("cpu_3"));
+        parts.setItem(1,item("ram_6"));
+        parts.setItem(3,item("network_card"));
+        var eeprom = item("eeprom");
+        net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA,eeprom,tag -> {
+            tag.putString("oc_id",UUID.randomUUID().toString());
+            tag.putByteArray("oc_chip",firmware);
+        });
+        parts.setItem(8,eeprom);
+    }
+
     @GameTest
     public void testRackParallelBoot(GameTestHelper test) throws Exception {
         var level = test.getLevel();
@@ -3033,29 +3056,10 @@ public class ComputerCaseGameTest {
         listener.connect(receiver);
         listener.connect(rack.port(Direction.UP));
         listener.invoke(receiver.address(),"open",42);
-        var chip = new li.cil.oc.core.device.Eeprom();
-        var program = """
-                local modem = component.list("modem")()
-                while true do
-                  component.invoke(modem,"broadcast",42,"tick")
-                  computer.pullSignal(0)
-                end
-                """;
-        new Component<>(li.cil.oc.core.device.Eeprom.TYPE,chip).invoke("set",(name,args) -> true,program.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        byte[] firmware = chip.snapshot();
         for (int i = 0; i < 4; i++) {
             menu.getSlot(i).set(item("server_3"));
             var blade = rack.blade(i);
-            var parts = blade.inventory();
-            parts.setItem(0,item("cpu_3"));
-            parts.setItem(1,item("ram_6"));
-            parts.setItem(3,item("network_card"));
-            var eeprom = item("eeprom");
-            net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA,eeprom,tag -> {
-                tag.putString("oc_id",UUID.randomUUID().toString());
-                tag.putByteArray("oc_chip",firmware);
-            });
-            parts.setItem(8,eeprom);
+            equipBroadcaster(blade);
             blade.cyclePatch(0);
             blade.cyclePatch(0);
             blade.toggle();
@@ -3072,16 +3076,26 @@ public class ComputerCaseGameTest {
             }
             test.assertTrue(messages.size() == 4 && listener.components().size() == 1,
                     "Missing independent modem traffic after " + round + " reloads: " + messages);
+            rack.scheduleTick();
+            test.assertTrue(rack.getUpdateTag(level.registryAccess()).getIntOr("network",0) == 15,
+                    "Missing modem activity on the patched blades");
             if (round == 2) break;
             var pos = rack.getBlockPos();
             var saved = rack.saveWithFullMetadata(level.registryAccess());
+            test.assertFalse(saved.contains("network"), "Network light persisted in the rack");
             level.removeBlockEntity(pos);
             test.assertTrue(listener.connected().size() == 2, "Leaked packet endpoint");
             rack = (RackEntity) BlockEntity.loadStatic(pos,level.getBlockState(pos),saved,level.registryAccess());
             level.setBlockEntity(rack);
             listener.connect(rack.port(Direction.UP));
         }
-        for (int i = 0; i < 4; i++) rack.blade(i).toggle();
+        for (int i = 0; i < 3; i++) rack.blade(i).toggle();
+        for (int tick = 1; tick <= 6; tick++) {
+            rack.scheduleTick();
+            int mask = rack.getUpdateTag(level.registryAccess()).getIntOr("network",0);
+            test.assertTrue(mask == (tick < 6 ? 8 : 0), "Wrong network light at tick " + tick + ": " + mask);
+        }
+        rack.blade(3).toggle();
         listener.remove();
         receiver.remove();
         test.succeed();

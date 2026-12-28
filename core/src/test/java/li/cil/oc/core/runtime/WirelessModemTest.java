@@ -188,6 +188,47 @@ class WirelessModemTest {
         assertEquals(Math.sqrt(75), messages.getFirst().arguments().checkDouble(3));
     }
 
+    private static final class Traffic implements Modem.Host {
+        int count;
+        Traffic(Modem modem) { modem.configure(modem.settings(), this); }
+        @Override public void activity() { count++; }
+        @Override public void wake() {}
+    }
+
+    @Test void trafficCountsAcceptedPacketsOnceAcrossRoutesAndIgnoresClosedPorts() throws Exception {
+        var a = new Station(WIRELESS_2, 0);
+        var b = new Station(WIRELESS_2, 1);
+        var left = new Traffic((Modem) a.computer.device(a.card.address()));
+        var right = new Traffic((Modem) b.computer.device(b.card.address()));
+        a.card.connect(b.card);
+        a.call("broadcast", 42);
+        assertEquals(1, left.count);
+        assertEquals(1, right.count);
+        b.call("setWakeMessage", "boot");
+        a.call("send", b.card.address().toString(), 43, "other");
+        assertEquals(2, left.count);
+        assertEquals(1, right.count);
+        a.card.disconnect(b.card);
+        b.call("send", a.card.address().toString(), 42);
+        assertEquals(3, left.count);
+        assertEquals(2, right.count);
+    }
+
+    @Test void linkedTrafficCountsOnlyParticipatingCards() throws Exception {
+        var links = new li.cil.oc.core.device.TunnelNetwork();
+        var channel = UUID.randomUUID();
+        var card = graph.addNode(NETWORK);
+        var sender = new Traffic(links.attach(card, channel));
+        var receiver = new Traffic(links.attach(graph.addNode(NETWORK), channel));
+        var other = new Traffic(links.attach(graph.addNode(NETWORK), UUID.randomUUID()));
+        var pc = graph.addComputer(UUID.randomUUID(), (name, args) -> true);
+        pc.connect(card);
+        pc.invoke(card.address(), "send", "ping");
+        assertEquals(1, sender.count);
+        assertEquals(1, receiver.count);
+        assertEquals(0, other.count);
+    }
+
     @Test void hybridDeliversOnceAndSurvivesRouteChanges() throws Exception {
         var a = new Station(WIRELESS_2, -200);
         var b = new Station(WIRELESS_2, 200);
@@ -221,7 +262,7 @@ class WirelessModemTest {
         var receiver = new Station(WIRELESS_2, 1);
         try (var machine = runtime.createMachine("test", UUID.randomUUID())) {
             var card = runtime.network().addNode(NETWORK);
-            Modem.attach(card, WIRELESS_2, air, new Position(0, 2, -1));
+            var traffic = new Traffic(Modem.attach(card, WIRELESS_2, air, new Position(0, 2, -1)));
             var pc = machine.node();
             pc.connect(card);
             machine.power().configure(100, 20, false);
@@ -233,6 +274,7 @@ class WirelessModemTest {
             assertArrayEquals(new Object[]{null, "not enough energy"},
                     pc.invoke(card.address(), "send", receiver.card.address().toString(), 42));
             assertEquals(1, receiver.messages.size());
+            assertEquals(1, traffic.count);
             machine.power().charge(1);
             pc.invoke(card.address(), "setStrength", 10);
             pc.invoke(card.address(), "broadcast", 40);

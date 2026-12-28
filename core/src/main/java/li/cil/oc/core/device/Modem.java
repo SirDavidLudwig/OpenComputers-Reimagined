@@ -48,6 +48,7 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
                 var packet = Packet.create(d.node.address(), null, 0, a, 0);
                 if (!c.consumeEnergy(TunnelNetwork.cost(packet))) return new Object[]{null,"not enough energy"};
                 d.links.send(d.channel, d, packet);
+                d.activity();
                 return new Object[]{true};
             })
     ));
@@ -68,6 +69,7 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
         if (removed || host != null && !host.active()
                 || packet.destination() != null && !packet.destination().equals(node.address())
                 || !history.first(packet, node.address())) return;
+        activity();
         var message = packet.message(0);
         node.emit("modem_message", message);
         if (!removed) wake(message);
@@ -187,6 +189,7 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
     public interface Host {
         default boolean active() { return true; }
         default void save(Settings settings) {}
+        default void activity() {}
         void wake();
     }
 
@@ -195,6 +198,10 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
         strength = Math.min(kind.range, settings.strength);
         wakeMessage = settings.wakeMessage;
         fuzzy = settings.fuzzy;
+    }
+
+    private void activity() {
+        if (host != null) host.activity();
     }
 
     private void save() {
@@ -247,6 +254,7 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
         if (kind != Kind.WIRELESS_1) packet.wire(node);
         if (secondary != null) packet.wire(secondary);
         if (strength > 0 && !removed) air.send(this, strength, packet);
+        activity();
         return new Object[]{true};
     }
 
@@ -254,7 +262,10 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
         if (removed || links != null || distance == 0 && kind == Kind.WIRELESS_1 || !accepts(packet.destination(), packet.port())
                 || !history.first(packet, node.address())) return;
         var message = packet.message(distance);
-        if (ports.containsKey(packet.port())) node.emit("modem_message", message);
+        if (ports.containsKey(packet.port())) {
+            activity();
+            node.emit("modem_message", message);
+        }
         if (!removed) wake(message);
     }
 

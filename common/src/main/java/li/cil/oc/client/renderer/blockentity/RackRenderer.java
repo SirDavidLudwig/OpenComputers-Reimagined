@@ -36,11 +36,12 @@ public record RackRenderer(ItemModelResolver models) implements BlockEntityRende
     private static final Identifier PAIRED = OpenComputers.id("textures/block/rack_terminal_server_presence.png");
     private static final Identifier PANEL = OpenComputers.id("textures/block/rack_server.png");
     private static final Identifier ACTIVITY = OpenComputers.id("textures/block/rack_server_activity.png");
+    private static final Identifier NETWORK = OpenComputers.id("textures/block/rack_server_network_activity.png");
     private static final Identifier LIGHT = OpenComputers.id("textures/block/rack_server_on.png");
 
     static final class State extends BlockEntityRenderState {
         float rotation;
-        int lights, activity;
+        int lights, activity, network;
         final float[] extension = new float[RackEntity.BAYS];
         final ItemStackRenderState[] disks = new ItemStackRenderState[RackEntity.BAYS];
     }
@@ -58,6 +59,7 @@ public record RackRenderer(ItemModelResolver models) implements BlockEntityRende
         BlockEntityRenderer.super.extractRenderState(entity, state, partialTick, camera, overlay);
         state.lights = entity.lights();
         state.activity = 0;
+        state.network = entity.getLevel().getGameTime() % 4 < 2 ? entity.networkLights() : 0;
         for (int i = 0; i < RackEntity.BAYS; i++) {
             boolean drive = (state.lights & RackEntity.DRIVE << i) != 0;
             boolean terminal = (state.lights & RackEntity.TERMINAL << i) != 0;
@@ -141,6 +143,8 @@ public record RackRenderer(ItemModelResolver models) implements BlockEntityRende
         }
         if ((state.activity & (1 << i)) != 0)
             panel(pose, collector, i, drive ? FLOPPY : ACTIVITY, FRONT + 0.002f, FULL_BRIGHT);
+        if (status == 2 && (state.network & (1 << i)) != 0)
+            panel(pose, collector, i, NETWORK, FRONT + 0.002f, FULL_BRIGHT);
         if (status > 1) panel(pose, collector, i, status == 2 ? LIGHT : ERROR,
                 FRONT + 0.001f, FULL_BRIGHT);
     }
