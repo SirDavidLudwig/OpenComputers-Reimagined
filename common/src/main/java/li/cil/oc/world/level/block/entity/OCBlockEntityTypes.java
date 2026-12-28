@@ -1,0 +1,48 @@
+package li.cil.oc.world.level.block.entity;
+
+import dev.architectury.registry.registries.DeferredRegister;
+import dev.architectury.registry.registries.RegistrySupplier;
+import li.cil.oc.world.level.block.OCBlocks;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static li.cil.oc.OpenComputers.MOD_ID;
+
+public final class OCBlockEntityTypes {
+    private static final DeferredRegister<BlockEntityType<?>> TYPES =
+            DeferredRegister.create(MOD_ID, Registries.BLOCK_ENTITY_TYPE);
+
+    public static final RegistrySupplier<BlockEntityType<ComputerCaseEntity>> COMPUTER_CASE =
+            register("computer_case", ComputerCaseEntity::new, OCBlocks.CASES);
+    public static final RegistrySupplier<BlockEntityType<ScreenEntity>> SCREEN =
+            register("screen", ScreenEntity::new, OCBlocks.SCREENS);
+    public static final RegistrySupplier<BlockEntityType<RedstoneEntity>> REDSTONE_IO =
+            register("redstone_io", RedstoneEntity::new, List.of(OCBlocks.REDSTONE_IO));
+    public static final RegistrySupplier<BlockEntityType<RelayEntity>> RELAY =
+            register("relay", RelayEntity::new, List.of(OCBlocks.RELAY));
+    public static final RegistrySupplier<BlockEntityType<DiskDriveEntity>> DISK_DRIVE =
+            register("disk_drive", DiskDriveEntity::new, List.of(OCBlocks.DISK_DRIVE));
+    public static final RegistrySupplier<BlockEntityType<WiredEntity>> WIRE =
+            register("wire", WiredEntity::new, List.of(OCBlocks.KEYBOARD));
+
+    private OCBlockEntityTypes() {}
+
+    public static void register() {
+        TYPES.register();
+    }
+
+    private static <T extends BlockEntity> RegistrySupplier<BlockEntityType<T>> register(
+            String name, BlockEntityType.BlockEntitySupplier<T> factory,
+            List<? extends RegistrySupplier<? extends Block>> variants) {
+        return TYPES.register(name, () -> {
+            Set<Block> blocks = variants.stream().map(RegistrySupplier::get).collect(Collectors.toUnmodifiableSet());
+            return new BlockEntityType<>(factory, blocks);
+        });
+    }
+}

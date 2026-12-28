@@ -1,6 +1,6 @@
 package li.cil.oc.mixin;
 
-import li.cil.oc.CableNetwork;
+import li.cil.oc.world.level.block.entity.CableNetwork;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;

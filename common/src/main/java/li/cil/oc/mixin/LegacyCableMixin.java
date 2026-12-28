@@ -1,6 +1,6 @@
 package li.cil.oc.mixin;
 
-import li.cil.oc.CableBlock;
+import li.cil.oc.world.level.block.CableBlock;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.nbt.CompoundTag;

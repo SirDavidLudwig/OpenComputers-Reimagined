@@ -297,6 +297,20 @@ Before starting a development server, set `server-ip=127.0.0.1` in the loader’
 - `fabric/` and `neoforge/` contain loader entry points and mod metadata. Each loader jar includes the core library and transformed common code.
 - [gradle.properties](gradle.properties) pins the Minecraft, loader, API and mod versions.
 
+### Finding Minecraft code
+
+Shared code follows Minecraft’s package layout under [`li.cil.oc`](common/src/main/java/li/cil/oc/). Start with the registry for the feature you want to change.
+
+| Feature | Registration and related code |
+| --- | --- |
+| Blocks | [OCBlocks](common/src/main/java/li/cil/oc/world/level/block/OCBlocks.java) and block behavior in `world.level.block` |
+| Block entities | [OCBlockEntityTypes](common/src/main/java/li/cil/oc/world/level/block/entity/OCBlockEntityTypes.java) and [level events and workers](common/src/main/java/li/cil/oc/world/level/block/entity/LevelComputers.java) in `world.level.block.entity` |
+| Items and creative tabs | [OCItems](common/src/main/java/li/cil/oc/world/item/OCItems.java) and [OCCreativeModeTabs](common/src/main/java/li/cil/oc/world/item/OCCreativeModeTabs.java) in `world.item` |
+| Custom recipes | [OCRecipeSerializers](common/src/main/java/li/cil/oc/world/item/crafting/OCRecipeSerializers.java) in `world.item.crafting` |
+| Menus | [OCMenuTypes](common/src/main/java/li/cil/oc/world/inventory/OCMenuTypes.java) in `world.inventory` |
+| Client | [OpenComputersClient](common/src/main/java/li/cil/oc/client/OpenComputersClient.java), [screens](common/src/main/java/li/cil/oc/client/gui/screens/inventory/), [renderers](common/src/main/java/li/cil/oc/client/renderer/blockentity/) and [sounds](common/src/main/java/li/cil/oc/client/resources/sounds/) |
+| Network payloads | [CaseFrame and CaseSignal](common/src/main/java/li/cil/oc/network/protocol/common/custom/) |
+
 ## Runtime
 
 [ComputerRuntime](core/src/main/java/li/cil/oc/core/runtime/ComputerRuntime.java) holds the configuration, available hardware and ordered architecture factories for one environment. Build it once per host or world. The host supplies a [RuntimeHost](core/src/main/java/li/cil/oc/core/runtime/RuntimeHost.java) for world time in ticks and snapshot storage.
@@ -429,7 +443,7 @@ Only load trusted images from the same engine and compatible native build. The c
 
 ## Component framework
 
-Use the [core component API](core/src/main/java/li/cil/oc/core/component/) to define devices and their guest-visible methods. Keep reusable devices in `core` and Minecraft-specific devices such as [redstone](common/src/main/java/li/cil/oc/Redstone.java) in `common`. A host supplies a factory for each hardware ID it supports. This example exposes one input method on a simulated device.
+Use the [core component API](core/src/main/java/li/cil/oc/core/component/) to define devices and their guest-visible methods. Keep reusable devices in `core` and Minecraft-specific devices such as [redstone](common/src/main/java/li/cil/oc/world/level/redstone/Redstone.java) in `common`. A host supplies a factory for each hardware ID it supports. This example exposes one input method on a simulated device.
 
 ```java
 interface InputPort {

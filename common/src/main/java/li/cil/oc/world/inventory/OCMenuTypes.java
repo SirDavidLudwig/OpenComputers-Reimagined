@@ -1,0 +1,36 @@
+package li.cil.oc.world.inventory;
+
+import dev.architectury.registry.menu.MenuRegistry;
+import dev.architectury.registry.registries.DeferredRegister;
+import dev.architectury.registry.registries.RegistrySupplier;
+import li.cil.oc.world.level.block.entity.ScreenEntity;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.world.inventory.MenuType;
+
+import static li.cil.oc.OpenComputers.MOD_ID;
+
+public final class OCMenuTypes {
+    private static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(MOD_ID, Registries.MENU);
+
+    public static final RegistrySupplier<MenuType<CaseMenu>> COMPUTER_CASE = MENUS.register("computer_case",
+            () -> MenuRegistry.ofExtended((id, inventory, tier) -> new CaseMenu(id, inventory, tier, null),
+                    ByteBufCodecs.VAR_INT));
+    public static final RegistrySupplier<MenuType<TerminalMenu>> TERMINAL = MENUS.register("terminal",
+            () -> MenuRegistry.ofExtended((id, inventory, pos) -> new TerminalMenu(id,
+                    inventory.player.level().getBlockEntity(pos) instanceof ScreenEntity screen ? screen : null),
+                    BlockPos.STREAM_CODEC));
+    public static final RegistrySupplier<MenuType<RelayMenu>> RELAY = MENUS.register("relay",
+            () -> MenuRegistry.ofExtended((id, inventory, pos) -> new RelayMenu(id, inventory, null),
+                    BlockPos.STREAM_CODEC));
+    public static final RegistrySupplier<MenuType<DiskDriveMenu>> DISK_DRIVE = MENUS.register("disk_drive",
+            () -> MenuRegistry.ofExtended((id, inventory, pos) -> new DiskDriveMenu(id, inventory, null),
+                    BlockPos.STREAM_CODEC));
+
+    private OCMenuTypes() {}
+
+    public static void register() {
+        MENUS.register();
+    }
+}

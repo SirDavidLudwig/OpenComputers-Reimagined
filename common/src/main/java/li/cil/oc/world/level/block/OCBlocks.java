@@ -1,0 +1,78 @@
+package li.cil.oc.world.level.block;
+
+import dev.architectury.registry.registries.DeferredRegister;
+import dev.architectury.registry.registries.RegistrySupplier;
+import li.cil.oc.OpenComputers;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ColorCollection;
+import net.minecraft.world.level.block.sounds.BlockSoundSets;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Function;
+
+import static li.cil.oc.OpenComputers.MOD_ID;
+
+public final class OCBlocks {
+    private static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(MOD_ID, Registries.BLOCK);
+
+    public static final List<RegistrySupplier<ComputerCaseBlock>> CASES = List.of(
+            computerCase("computer_case", 1), computerCase("computer_case_2", 2),
+            computerCase("computer_case_3", 3), computerCase("computer_case_creative", 4));
+    public static final List<RegistrySupplier<ScreenBlock>> SCREENS = List.of(screen(1), screen(2), screen(3));
+
+    public static final RegistrySupplier<RedstoneBlock> REDSTONE_IO = metal("redstone_io", RedstoneBlock::new);
+    public static final RegistrySupplier<RelayBlock> RELAY = metal("relay", RelayBlock::new);
+    public static final RegistrySupplier<DiskDriveBlock> DISK_DRIVE = metal("disk_drive", DiskDriveBlock::new);
+
+    public static final ColorCollection<RegistrySupplier<CableBlock>> CABLES = ColorCollection.VALUES.map(color -> {
+        String name = color == DyeColor.LIGHT_GRAY ? "cable" : color.getName() + "_cable";
+        return BLOCKS.register(name, () -> new CableBlock(wire(name), color));
+    });
+    public static final RegistrySupplier<KeyboardBlock> KEYBOARD =
+            BLOCKS.register("keyboard", () -> new KeyboardBlock(wire("keyboard")));
+
+    public static final List<RegistrySupplier<Block>> CHAMELIUM = Arrays.stream(DyeColor.values())
+            .map(color -> material(color.getName() + "_chamelium", Blocks.CONCRETE.pick(color))).toList();
+    public static final RegistrySupplier<Block> ARTIFICIAL_END_STONE = material("artificial_end_stone", Blocks.END_STONE);
+
+    private OCBlocks() {}
+
+    public static void register() {
+        BLOCKS.register();
+    }
+
+    private static RegistrySupplier<ComputerCaseBlock> computerCase(String name, int tier) {
+        return metal(name, properties -> new ComputerCaseBlock(properties
+                .lightLevel(state -> state.getValue(BlockStateProperties.LIT) ? 5 : 0), tier));
+    }
+
+    private static RegistrySupplier<ScreenBlock> screen(int tier) {
+        String name = "screen_" + tier;
+        return BLOCKS.register(name, () -> new ScreenBlock(properties(name).strength(2).sound(BlockSoundSets.METAL), tier));
+    }
+
+    private static RegistrySupplier<Block> material(String name, Block base) {
+        return BLOCKS.register(name, () -> new Block(BlockBehaviour.Properties.ofFullCopy(base)
+                .setId(ResourceKey.create(Registries.BLOCK, OpenComputers.id(name)))));
+    }
+
+    private static BlockBehaviour.Properties properties(String name) {
+        return BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK, OpenComputers.id(name)));
+    }
+
+    private static <T extends Block> RegistrySupplier<T> metal(String name, Function<BlockBehaviour.Properties, T> factory) {
+        return BLOCKS.register(name, () -> factory.apply(properties(name)
+                .strength(3.5f).sound(BlockSoundSets.METAL).requiresCorrectToolForDrops()));
+    }
+
+    private static BlockBehaviour.Properties wire(String name) {
+        return properties(name).strength(0.5f).noOcclusion().sound(BlockSoundSets.METAL);
+    }
+}

@@ -3,7 +3,7 @@
   "id": "opencomputers_tests",
   "version": "1.0.0",
   "entrypoints": {
-    "fabric-client-gametest": ["li.cil.oc.CaseClientTest"],
-    "fabric-gametest": ["li.cil.oc.ComputerCaseGameTest", "li.cil.oc.MaterialGameTest"]
+    "fabric-client-gametest": ["li.cil.oc.world.level.block.entity.CaseClientTest"],
+    "fabric-gametest": ["li.cil.oc.world.level.block.entity.ComputerCaseGameTest", "li.cil.oc.world.item.crafting.MaterialGameTest"]
   }
 }
