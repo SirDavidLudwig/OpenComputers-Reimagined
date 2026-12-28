@@ -4,6 +4,8 @@ import li.cil.oc.core.runtime.MachineHardware.Cpu;
 import li.cil.oc.world.level.block.DiskDriveBlock;
 import li.cil.oc.world.level.block.entity.DiskDriveEntity;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.Item;
@@ -57,11 +59,20 @@ public final class HardwareItem extends Item {
             lines.accept(Component.translatableWithFallback("tooltip.opencomputers.cpu.components", "Max components: %s",
                     Cpu.values()[model].maxComponents).withStyle(ChatFormatting.GRAY));
         }
+        var data = stack.get(DataComponents.CUSTOM_DATA);
+        if (data == null) return;
+        var address = data.copyTag().getStringOr("oc_id", "");
+        if (address.length() != 36) return;
+        try {
+            if (UUID.fromString(address).toString().equalsIgnoreCase(address))
+                lines.accept(Component.literal(address.substring(0, 13) + "...").withStyle(ChatFormatting.DARK_GRAY));
+        } catch (IllegalArgumentException invalid) {
+            // Malformed item data has no usable component address.
+        }
     }
 
     public static UUID channel(ItemStack stack) {
-        var data = stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
-                net.minecraft.world.item.component.CustomData.EMPTY);
+        var data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);
         return data.copyTag().read("oc_channel", net.minecraft.core.UUIDUtil.CODEC).orElse(new UUID(0, 0));
     }
 

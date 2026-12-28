@@ -164,6 +164,29 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void componentAddressesMatchOriginalTooltips(GameTestHelper test) {
+        var player = near(test);
+        var context = net.minecraft.world.item.Item.TooltipContext.of(test.getLevel());
+        var flag = net.minecraft.world.item.TooltipFlag.NORMAL;
+        for (var name : java.util.List.of("hard_drive_1", "graphics_card_2", "linked_card", "network_card",
+                "eeprom", "floppy_disk", "openos_disk", "redstone_card")) {
+            var stack = item(name);
+            int original = stack.getTooltipLines(context,player,flag).size();
+            for (var value : java.util.List.of("bad", "12345678-1234-4567-8888-123456789abc")) {
+                net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA,stack,
+                        tag -> tag.putString("oc_id", value));
+                var lines = stack.getTooltipLines(context,player,flag);
+                if (value.equals("bad")) test.assertTrue(lines.size() == original, "Invalid address displayed");
+                else test.assertTrue(lines.size() == original + 1 && lines.stream().anyMatch(line ->
+                        line.getString().equals("12345678-1234...") && net.minecraft.network.chat.TextColor
+                                .fromLegacyFormat(net.minecraft.ChatFormatting.DARK_GRAY).equals(line.getStyle().getColor())),
+                        "Missing dark gray address on " + name);
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void cpuTooltipsShowArchitecture(GameTestHelper test) {
         var player = near(test);
         for (String id : new String[]{"cpu_1", "cpu_2", "cpu_3", "cpu_creative", "ram_4"}) {
