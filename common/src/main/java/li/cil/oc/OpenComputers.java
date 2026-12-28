@@ -240,6 +240,7 @@ public final class OpenComputers {
         CaseSignal.register();
         if (Platform.getEnvironment() == dev.architectury.utils.Env.CLIENT) {
             DRIVE_ENTITY.listen(DiskDriveRenderer::register);
+            RELAY_ENTITY.listen(RelayRenderer::register);
             RELAY_MENU.listen(RelayScreen::register);
             DRIVE_MENU.listen(DiskDriveScreen::register);
             CASE_MENU.listen(CaseScreen::register);

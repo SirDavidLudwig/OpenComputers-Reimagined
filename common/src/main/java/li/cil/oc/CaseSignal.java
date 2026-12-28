@@ -25,7 +25,9 @@ record CaseSignal(BlockPos pos, String event, Optional<Beep> tone) implements Cu
             var level = context.getPlayer().level();
             if (!level.isLoaded(signal.pos)) return;
             var entity = level.getBlockEntity(signal.pos);
-            if (entity instanceof ComputerCaseEntity computer) CaseSound.receive(computer, signal);
+            if (entity instanceof RelayEntity relay && signal.event.equals("relay"))
+                relay.activityUntil = level.getGameTime() + 20;
+            else if (entity instanceof ComputerCaseEntity computer) CaseSound.receive(computer, signal);
             // The sound packet can arrive before this tick's placement update.
             else if (signal.event.startsWith("floppy_")) {
                 if (entity instanceof DiskDriveEntity drive && signal.event.equals("floppy_access"))

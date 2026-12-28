@@ -207,6 +207,23 @@ class RelayTest {
         assertEquals(1,b.received.size());
     }
 
+    @Test void clonedRelayGetsIndependentPlugsAndKeepsTheOriginalOnline() throws Exception {
+        var id = UUID.randomUUID();
+        var original = new Relay(graph,id,air,new WirelessNetwork.Position(0,0,0));
+        var copy = new Relay(graph,id,air,new WirelessNetwork.Position(2,0,0));
+        assertNotEquals(original.side(0).address(),copy.side(0).address());
+        var a = new Station();
+        var b = new Station();
+        a.pc.connect(original.side(0));
+        original.side(1).connect(copy.side(0));
+        b.pc.connect(copy.side(1));
+        a.send(42);
+        for(int i=0;i<10;i++) { original.tick(); copy.tick(); }
+        assertEquals(1,b.received.size());
+        copy.close();
+        assertTrue(a.pc.canReach(original.side(0).address()));
+    }
+
     @Test void boundedFifoAndUpgrades() throws Exception {
         var a = new Station();
         var b = new Station();

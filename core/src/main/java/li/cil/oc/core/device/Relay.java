@@ -43,17 +43,28 @@ public final class Relay implements AutoCloseable, TunnelNetwork.Endpoint, Wirel
     private boolean closed;
 
     public Relay(ComponentNetwork graph, UUID id, WirelessNetwork air, WirelessNetwork.Position position) {
+        while (occupied(graph,id)) id = UUID.randomUUID();
         this.id = id;
         this.air = air;
         this.position = position;
         power.configure(600, 600, true);
         for (int i = 0; i < sides.length; i++) {
-            var address = UUID.nameUUIDFromBytes((id + "/" + i).getBytes(StandardCharsets.UTF_8));
+            var address = address(id,i);
             var node = sides[i] = graph.addNode(address, NETWORK);
             node.attach(new Component<>(TYPE, new Plug(this,i)), NETWORK);
         }
     }
 
+    private static UUID address(UUID id, int side) {
+        return UUID.nameUUIDFromBytes((id + "/" + side).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static boolean occupied(ComponentNetwork graph, UUID id) {
+        for (int i=0;i<6;i++) if (graph.contains(address(id,i))) return true;
+        return false;
+    }
+
+    public UUID id() { return id; }
     public Node side(int i) { return sides[i]; }
 
     public EnergyBuffer power() { return power; }
@@ -173,10 +184,10 @@ public final class Relay implements AutoCloseable, TunnelNetwork.Endpoint, Wirel
         changed.run();
     }
 
-    public void tick() {
-        if (closed || !active || queue.isEmpty()) return;
+    public int tick() {
+        if (closed || !active || queue.isEmpty()) return 0;
         changed.run();
-        if (--cooldown > 0) return;
+        if (--cooldown > 0) return 0;
         cooldown = delay;
         int count = Math.min(batch, queued());
         for (int i = 0; i < count && !closed; i++) {
@@ -188,6 +199,7 @@ public final class Relay implements AutoCloseable, TunnelNetwork.Endpoint, Wirel
             if (!closed && channel != null && entry.source >= 0 && power.consume(TunnelNetwork.cost(entry.packet)))
                 links.send(channel, this, entry.packet);
         }
+        return count;
     }
 
     @Override public void close() {

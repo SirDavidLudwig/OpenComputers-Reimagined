@@ -73,6 +73,23 @@ public class CaseClientTest implements FabricClientGameTest {
             world.getServer().runOnServer(server -> {
                 var level = connection.getServerLevel();
                 var player = connection.getServerPlayer();
+                var block = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:relay"));
+                level.setBlockAndUpdate(external,block.defaultBlockState());
+                block.defaultBlockState().useWithoutItem(level,player,
+                        new BlockHitResult(player.position(),Direction.NORTH,external,false));
+                int slot = 0;
+                for (var name : java.util.List.of("cpu_2","ram_4","hard_drive_3","linked_card"))
+                    player.containerMenu.getSlot(slot++).set(BuiltInRegistries.ITEM.getValue(
+                            Identifier.parse("opencomputers:"+name)).getDefaultInstance());
+            });
+            context.waitFor(mc -> mc.gui.screen() instanceof RelayScreen && mc.player.containerMenu instanceof RelayMenu r
+                    && r.getSlot(3).hasItem() && r.stats.get(0)==2 && r.stats.get(1)==5 && r.stats.get(3)==50);
+            context.takeScreenshot("relay");
+            context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+            world.getServer().runOnServer(server -> connection.getServerLevel().removeBlock(external, false));
+            world.getServer().runOnServer(server -> {
+                var level = connection.getServerLevel();
+                var player = connection.getServerPlayer();
                 var block = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:disk_drive"));
                 level.setBlockAndUpdate(external, block.defaultBlockState());
                 block.defaultBlockState().useWithoutItem(level, player,

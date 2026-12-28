@@ -51,7 +51,16 @@ record DiskDriveRenderer(ItemModelResolver models) implements BlockEntityRendere
         pose.pushPose();
         pose.translate(0.5, 0.5, 0.5);
         pose.rotateDegrees(Axis.YP, -state.facing.toYRot());
-        if (state.active) collector.submitCustomGeometry(pose, RenderTypes.entityCutout(LIGHT), (transform, vertices) -> {
+        if (state.active) activityLight(pose, collector, LIGHT);
+        pose.translate(0, 3.5 / 16, 6.0 / 16);
+        pose.rotateDegrees(Axis.XP, -90);
+        pose.scale(0.5f, 0.5f, 0.5f);
+        state.disk.submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, 0);
+        pose.popPose();
+    }
+
+    static void activityLight(PoseStack pose, SubmitNodeCollector collector, Identifier light) {
+        collector.submitCustomGeometry(pose, RenderTypes.entityCutout(light), (transform, vertices) -> {
             for (int i = 0; i < 4; i++) {
                 int u = i == 1 || i == 2 ? 1 : 0;
                 int v = i < 2 ? 1 : 0;
@@ -59,10 +68,5 @@ record DiskDriveRenderer(ItemModelResolver models) implements BlockEntityRendere
                         .setOverlay(OverlayTexture.NO_OVERLAY).setLight(FULL_BRIGHT).setNormal(transform, 0, 0, 1);
             }
         });
-        pose.translate(0, 3.5 / 16, 6.0 / 16);
-        pose.rotateDegrees(Axis.XP, -90);
-        pose.scale(0.5f, 0.5f, 0.5f);
-        state.disk.submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, 0);
-        pose.popPose();
     }
 }

@@ -1188,6 +1188,7 @@ public class ComputerCaseGameTest {
         tickDevice(restored);
         a.grid.update(level::isLoaded);
         test.assertTrue(events.equals(java.util.List.of("queued")),"Lost or duplicated pending packet");
+        test.assertTrue(((RelayEntity)restored).activityUntil > level.getGameTime(),"Relay did not flash");
         test.destroyBlock(POS.east(2));
         a.grid.flush();
         test.assertFalse(left.canReach(relay),"Stale relay");

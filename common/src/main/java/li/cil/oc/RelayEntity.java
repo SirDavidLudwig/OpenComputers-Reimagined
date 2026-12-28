@@ -30,6 +30,7 @@ final class RelayEntity extends WiredEntity implements ExtendedMenuDataProvider<
     private UUID id = UUID.randomUUID();
     private byte[] saved;
     Relay relay;
+    long activityUntil;
     final SimpleContainer parts = new SimpleContainer(4) {
         @Override public void setChanged() {
             super.setChanged();
@@ -69,6 +70,10 @@ final class RelayEntity extends WiredEntity implements ExtendedMenuDataProvider<
     @Override Node createPort() {
         relay = new Relay(grid.network, id, grid.air(level),
                 new WirelessNetwork.Position(worldPosition.getX(), worldPosition.getY(), worldPosition.getZ()));
+        if (!id.equals(relay.id())) {
+            id = relay.id();
+            setChanged();
+        }
         configure();
         if (saved != null) {
             try { relay.restore(saved); }
@@ -85,7 +90,10 @@ final class RelayEntity extends WiredEntity implements ExtendedMenuDataProvider<
 
     void tick() {
         if (relay.power().charge(OCConfig.ENERGY_PER_TICK.get()) > 0) setChanged();
-        relay.tick();
+        if (relay.tick() > 0 && activityUntil <= level.getGameTime() + 15) {
+            activityUntil = level.getGameTime() + 20;
+            CaseSignal.send(this, "relay", null);
+        }
     }
 
     @Override void removePort() {
