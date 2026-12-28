@@ -12,7 +12,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.phys.Vec3;
 
-
 final class RelayRenderer implements BlockEntityRenderer<RelayEntity, RelayRenderer.State> {
     private static final Identifier LIGHT = Identifier.fromNamespaceAndPath(OpenComputers.MOD_ID,
             "textures/block/switch_side_on.png");

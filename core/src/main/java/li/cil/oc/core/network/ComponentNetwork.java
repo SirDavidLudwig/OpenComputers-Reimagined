@@ -215,7 +215,8 @@ public final class ComponentNetwork {
             refresh(affected);
         }
 
-        private Set<Node> connected() {
+        /** Physical network snapshot for host operations that also include hidden case ports. */
+        public Set<Node> connected() {
             var seen = new LinkedHashSet<Node>();
             var pending = new ArrayDeque<Node>();
             seen.add(this);

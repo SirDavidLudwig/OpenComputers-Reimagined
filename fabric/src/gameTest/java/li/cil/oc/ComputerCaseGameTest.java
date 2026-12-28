@@ -1262,6 +1262,48 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void linkedCardsDeliverAndWakeWithoutCables(GameTestHelper test) {
+        var player = near(test);
+        var a = place(test, POS, "computer_case_3");
+        var b = place(test, POS.east(3), "computer_case_3");
+        var first = terminal(test, POS.above(), player, 2);
+        var second = terminal(test, POS.east(3).above(), player, 2);
+        keyboard(test, POS.above(2));
+        keyboard(test, POS.east(3).above(2));
+        var card = item("linked_card");
+        var channel = UUID.randomUUID();
+        net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA,card,
+                tag -> tag.store("oc_channel",net.minecraft.core.UUIDUtil.CODEC,channel));
+        for (var pc : java.util.List.of(a,b)) {
+            equip(menu(pc,player));
+            pc.parts.setItem(3,card.copy());
+            pc.parts.setItem(4,item("graphics_card_2"));
+            pc.toggle();
+            await(test,pc,"OpenOS",400);
+        }
+        command(first,player,"lua");
+        command(second,player,"lua");
+        for(int i=0;i<80;i++) {step(a); step(b);}
+        command(second,player,"t=component.tunnel; t.setWakeMessage('up'); print(t.getChannel())");
+        for(int i=0;i<80;i++) step(b);
+        test.assertTrue(text(b).contains(channel.toString()),"Channel was not read from card " + text(b));
+        command(second,player,"=select(6,require('event').pull(8,'modem_message'))");
+        for(int i=0;i<30;i++) step(b);
+        command(first,player,"component.tunnel.send('linked')");
+        for(int i=0;i<80;i++) step(a);
+        for(int i=0;i<80;i++) step(b);
+        test.assertTrue(text(b).contains("\n\"linked\""),"Tunnel packet missing " + text(b));
+        b.toggle();
+        b = reload(test,b);
+        command(first,player,"component.tunnel.send('up')");
+        for(int i=0;i<80;i++) step(a);
+        test.assertTrue(b.powered(),"Tunnel failed to wake a stopped case");
+        b.toggle();
+        a.toggle();
+        test.succeed();
+    }
+
+    @GameTest
     public void wirelessComputers(GameTestHelper test) {
         var player = near(test);
         var a = place(test, POS, "computer_case_3");

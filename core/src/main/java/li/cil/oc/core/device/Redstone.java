@@ -41,12 +41,12 @@ public final class Redstone implements Component.DeviceInfo {
 
     public void sample() {
         int next = 0;
-        for (int i=0; i<6; i++) next = put(next,i,host.input(i));
+        for (int i = 0; i < 6; i++) next = put(next,i,host.input(i));
         int old = inputs;
         inputs = next;
         if (!sampled) { sampled = true; return; }
         boolean wake = false;
-        for (int i=0; i<6; i++) {
+        for (int i = 0; i < 6; i++) {
             int before = level(old,i), after = level(next,i);
             if (before == after) continue;
             host.event(i,before,after);
@@ -85,7 +85,7 @@ public final class Redstone implements Component.DeviceInfo {
     private static Object[] read(int bits, Arguments args) {
         if (args.count() != 0) return new Object[]{level(bits,side(args.checkAny(0)))};
         var all = new LinkedHashMap<Integer,Integer>();
-        for (int i=0; i<6; i++) all.put(i,level(bits,i));
+        for (int i = 0; i < 6; i++) all.put(i,level(bits,i));
         return new Object[]{all};
     }
 

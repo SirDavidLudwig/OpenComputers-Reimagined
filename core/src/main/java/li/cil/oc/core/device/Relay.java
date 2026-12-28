@@ -5,7 +5,6 @@ import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.network.ComponentNetwork;
 import li.cil.oc.core.network.ComponentNetwork.Node;
-
 import li.cil.oc.core.runtime.EnergyBuffer;
 
 import java.io.IOException;
@@ -50,9 +49,9 @@ public final class Relay implements AutoCloseable, TunnelNetwork.Endpoint, Wirel
         this.position = position;
         power.configure(600, 600, true);
         for (int i = 0; i < sides.length; i++) {
-            var address = address(id,i);
+            var address = address(id, i);
             var node = sides[i] = graph.addNode(address, NETWORK);
-            node.attach(new Component<>(TYPE, new Plug(this,i)), NETWORK);
+            node.attach(new Component<>(TYPE, new Plug(this, i)), NETWORK);
         }
     }
 
@@ -61,7 +60,7 @@ public final class Relay implements AutoCloseable, TunnelNetwork.Endpoint, Wirel
     }
 
     private static boolean occupied(ComponentNetwork graph, UUID id) {
-        for (int i=0;i<6;i++) if (graph.contains(address(id,i))) return true;
+        for (int i = 0; i < 6; i++) if (graph.contains(address(id, i))) return true;
         return false;
     }
 
@@ -136,12 +135,12 @@ public final class Relay implements AutoCloseable, TunnelNetwork.Endpoint, Wirel
     }
 
     public void restore(byte[] state) throws IOException {
-        try (var in = DeviceImage.open(FORMAT,state)) {
-            double range = in.readDouble();
+        try (var in = DeviceImage.open(FORMAT, state)) {
+            double savedStrength = in.readDouble();
             boolean repeat = in.readBoolean();
             var energy = EnergyBuffer.read(in);
             int ticks = in.readUnsignedByte(), count = in.readUnsignedByte();
-            if (!Double.isFinite(range) || range < 0 || ticks > 5 || count > 50)
+            if (!Double.isFinite(savedStrength) || savedStrength < 0 || ticks > 5 || count > 50)
                 throw new IOException("Invalid relay state");
             var pending = new ArrayDeque<Pending>();
             for (int i = 0; i < count; i++) {
@@ -154,7 +153,7 @@ public final class Relay implements AutoCloseable, TunnelNetwork.Endpoint, Wirel
             queue.addAll(pending);
             cooldown = ticks;
             power = energy;
-            strength(range);
+            strength(savedStrength);
             repeater = repeat;
         } catch (IllegalArgumentException invalid) { throw new IOException("Invalid relay packet", invalid); }
     }

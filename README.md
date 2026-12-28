@@ -54,6 +54,39 @@ Only ticking chunks run computers. Unloading a cable breaks that path. Unloading
 
 Hard drives and writable floppies use sparse `.ocdisk` files in `<world>/opencomputers/disks/`. Each disk has a neighboring `.lock` file that stays there after shutdown. On first use the server moves older disks from `opencomputers/` into `disks/`. If both locations contain the same ID, startup stops without overwriting either copy. Back up the entire `opencomputers/` directory with the world. Disk items carry the media ID, so copying an item refers to the same disk. A writable disk can be mounted in only one case or external drive at a time. A missing or damaged disk prevents startup. The BIOS, its boot preference and any firmware changes travel on the EEPROM item. The installer is read-only and has a separate recipe that uses a disk platter to avoid consuming a writable floppy.
 
+### Relay
+
+Connect different cable networks to different faces of a **Relay**. Modem messages cross the relay. Screens, keyboards, drives and other components stay on their own side. Avoid a cable bypass between networks you want to keep separate. Each connected network sees one `relay` component even when it touches several faces.
+
+Right-click to check the queue and install upgrades. A stock relay can hold 20 packets and forwards one every five ticks. The side lights flash on forwarding.
+
+| Slot | Effect |
+| --- | --- |
+| CPU | Tier 1, 2 or 3 reduces the cycle to 4, 2 or 1 ticks respectively |
+| RAM | Modules 1–6 add 1–6 packets per cycle |
+| HDD | Each tier adds 10 queue entries. The disk contents stay untouched |
+| Card | Install one wireless card for radio coverage or a linked card to bridge two distant networks |
+
+A full queue drops new arrivals. Removing a disk leaves existing work queued. Each packet can cross five relays. Each receiver tracks its 256 most recent transmission IDs to suppress duplicate paths. A relay saves pending packets, remaining delay, charge and settings with its chunk. Nothing keeps chunks loaded.
+
+Use `component.relay.setStrength(n)` to adjust radio range and `setRepeater(false)` to disable radio-to-radio retransmission. The relay still bridges between cables and radio. Read the current settings with `getStrength()` and `isRepeater()`. Finite relays have a 600-unit reserve and use the configured energy supply. A depleted relay continues forwarding wired traffic.
+
+### Linked cards
+
+Craft a pair using two eyes of ender, two wired cards, an Interweb and two Tier 3 microchips. Split the stack. Each craft creates a new channel, shown in abbreviated form in the tooltip. Cards obtained directly from Creative share the default channel. Copying a card also copies its channel.
+
+For a direct connection, install one card in each computer's Tier 3 slot. In a Tier 3 case move the GPU to a Tier 2 slot first. In the receiver's OpenOS Lua prompt enter `=require("event").pull("modem_message")`. On the sender enter `component.tunnel.send("hello")`. The event uses port and distance zero. The cards also provide `getChannel()`, `maxPacketSize()` and the [modem wake functions](#packet-networking).
+
+Alternatively, install the pair in two relays to bridge wired modems with their original ports and addresses intact. Both endpoints must be loaded on the same server. They can be in different dimensions. Each linked send costs 100 energy plus one unit per 32 payload bytes.
+
+### Redstone
+
+Install a **Redstone Card** to control the case faces, or connect **Redstone I/O** by cable to operate a remote block. The card uses case-relative sides. The block uses world directions. Try `redstone front 15` in OpenOS with the card installed, then `redstone front 0` to turn it off.
+
+From Lua, use `component.redstone.getInput(side)`, `getOutput(side)` or `getComparatorInput(side)`. Omitting the side for input or output returns a table indexed from 0 to 5. Use `setOutput(side, level)` or `setOutput({[1]=15, [3]=6})` for multiple faces. Levels run from 0 to 15. A change delays the caller by two ticks. Removing the last card or turning the case off clears case outputs.
+
+Input changes emit `redstone_changed` with the component address, side, old level and new level. Use `setWakeThreshold(8)` to boot on a rising crossing of 8, zero to disable, and `getWakeThreshold()` to check the setting. A card wakes its own case. An I/O block wakes cases on its connected component network. Only vanilla analog signals are supported.
+
 ### External disk drive
 
 Place a **Disk Drive** beside a case or connect it with Network Cable. Any face of the drive can connect. Right-click to open its single slot. Sneak and right-click with a floppy to insert or swap it, or with both hands empty to eject it out the front. A comparator reads 15 with a disk inserted and 0 otherwise.
@@ -93,7 +126,7 @@ Open **Hardware → Computer case**. Select parts and choose **Apply parts**. Po
 | 3 | 3 | 1024 KiB | 3, 2, 2 | 3, 2 | Yes |
 | Creative | Creative | 1024 KiB | 3, 3, 3 | 3, 3 | Yes |
 
-The standalone console reserves the first card slot for graphics and offers wired and wireless modems in the remaining slots. Both EEPROMs start with the disk BIOS. Each keeps its own address, firmware, boot data, label and write lock. You can save an incomplete assembly. Booting requires a CPU, memory, an EEPROM and, for these consoles, a GPU. The basic Lua console keeps its built-in system disk.
+The standalone console normally reserves the first slot for graphics. Selecting a linked card moves the GPU to the second slot. A Tier 3 case then requires a Tier 1 or Tier 2 GPU. Both EEPROMs start with the disk BIOS. Each keeps its own address, firmware, boot data, label and write lock. You can save an incomplete assembly. Booting requires a CPU, memory, an EEPROM and, for these consoles, a GPU. The basic Lua console keeps its built-in system disk.
 
 OpenOS has three physical drives to choose from. A, B and C are Tier 1, 2 and 3 with 1, 2 and 4 MiB respectively. Each disk can occupy one compatible bay. Removing a disk keeps its file and moving it between bays preserves its address and partitions. Eject the internal floppy before switching to a case without a floppy slot. In **Hardware → External drive**, choose an empty drive, the OpenOS installer or a data floppy. The external drive works on every case tier and can be used alongside the internal slot.
 
@@ -106,6 +139,8 @@ Run two OpenOS machines 12 blocks apart with a clear radio path.
 ```
 
 Open both private links in separate tabs. The second machine saves under `peer/` in the first machine's directory. In each tab, select **Hardware → Computer case → Network → Wireless T1** and choose **Apply parts**. To test cables instead, use `--peer=wire` and the default wired cards. Omit `--peer` for one machine.
+
+Use `--peer=relay` with the stock wired cards to place a relay between the consoles. Its queue and settings save to `peer/relay.bin` on normal shutdown. You can also select **Linked card** in both tabs to try [direct tunnels](#linked-cards) at any distance.
 
 Enter `lua` at each OpenOS shell. On the receiver, run these two lines and leave it waiting.
 
@@ -159,7 +194,7 @@ The installer contains [OpenOS](core/lua/src/main/openos) from the supplied Open
 
 The standalone host keeps machine state in `standalone/run/openos/computer.bin`, drives A, B and C in `drive.ocdisk`, `drive-2.ocdisk` and `drive-3.ocdisk` and two writable 512 KiB floppies in `floppy.ocdisk` (internal) and `external.ocdisk` (external). It creates each floppy on first insertion. Eject the floppy before moving its file between stopped hosts. All writable media are memory-mapped. Drive A reports 1 MiB to the guest. Its host file starts at 268 bytes and grows by 512 bytes per nonzero sector, even for writes at the end of the drive. The file never exceeds 1 MiB. Clearing sectors to zero reclaims their space at the next save. The host filesystem may round these sizes up to its allocation unit. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. OpenOS and the basic console reject each other's saves.
 
-OpenOS runs on the installed virtual devices. Internet, redstone and user management are unavailable. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU, 1 MiB of guest RAM and a tier-one HDD. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
+OpenOS runs on the installed virtual devices. The standalone host has no Minecraft redstone world, internet card or user management. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU, 1 MiB of guest RAM and a tier-one HDD. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
 
 ### Using the blank hard drive
 

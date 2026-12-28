@@ -10,6 +10,7 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.item.context.UseOnContext;
 
+import java.util.UUID;
 import java.util.function.Consumer;
 
 final class HardwareItem extends Item {
@@ -56,10 +57,10 @@ final class HardwareItem extends Item {
         }
     }
 
-    static java.util.UUID channel(ItemStack stack) {
+    static UUID channel(ItemStack stack) {
         var data = stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
                 net.minecraft.world.item.component.CustomData.EMPTY);
-        return data.copyTag().read("oc_channel", net.minecraft.core.UUIDUtil.CODEC).orElse(new java.util.UUID(0,0));
+        return data.copyTag().read("oc_channel", net.minecraft.core.UUIDUtil.CODEC).orElse(new UUID(0, 0));
     }
 
     int tier() { return type == Type.RAM ? (model + 1) / 2 : model; }

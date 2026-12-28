@@ -3,6 +3,7 @@ package li.cil.oc;
 import dev.architectury.extensions.injected.InjectedAttachmentHolderExtension;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.device.Keyboard;
+import li.cil.oc.core.device.TunnelNetwork;
 import li.cil.oc.core.device.WirelessNetwork;
 import li.cil.oc.core.network.ComponentNetwork;
 import li.cil.oc.core.network.ComponentNetwork.Node;
@@ -28,13 +29,13 @@ import static li.cil.oc.core.network.Visibility.*;
 
 /** Translates loaded block faces to core links. Never load a chunk to find a neighbor. */
 class WiredEntity extends BlockEntity {
-    li.cil.oc.core.device.TunnelNetwork tunnels() {
+    TunnelNetwork tunnels() {
         return OpenComputers.WIRING.getOrCreate((InjectedAttachmentHolderExtension)
                 level.getServer().overworld()).tunnels;
     }
 
     static final class Grid {
-        final li.cil.oc.core.device.TunnelNetwork tunnels = new li.cil.oc.core.device.TunnelNetwork();
+        final TunnelNetwork tunnels = new TunnelNetwork();
         final Set<RelayEntity> relays = new LinkedHashSet<>();
         final CableNetwork cables = new CableNetwork();
         final ComponentNetwork network = new ComponentNetwork();

@@ -11,6 +11,7 @@ import li.cil.oc.core.runtime.Beep;
 import li.cil.oc.core.runtime.Machine;
 import li.cil.oc.core.runtime.RuntimeHost;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
@@ -96,8 +97,8 @@ final class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, Ex
         return false;
     }
 
-    @Override net.minecraft.core.Direction direction(int side) {
-        var front = getBlockState().getValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING);
+    @Override Direction direction(int side) {
+        var front = getBlockState().getValue(ComputerCaseBlock.FACING);
         return switch (side) {
             case 2 -> front.getOpposite();
             case 3 -> front;

@@ -23,6 +23,8 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Rarity;
+import net.minecraft.world.item.crafting.RecipeSerializer;
+import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ColorCollection;
@@ -103,9 +105,9 @@ public final class OpenComputers {
                     inventory.player.level().getBlockEntity(pos) instanceof ScreenEntity screen ? screen : null),
                     BlockPos.STREAM_CODEC));
 
-    private static final DeferredRegister<net.minecraft.world.item.crafting.RecipeSerializer<?>> RECIPES =
+    private static final DeferredRegister<RecipeSerializer<?>> RECIPES =
             DeferredRegister.create(MOD_ID, Registries.RECIPE_SERIALIZER);
-    static final RegistrySupplier<net.minecraft.world.item.crafting.RecipeSerializer<net.minecraft.world.item.crafting.ShapedRecipe>>
+    static final RegistrySupplier<RecipeSerializer<ShapedRecipe>>
             LINKED_PAIR = RECIPES.register("linked_pair", LinkedPairRecipe::serializer);
 
     private static final Identifier REDSTONE_ID = Identifier.fromNamespaceAndPath(MOD_ID, "redstone_io");

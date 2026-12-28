@@ -2,7 +2,6 @@ package li.cil.oc.core.device;
 
 import li.cil.oc.core.component.Arguments;
 import li.cil.oc.core.network.ComponentNetwork.Node;
-
 import li.cil.oc.core.runtime.Signal;
 
 import java.io.DataInputStream;
