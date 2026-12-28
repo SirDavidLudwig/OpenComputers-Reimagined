@@ -17,7 +17,7 @@ import static li.cil.oc.core.device.Packet.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Attach on a network-reachable node with neighbor-only component visibility. */
-public sealed class Modem implements WirelessNetwork.Radio, Packet.Receiver, Component.Shared, Component.NodeListener,
+public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Radio, Packet.Receiver, Component.Shared, Component.NodeListener,
         Component.DeviceInfo permits WiredModem {
 
     public static final ComponentType<Modem> TYPE = new ComponentType<>("modem", Map.of(
@@ -38,6 +38,39 @@ public sealed class Modem implements WirelessNetwork.Radio, Packet.Receiver, Com
                     d.send(c, UUID.fromString(a.checkString(0)), port(a, 1), a, 2)),
             "broadcast", new Callback<>("Send to port on all peers", (d,c,a) -> d.send(c, null, port(a, 0), a, 1))
     ));
+
+    private static final ComponentType<Modem> TUNNEL = new ComponentType<>("tunnel", Map.of(
+            "getWakeMessage", TYPE.methods().get("getWakeMessage"),
+            "setWakeMessage", TYPE.methods().get("setWakeMessage"),
+            "maxPacketSize", TYPE.methods().get("maxPacketSize"),
+            "getChannel", new Callback<>("Linked channel", (d,c,a) -> new Object[]{d.channel.toString()}),
+            "send", new Callback<>("Transmit to linked card", (d,c,a) -> {
+                var packet = Packet.create(d.node.address(), null, 0, a, 0);
+                if (!c.consumeEnergy(TunnelNetwork.cost(packet))) return new Object[]{null,"not enough energy"};
+                d.links.send(d.channel, d, packet);
+                return new Object[]{true};
+            })
+    ));
+
+    private TunnelNetwork links;
+    private UUID channel;
+
+    static Modem tunnel(ComponentNetwork.Node node, TunnelNetwork links, UUID channel) {
+        var card = new Modem(node);
+        card.links = links;
+        card.channel = channel;
+        node.attach(new Component<>(TUNNEL, card), li.cil.oc.core.network.Visibility.NEIGHBORS);
+        return card;
+    }
+
+    @Override public void linked(Packet packet) {
+        if (removed || host != null && !host.active()
+                || packet.destination() != null && !packet.destination().equals(node.address())
+                || !packet.visit(node.address())) return;
+        var message = packet.message(0);
+        node.emit("modem_message", message);
+        if (!removed) wake(message);
+    }
 
     private static final ComponentType<Modem> RADIO;
     static {
@@ -93,6 +126,9 @@ public sealed class Modem implements WirelessNetwork.Radio, Packet.Receiver, Com
     }
 
     @Override public Map<String, String> deviceInfo() {
+        if (links != null) return Map.of("class", "network", "description", "Quantumnet controller",
+                "vendor", "MightyPirates GmbH & Co. KG", "product", "HyperLink IV: Ender Edition",
+                "capacity", Integer.toString(MAX_BYTES), "width", Integer.toString(MAX_PARTS));
         return Map.of("class", "network", "description", air == null ? "Ethernet controller" : "Wireless ethernet controller",
                 "vendor", "MightyPirates GmbH & Co. KG", "product", switch (kind) {
                     case WIRED -> "42i520 (MPN-01)";
@@ -105,11 +141,13 @@ public sealed class Modem implements WirelessNetwork.Radio, Packet.Receiver, Com
 
     @Override public void attached() {
         if (air != null) air.join(this);
+        if (links != null) links.join(channel, this);
     }
 
     @Override public void removed() {
         removed = true;
         if (air != null) air.leave(this);
+        if (links != null) links.leave(channel, this);
     }
 
     public record Settings(double strength, String wakeMessage, boolean fuzzy) {
@@ -187,7 +225,7 @@ public sealed class Modem implements WirelessNetwork.Radio, Packet.Receiver, Com
     }
 
     @Override public void receive(Packet packet, double distance) {
-        if (removed || distance == 0 && kind == Kind.WIRELESS_1 || !accepts(packet.destination(), packet.port())
+        if (removed || links != null || distance == 0 && kind == Kind.WIRELESS_1 || !accepts(packet.destination(), packet.port())
                 || !packet.visit(node.address())) return;
         var message = packet.message(distance);
         if (ports.containsKey(packet.port())) node.emit("modem_message", message);

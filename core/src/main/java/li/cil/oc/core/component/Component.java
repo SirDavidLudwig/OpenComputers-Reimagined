@@ -30,6 +30,12 @@ public final class Component<T> {
     /** Network-wide resources with per-computer state. Calls and disconnection share the device lock. */
     public interface Shared extends Detachable {}
 
+    /** Several physical connections may expose the same device on a single bus. */
+    public interface Port {
+        Object owner();
+        int side();
+    }
+
     public interface DeviceInfo {
         java.util.Map<String, String> deviceInfo();
     }

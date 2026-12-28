@@ -2,12 +2,13 @@ package li.cil.oc.core.device;
 
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
-import li.cil.oc.core.runtime.EnergyBuffer;
-import java.io.*;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.network.ComponentNetwork;
 import li.cil.oc.core.network.ComponentNetwork.Node;
 
+import li.cil.oc.core.runtime.EnergyBuffer;
+
+import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Map;
@@ -15,15 +16,16 @@ import java.util.UUID;
 
 import static li.cil.oc.core.network.Visibility.NETWORK;
 
-public final class Relay implements AutoCloseable, WirelessNetwork.Radio {
+public final class Relay implements AutoCloseable, TunnelNetwork.Endpoint, WirelessNetwork.Radio {
     private static final ComponentType<Plug> TYPE = new ComponentType<>("relay", Map.of(
             "getStrength", new Callback<>("Radio transmit range", (p,c,a) -> new Object[]{p.relay.strength}),
             "setStrength", new Callback<>("Set radio range", (p,c,a) -> new Object[]{p.relay.strength(a.checkDouble(0))}),
             "isRepeater", new Callback<>("Repeat incoming radio traffic", (p,c,a) -> new Object[]{p.relay.repeater}),
-            "setRepeater", new Callback<>("Toggle radio repeating", (p,c,a) -> new Object[]{p.relay.repeater = a.checkBoolean(0)})
+            "setRepeater", new Callback<>("Toggle radio repeating", (p,c,a) -> new Object[]{p.relay.repeat(a.checkBoolean(0))})
     ));
 
-    private record Plug(Relay relay, int side) implements Packet.Receiver {
+    private record Plug(Relay relay, int side) implements Packet.Receiver, Component.Port {
+        @Override public Object owner() { return relay; }
         @Override public void receive(Packet packet, double distance) { relay.enqueue(side, packet); }
     }
 
@@ -56,6 +58,21 @@ public final class Relay implements AutoCloseable, WirelessNetwork.Radio {
 
     public EnergyBuffer power() { return power; }
 
+    private TunnelNetwork links;
+    private UUID channel;
+
+    public void link(TunnelNetwork network, UUID channel) {
+        if (this.channel != null) links.leave(this.channel, this);
+        this.channel = channel;
+        links = network;
+        if (channel != null && !closed) {
+            radio(0);
+            network.join(channel, this);
+        }
+    }
+
+    @Override public void linked(Packet packet) { enqueue(-1, packet); }
+
     public void radio(int tier) {
         int next = switch (tier) {
             case 0 -> 0;
@@ -63,20 +80,29 @@ public final class Relay implements AutoCloseable, WirelessNetwork.Radio {
             case 2 -> Modem.Kind.WIRELESS_2.range;
             default -> throw new IllegalArgumentException("Invalid radio tier");
         };
+        if (next != 0 && channel != null) link(links, null);
         if (next == range) return;
         if (range != 0) air.leave(this);
         strength = range = next;
         if (range != 0 && !closed) air.join(this);
     }
 
+    private boolean repeat(boolean enabled) {
+        repeater = enabled;
+        changed.run();
+        return repeater;
+    }
+
     private double strength(double value) {
         if (Double.isNaN(value)) throw new IllegalArgumentException("Invalid strength");
-        return strength = Math.clamp(value, 0, range);
+        strength = Math.clamp(value, 0, range);
+        changed.run();
+        return strength;
     }
 
     @Override public int range() { return range; }
     @Override public WirelessNetwork.Position position() { return position; }
-    @Override public boolean accepts(UUID destination, int port) { return !closed && queued() < capacity; }
+    @Override public boolean accepts(UUID destination, int port) { return active && !closed && queued() < capacity; }
     @Override public void receive(Packet packet, double distance) { enqueue(-1, packet); }
 
     public byte[] save() {
@@ -121,6 +147,11 @@ public final class Relay implements AutoCloseable, WirelessNetwork.Radio {
         } catch (IllegalArgumentException invalid) { throw new IOException("Invalid relay packet", invalid); }
     }
 
+    private Runnable changed = () -> {};
+    private boolean active = true;
+    public void onChanged(Runnable changed) { this.changed = changed; }
+    public void active(boolean active) { this.active = active; }
+
     public void upgrades(int cpu, int ram, int disk) {
         if (cpu < 0 || cpu > 3 || ram < 0 || ram > 6 || disk < 0 || disk > 3)
             throw new IllegalArgumentException("Invalid relay hardware");
@@ -136,13 +167,16 @@ public final class Relay implements AutoCloseable, WirelessNetwork.Radio {
     public int capacity() { return capacity; }
 
     private void enqueue(int side, Packet packet) {
-        if (closed || packet.hops() == 0 || queued() >= capacity || !packet.visit(id)) return;
+        if (!active || closed || packet.hops() == 0 || queued() >= capacity || !packet.visit(id)) return;
         if (queue.isEmpty()) cooldown = delay;
         queue.add(new Pending(side, packet.hop()));
+        changed.run();
     }
 
     public void tick() {
-        if (queue.isEmpty() || --cooldown > 0) return;
+        if (closed || !active || queue.isEmpty()) return;
+        changed.run();
+        if (--cooldown > 0) return;
         cooldown = delay;
         int count = Math.min(batch, queued());
         for (int i = 0; i < count && !closed; i++) {
@@ -151,12 +185,15 @@ public final class Relay implements AutoCloseable, WirelessNetwork.Radio {
                 if (j != entry.source) entry.packet.wire(sides[j]);
             if (!closed && strength > 0 && (entry.source >= 0 || repeater) && power.consume(strength * 0.05))
                 air.send(this, strength, entry.packet);
+            if (!closed && channel != null && entry.source >= 0 && power.consume(TunnelNetwork.cost(entry.packet)))
+                links.send(channel, this, entry.packet);
         }
     }
 
     @Override public void close() {
         if (closed) return;
         closed = true;
+        if (channel != null) links.leave(channel, this);
         if (range != 0) air.leave(this);
         for (var side : sides) side.remove();
     }

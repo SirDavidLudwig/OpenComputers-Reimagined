@@ -123,6 +123,90 @@ class RelayTest {
         assertEquals("second",b.received.getLast().arguments().checkString(4));
     }
 
+    @Test void linkedPairsCrossWorldsButNeverLeakToOtherChannelsOrWires() throws Exception {
+        var links = new TunnelNetwork();
+        var channel = UUID.randomUUID();
+        var a = graph.addNode(NETWORK);
+        var other = new ComponentNetwork();
+        var b = other.addNode(NETWORK);
+        var c = other.addNode(NETWORK);
+        var sender = graph.addComputer(UUID.randomUUID(),(name,args) -> true);
+        var events = new ArrayList<Signal>();
+        var receiver = other.addComputer(UUID.randomUUID(),(name,args) -> {
+            if (name.equals("modem_message")) events.add(Signal.snapshot(name,args));
+            return true;
+        });
+        links.attach(a,channel);
+        links.attach(b,channel);
+        links.attach(c,UUID.randomUUID());
+        sender.connect(a);
+        receiver.connect(b);
+        receiver.connect(c);
+        assertEquals("tunnel",sender.type(a.address()).name());
+        assertEquals(channel.toString(),sender.invoke(a.address(),"getChannel")[0]);
+        sender.invoke(a.address(),"send", "hello");
+        assertEquals(1,events.size());
+        var args = events.getFirst().arguments();
+        assertEquals(0,args.checkInteger(2));
+        assertEquals("hello",args.checkString(4));
+        b.remove();
+        sender.invoke(a.address(),"send",42);
+        assertEquals(1,events.size());
+        assertThrows(IllegalArgumentException.class, () -> sender.invoke(a.address(),"send",new byte[8193]));
+    }
+
+    @Test void linkedRelaysChargeForSendingAndPreservePorts() throws Exception {
+        var a = new Station();
+        var b = new Station();
+        var left = relay();
+        var right = relay();
+        a.pc.connect(left.side(0));
+        b.pc.connect(right.side(1));
+        var links = new TunnelNetwork();
+        var channel = UUID.randomUUID();
+        left.link(links,channel);
+        right.link(links,channel);
+        left.power().configure(600,101,false);
+        for (int i=0;i<2;i++) {
+            a.send("x".repeat(32));
+            for(int j=0;j<5;j++) left.tick();
+            for(int j=0;j<5;j++) right.tick();
+        }
+        assertEquals(1,b.received.size());
+        assertEquals(0,left.power().stored());
+        assertEquals(0,left.queued());
+        assertEquals(7,b.received.getFirst().arguments().checkInteger(2));
+        left.power().charge(300);
+        right.link(links,null);
+        a.send("not connected");
+        for(int j=0;j<5;j++) left.tick();
+        assertEquals(0,right.queued());
+    }
+
+    @Test void multiplePlugsOnOneBusCountOnceAndUnloadedRelaysPause() throws Exception {
+        var r = relay();
+        var a = new Station();
+        var b = new Station();
+        a.pc.connect(r.side(1));
+        a.pc.connect(r.side(0));
+        b.pc.connect(r.side(2));
+        assertEquals(1,Collections.frequency(a.pc.components().values(), "relay"));
+        var dirty = new java.util.concurrent.atomic.AtomicInteger();
+        r.onChanged(dirty::incrementAndGet);
+        a.send(42);
+        assertTrue(dirty.get() > 0);
+        r.active(false);
+        for (int i=0;i<6;i++) r.tick();
+        a.send(43);
+        assertEquals(1,r.queued());
+        assertTrue(b.received.isEmpty());
+        r.active(true);
+        a.pc.disconnect(r.side(1));
+        assertEquals(1,Collections.frequency(a.pc.components().values(), "relay"));
+        for (int i=0;i<5;i++) r.tick();
+        assertEquals(1,b.received.size());
+    }
+
     @Test void boundedFifoAndUpgrades() throws Exception {
         var a = new Station();
         var b = new Station();

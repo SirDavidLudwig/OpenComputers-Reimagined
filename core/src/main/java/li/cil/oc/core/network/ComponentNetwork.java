@@ -76,9 +76,16 @@ public final class ComponentNetwork {
             var group = pending.getFirst().connected();
             pending.removeAll(group);
             var computers = group.stream().filter(n -> n.caller != null).toList();
-            for (var node : computers) node.discover(group);
+            var ports = new HashMap<Object, Component.Port>();
             for (var node : group) {
-                if (node.component != null) node.observers = node.visibility == Visibility.NETWORK ? computers :
+                if (node.component != null && node.visibility == Visibility.NETWORK
+                        && node.component.device() instanceof Component.Port port)
+                    ports.merge(port.owner(), port, (a,b) -> a.side() < b.side() ? a : b);
+            }
+            for (var node : computers) node.discover(group, ports);
+            for (var node : group) {
+                if (node.component != null) node.observers = node.visibility == Visibility.NETWORK
+                        && !(node.component.device() instanceof Component.Port) ? computers :
                         computers.stream().filter(pc -> pc.view.devices.containsKey(node.address)).toList();
             }
         }
@@ -279,11 +286,13 @@ public final class ComponentNetwork {
             refresh(List.of(this));
         }
 
-        private void discover(Set<Node> group) {
+        private void discover(Set<Node> group, Map<Object, Component.Port> ports) {
             var next = new LinkedHashMap<UUID, String>();
             var devices = new HashMap<UUID, Node>();
             for (Node target : group) {
                 if (target.component == null) continue;
+                if (target.component.device() instanceof Component.Port port && ports.get(port.owner()) != port)
+                    continue;
                 if (target == this || target.visibility == Visibility.NETWORK ||
                         (target.visibility == Visibility.NEIGHBORS && neighbors.contains(target))) {
                     next.put(target.address, target.component.type().name());
