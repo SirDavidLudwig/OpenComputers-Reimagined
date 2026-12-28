@@ -8,7 +8,7 @@ Start with a **Tier 3 Computer Case** or a **Creative Computer Case**. Both have
 
 1. Place the case. Hold Shift while right-clicking to place a **Tier 2 Screen** on top, facing you. Keep holding Shift to attach a **Keyboard** to the side or top of the screen. You can also place the keyboard on a solid block directly in front of the screen while facing it.
 2. Right-click the case to open it. This works even while holding a block. Hover over a part to highlight compatible sockets. Hover over a CPU to see its architecture (Lua 5.3). Roman numerals on empty sockets show their maximum tier. Each RAM tier covers two sizes.
-3. Install a **Tier 2 CPU**, two **512 KiB** memory modules, a **Tier 2 graphics card**, an **EEPROM (Lua BIOS)**, a **1 MiB hard drive** and the **OpenOS Installer**. An optional wired network card fits a second card slot.
+3. Install a **Tier 2 CPU**, two **512 KiB** memory modules, a **Tier 2 graphics card**, an **EEPROM (Lua BIOS)**, a **1 MiB hard drive** and the **OpenOS Installer**. A wired or Tier 1 wireless card fits the second card slot.
 4. Click the green power switch next to the EEPROM. Press Esc and right-click the screen or keyboard. At the `/home #` prompt, type `install` and press Enter. Wait for **Installation complete!** before turning off the computer.
 5. Press Esc and reopen the case. Click the power switch to turn the computer off, remove the installer and power on again. Open the terminal and run `echo hello > note`. Power cycle the computer and run `cat note` to check persistence.
 
@@ -46,7 +46,7 @@ Right-click a placed cable with dye to change its color. Survival uses one dye w
 
 A keyboard serves every screen touching one of its connection faces. For example, put a keyboard on top of one screen and place another screen immediately to its left. Both screens can use that keyboard. A keyboard connects only to adjacent screens. Cables and cases cannot connect to a keyboard directly. Each screen lists its attached keyboards through `screen.getKeyboards()` and sends input through all of them.
 
-All computers on a connected network can use its screens and receive raw keyboard events. OpenOS filters terminal input by keyboard address. **Keep private terminals on separate networks.** Cards and drives inside a case are private. Install a wired network card in each case for modem messages. Screens and keyboards work without a card.
+All computers on a connected network can use its screens and receive raw keyboard events. OpenOS filters terminal input by keyboard address. **Keep private terminals on separate networks.** Cards and drives inside a case are private. Install a wired or Tier 2 wireless card in each case for [modem messages](#packet-networking) over cable. Screens and keyboards work without a card.
 
 Hover over the CPU to check its limit. Tiers 1, 2 and 3 support **8, 12 and 16** components respectively. Creative CPUs support **1024**. Internal devices and visible peripherals count together. Each HDD, floppy and temporary filesystem costs a quarter slot. Partitions on the same drive share its cost. The total rounds down. Cables are free.
 
@@ -93,9 +93,28 @@ Open **Hardware → Computer case**. Select parts and choose **Apply parts**. Po
 | 3 | 3 | 1024 KiB | 3, 2, 2 | 3, 2 | Yes |
 | Creative | Creative | 1024 KiB | 3, 3, 3 | 3, 3 | Yes |
 
-The standalone console reserves the first card slot for graphics and offers wired modems in the remaining slots. Both EEPROMs start with the disk BIOS. Each keeps its own address, firmware, boot data, label and write lock. You can save an incomplete assembly. Booting requires a CPU, memory, an EEPROM and, for these consoles, a GPU. The basic Lua console keeps its built-in system disk.
+The standalone console reserves the first card slot for graphics and offers wired and wireless modems in the remaining slots. Both EEPROMs start with the disk BIOS. Each keeps its own address, firmware, boot data, label and write lock. You can save an incomplete assembly. Booting requires a CPU, memory, an EEPROM and, for these consoles, a GPU. The basic Lua console keeps its built-in system disk.
 
 OpenOS has three physical drives to choose from. A, B and C are Tier 1, 2 and 3 with 1, 2 and 4 MiB respectively. Each disk can occupy one compatible bay. Removing a disk keeps its file and moving it between bays preserves its address and partitions. Eject the internal floppy before switching to a case without a floppy slot. In **Hardware → External drive**, choose an empty drive, the OpenOS installer or a data floppy. The external drive works on every case tier and can be used alongside the internal slot.
+
+### Two standalone computers
+
+Run two OpenOS machines 12 blocks apart with a clear radio path.
+
+```sh
+./gradlew -p standalone run --args="--openos --peer=12 radio-demo" --console=plain
+```
+
+Open both private links in separate tabs. The second machine saves under `peer/` in the first machine's directory. In each tab, select **Hardware → Computer case → Network → Wireless T1** and choose **Apply parts**. To test cables instead, use `--peer=wire` and the default wired cards. Omit `--peer` for one machine.
+
+Enter `lua` at each OpenOS shell. On the receiver, run these two lines and leave it waiting.
+
+```lua
+component.modem.open(42)
+=require("event").pull("modem_message")
+```
+
+On the sender, run `component.modem.broadcast(42, "hello")`. The receiver should print the event, both card addresses, port 42, distance 12 (zero over cable) and `hello`.
 
 ### Power supply
 
@@ -427,11 +446,25 @@ cable.remove();
 
 Minecraft cables are ordinary blocks. The server groups connected cables inside each loaded chunk into a single hidden node per group. It links the groups across available chunk boundaries and publishes pending changes together before computers run. Cable routes are rebuilt from block states on load. Existing `opencomputers:cable` blocks and items remain universal, and old cable block entity data is discarded while keyboard addresses are retained.
 
-## Wired modems
+## Packet networking
 
-Give each machine a directly connected node with `Visibility.NETWORK` reachability. Attach `new Component<>(WiredModem.TYPE, new WiredModem(node))` with `Visibility.NEIGHBORS` and connect the cards through cables. Use neighbor visibility for private hardware such as the computers' EEPROMs as well.
+| Card | Transport | Radio range in blocks | Open ports |
+| --- | --- | ---: | ---: |
+| Wired | Cable | — | 16 |
+| Wireless Tier 1 | Radio | 16 | 1 |
+| Wireless Tier 2 | Cable and radio | 400 | 16 |
 
-Each card accepts 16 open ports in the range 1–65535. Use `open`, `close`, `isOpen`, `send(address, port, ...)` and `broadcast(port, ...)`. Packets carry up to eight primitive values and 8192 payload bytes. A send reports submission even when nobody is listening. A receiving computer gets `modem_message` with local card address, remote address, port, distance zero and payload. Closing a machine session releases its ports. Wireless range and wake messages need host support.
+Use `component.modem` in the OpenOS Lua console. Call `open(port)`, `isOpen(port)`, `close(port)` or `close()` for all ports. Ports run from 1 to 65535. A live checkpoint preserves them. Shutdown or removing the card closes them.
+
+Use `send(address, port, ...)` for one card or `broadcast(port, ...)` for all reachable cards. A successful send confirms submission only. Each listening card gets one `modem_message` with its own address, the sender's address, port, distance and payload. Cable takes priority and reports distance zero. The rewrite keeps its limit of eight primitive values and 8192 payload bytes, excluding the original mod's per-value overhead.
+
+Use `isWired()` and `isWireless()` to identify the transports. On radios, `getStrength()` and `setStrength(n)` control transmit range. Zero disables radio transmission while leaving reception and any cable connection intact. Each radio transmission costs 0.05 energy per unit of strength, even without listeners. Insufficient energy cancels the whole send.
+
+Radio connects loaded cases in the same dimension without sharing screens or other components. The receiving card's tier also limits range. Instead of sampling random blocks, the core traces a line between block centers and subtracts each intervening block's hardness from the signal. Unbreakable blocks stop transmission. The Minecraft host skips unloaded terrain and never loads chunks for a packet.
+
+Use `setWakeMessage("rise", false)` to start a powered-off computer on an exact single-value match, even on a closed port. Pass `true` to allow extra payload values after the match. Use `getWakeMessage()` to check the settings or `setWakeMessage(nil)` to disable wake. The card retains its settings when moved. Wake messages provide no authentication.
+
+For a custom host, create a `Visibility.NETWORK` node adjacent to the computer and call `Modem.attach(node, kind, air, position)`. Share a `WirelessNetwork` per world on the simulation thread. The helper keeps the component private to neighbors. Use `configure(settings, host)` to persist settings and wake a stopped case. Remove the node when unloading its hardware to unregister the radio.
 
 ## Virtual storage
 
