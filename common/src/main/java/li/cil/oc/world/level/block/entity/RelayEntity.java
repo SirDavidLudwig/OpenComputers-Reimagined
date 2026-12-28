@@ -112,7 +112,8 @@ public final class RelayEntity extends WiredEntity implements ExtendedMenuDataPr
         if (!battery.unlimited()) {
             double needed = Math.min(10, battery.capacity() - battery.stored());
             for (var side : Direction.values()) {
-                if (needed <= 0) break;
+                // Subtracting a fractional top-up can leave a rounding remainder below one energy quantum.
+                if (needed <= Math.ulp(battery.capacity())) break;
                 var source = port(side).networkPower();
                 if (source == null || source.unlimited()) continue;
                 double amount = Math.min(needed, source.totalStored());

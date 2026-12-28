@@ -2609,4 +2609,22 @@ public class ComputerCaseGameTest {
         }
         test.succeed();
     }
+
+    @GameTest
+    public void relayTopsUpFractionalRadioCostOnce(GameTestHelper test) {
+        test.setBlock(POS.east(), OCBlocks.RELAY.get());
+        test.setBlock(POS, OCBlocks.CAPACITOR.get());
+        test.setBlock(POS.east(2), OCBlocks.CAPACITOR.get());
+        var relay = test.getBlockEntity(POS.east(), RelayEntity.class);
+        relay.grid.flush();
+        var left = test.getBlockEntity(POS, PowerEntity.class).battery();
+        var right = test.getBlockEntity(POS.east(2), PowerEntity.class).battery();
+        left.charge(1);
+        right.charge(1);
+        relay.battery().configure(600, 599.9, false);
+        relay.tick();
+        test.assertTrue(relay.battery().stored() == 600 && Math.abs(left.stored() + right.stored() - 1.9) < 1e-10,
+                "Relay should draw exactly one tenth from its isolated sides");
+        test.succeed();
+    }
 }
