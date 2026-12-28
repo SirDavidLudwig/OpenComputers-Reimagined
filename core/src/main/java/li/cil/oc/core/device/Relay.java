@@ -8,7 +8,8 @@ import li.cil.oc.core.network.ComponentNetwork.Node;
 
 import li.cil.oc.core.runtime.EnergyBuffer;
 
-import java.io.*;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Map;
@@ -69,6 +70,7 @@ public final class Relay implements AutoCloseable, TunnelNetwork.Endpoint, Wirel
 
     public EnergyBuffer power() { return power; }
 
+    private final Packet.History history = new Packet.History();
     private TunnelNetwork links;
     private UUID channel;
 
@@ -116,26 +118,25 @@ public final class Relay implements AutoCloseable, TunnelNetwork.Endpoint, Wirel
     @Override public boolean accepts(UUID destination, int port) { return active && !closed && queued() < capacity; }
     @Override public void receive(Packet packet, double distance) { enqueue(-1, packet); }
 
+    private static final int FORMAT = 0x524c5901;
     public byte[] save() {
-        var bytes = new ByteArrayOutputStream();
-        try (var out = new DataOutputStream(bytes)) {
-            out.writeByte(1);
-            out.writeDouble(strength);
-            out.writeBoolean(repeater);
-            power.write(out);
-            out.writeByte(cooldown);
-            out.writeByte(queued());
-            for (var entry : queue) {
-                out.writeByte(entry.source);
-                entry.packet.write(out);
-            }
+        try {
+            return DeviceImage.encode(FORMAT, out -> {
+                out.writeDouble(strength);
+                out.writeBoolean(repeater);
+                power.write(out);
+                out.writeByte(cooldown);
+                out.writeByte(queued());
+                for (var entry : queue) {
+                    out.writeByte(entry.source);
+                    entry.packet.write(out);
+                }
+            });
         } catch (IOException impossible) { throw new UncheckedIOException(impossible); }
-        return bytes.toByteArray();
     }
 
     public void restore(byte[] state) throws IOException {
-        try (var in = new DataInputStream(new ByteArrayInputStream(state))) {
-            if (in.readUnsignedByte() != 1) throw new IOException("Unknown relay format");
+        try (var in = DeviceImage.open(FORMAT,state)) {
             double range = in.readDouble();
             boolean repeat = in.readBoolean();
             var energy = EnergyBuffer.read(in);
@@ -178,7 +179,7 @@ public final class Relay implements AutoCloseable, TunnelNetwork.Endpoint, Wirel
     public int capacity() { return capacity; }
 
     private void enqueue(int side, Packet packet) {
-        if (!active || closed || packet.hops() == 0 || queued() >= capacity || !packet.visit(id)) return;
+        if (!active || closed || packet.hops() == 0 || queued() >= capacity || !history.first(packet, id)) return;
         if (queue.isEmpty()) cooldown = delay;
         queue.add(new Pending(side, packet.hop()));
         changed.run();

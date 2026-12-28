@@ -207,6 +207,22 @@ class RelayTest {
         assertEquals(1,b.received.size());
     }
 
+    @Test void savedParallelQueuesStillDeliverOnlyOnceAfterReload() throws Exception {
+        var a = new Station();
+        var b = new Station();
+        var first = relay();
+        var second = relay();
+        a.pc.connect(first.side(0));
+        a.pc.connect(second.side(0));
+        b.pc.connect(first.side(1));
+        b.pc.connect(second.side(1));
+        a.send(123);
+        first.restore(first.save());
+        second.restore(second.save());
+        for (int i=0;i<5;i++) { first.tick(); second.tick(); }
+        assertEquals(1,b.received.size());
+    }
+
     @Test void clonedRelayGetsIndependentPlugsAndKeepsTheOriginalOnline() throws Exception {
         var id = UUID.randomUUID();
         var original = new Relay(graph,id,air,new WirelessNetwork.Position(0,0,0));

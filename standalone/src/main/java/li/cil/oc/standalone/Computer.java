@@ -797,12 +797,18 @@ final class Computer implements RuntimeHost, AutoCloseable {
     void awaitExecution() { machine.awaitExecution(); }
 
     void insertRelay(Computer primary) throws IOException {
-        relay = new Relay(network, address("relay"), air, new WirelessNetwork.Position(1,0,0));
+        var candidate = new Relay(network, address("relay"), air, new WirelessNetwork.Position(1,0,0));
         var image = file.resolveSibling("relay.bin");
-        if (Files.exists(image)) {
-            if (Files.size(image) > 1024 * 1024) throw new IOException("Oversized relay image");
-            relay.restore(Files.readAllBytes(image));
+        try {
+            if (Files.exists(image)) {
+                if (Files.size(image) > 1024 * 1024) throw new IOException("Oversized relay image");
+                candidate.restore(Files.readAllBytes(image));
+            }
+        } catch (IOException failure) {
+            candidate.close();
+            throw failure;
         }
+        relay = candidate;
         network.batch(() -> {
             machine.node().disconnect(primary.machine.node());
             machine.node().connect(relay.side(0));

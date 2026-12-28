@@ -9,13 +9,12 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.LinkedHashSet;
-import java.util.Set;
 import java.util.UUID;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** All routes of one transmission share delivery history, but have separate hop budgets. */
-record Packet(UUID destination, int port, Object[] data, int size, int hops, Set<UUID> visited) {
+/** A transmission keeps its identity across routes and independently saved queues. */
+record Packet(UUID destination, int port, Object[] data, int size, int hops, UUID id) {
     static final int MAX_BYTES = 8192;
     static final int MAX_PARTS = 8;
     static final int HOPS = 5;
@@ -44,13 +43,21 @@ record Packet(UUID destination, int port, Object[] data, int size, int hops, Set
             if (remaining < 0) throw new IllegalArgumentException("packet too large");
             message[3 + i] = value instanceof byte[] bytes ? bytes.clone() : value;
         }
-        var packet = new Packet(destination, port, message, MAX_BYTES - remaining, HOPS, new LinkedHashSet<>());
-        packet.visit(source);
-        return packet;
+        return new Packet(destination, port, message, MAX_BYTES - remaining, HOPS, UUID.randomUUID());
     }
 
-    boolean visit(UUID id) { return visited.add(id); }
-    Packet hop() { return new Packet(destination, port, data, size, hops - 1, visited); }
+    static final class History {
+        private final LinkedHashSet<UUID> recent = new LinkedHashSet<>();
+
+        boolean first(Packet packet, UUID receiver) {
+            if (receiver.toString().equals(packet.data[0]) || !recent.add(packet.id)) return false;
+            // Keep memory bounded even on a saturated network. TTL also limits older loops.
+            if (recent.size() > 256) recent.removeFirst();
+            return true;
+        }
+    }
+
+    Packet hop() { return new Packet(destination, port, data, size, hops - 1, id); }
 
     Object[] message(double distance) {
         var copy = data.clone();
@@ -63,14 +70,8 @@ record Packet(UUID destination, int port, Object[] data, int size, int hops, Set
         out.writeByte(hops);
         out.writeUTF(destination == null ? "" : destination.toString());
         new Signal("packet", new Arguments(data)).write(out);
-        // Bound checkpoint size even for a broadcast on a very large network.
-        out.writeShort(Math.min(visited.size(), 256));
-        int count = 0;
-        for (var address : visited) {
-            if (count++ == 256) break;
-            out.writeLong(address.getMostSignificantBits());
-            out.writeLong(address.getLeastSignificantBits());
-        }
+        out.writeLong(id.getMostSignificantBits());
+        out.writeLong(id.getLeastSignificantBits());
     }
 
     static Packet read(DataInputStream in) throws IOException {
@@ -80,10 +81,8 @@ record Packet(UUID destination, int port, Object[] data, int size, int hops, Set
         int port = args.checkInteger(1);
         if (hops >= HOPS || port < 0 || port > 65535 || args.count() < 3) throw new IOException("Invalid packet");
         var packet = create(UUID.fromString(args.checkString(0)), target.isEmpty() ? null : UUID.fromString(target), port, args, 3);
-        int count = in.readUnsignedShort();
-        if (count > 256) throw new IOException("Invalid packet history");
-        for (int i=0;i<count;i++) packet.visit(new UUID(in.readLong(), in.readLong()));
-        return new Packet(packet.destination, port, packet.data, packet.size, hops, packet.visited);
+        return new Packet(packet.destination, port, packet.data, packet.size, hops,
+                new UUID(in.readLong(), in.readLong()));
     }
 
     void wire(Node source) {

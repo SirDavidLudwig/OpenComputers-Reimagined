@@ -52,6 +52,7 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
             })
     ));
 
+    private final Packet.History history = new Packet.History();
     private TunnelNetwork links;
     private UUID channel;
 
@@ -66,7 +67,7 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
     @Override public void linked(Packet packet) {
         if (removed || host != null && !host.active()
                 || packet.destination() != null && !packet.destination().equals(node.address())
-                || !packet.visit(node.address())) return;
+                || !history.first(packet, node.address())) return;
         var message = packet.message(0);
         node.emit("modem_message", message);
         if (!removed) wake(message);
@@ -226,7 +227,7 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
 
     @Override public void receive(Packet packet, double distance) {
         if (removed || links != null || distance == 0 && kind == Kind.WIRELESS_1 || !accepts(packet.destination(), packet.port())
-                || !packet.visit(node.address())) return;
+                || !history.first(packet, node.address())) return;
         var message = packet.message(distance);
         if (ports.containsKey(packet.port())) node.emit("modem_message", message);
         if (!removed) wake(message);

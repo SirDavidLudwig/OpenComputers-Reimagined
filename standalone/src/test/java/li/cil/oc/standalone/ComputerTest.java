@@ -57,6 +57,17 @@ class ComputerTest {
         }
     }
 
+    @Test void corruptRelayImageSurvivesFailedStartup() throws Exception {
+        var file = Files.createDirectories(folder.resolve("peer")).resolve("relay.bin");
+        var broken = new byte[]{1,2,3};
+        Files.write(file,broken);
+        assertThrows(IOException.class, () -> {
+            try (var server=ConsoleServer.start(folder,false,0,true)) { fail("Accepted truncated queue"); }
+        });
+        assertArrayEquals(broken,Files.readAllBytes(file));
+        try (var pc=Computer.open(folder)) { assertTrue(pc.running()); }
+    }
+
     @Test void twoWebMachinesUseAnIsolatedRelayAndCanSwitchToLinkedCards() throws Exception {
         try (var a=Computer.open(folder);
              var b=Computer.open(folder.resolve("peer"),false,a,0)) {
