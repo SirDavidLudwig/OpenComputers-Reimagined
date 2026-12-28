@@ -1,5 +1,6 @@
 package li.cil.oc.world.level.block.entity;
 
+import li.cil.oc.core.device.DiskFile;
 import dev.architectury.registry.menu.ExtendedMenuDataProvider;
 import li.cil.oc.OpenComputers;
 import li.cil.oc.core.component.Component;
@@ -54,7 +55,7 @@ public final class DiskDriveEntity extends WiredEntity implements ExtendedMenuDa
     UUID mount = UUID.randomUUID();
     private DiskDrive drive;
     private ItemStack inserted = ItemStack.EMPTY;
-    private CaseMedia media;
+    private DiskFile media;
     private FloppyDisk floppy;
     private long accesses, nextSound;
     private long activityUntil;
@@ -97,7 +98,7 @@ public final class DiskDriveEntity extends WiredEntity implements ExtendedMenuDa
             if (((HardwareItem) inserted.getItem()).type == HardwareItem.Type.INSTALLER) {
                 filesystem = CaseMedia.installer();
             } else {
-                media = new CaseMedia(CaseMedia.folder(level), id, FloppyDisk.CAPACITY, fresh);
+                media = new DiskFile(CaseMedia.folder(level), id, FloppyDisk.CAPACITY, fresh);
                 floppy = new FloppyDisk(BlockDevice.wrap(media.bytes));
                 filesystem = new Component<>(MemoryFileSystem.TYPE, floppy.filesystem());
             }

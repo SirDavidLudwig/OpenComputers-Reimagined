@@ -43,7 +43,7 @@ final class CaseComputer implements AutoCloseable {
     private int reconnectTicks;
     private static final int TMP_SIZE = 256 * 1024;
     private record Installed(ItemStack stack, Node node) {}
-    private record Disk(CaseMedia media, Runnable flush) {
+    private record Disk(DiskFile media, Runnable flush) {
         void save() throws IOException {
             flush.run();
             media.save();
@@ -217,7 +217,7 @@ final class CaseComputer implements AutoCloseable {
                 node.attach(new Component<>(Eeprom.TYPE, chip), NEIGHBORS);
             }
             case HDD -> {
-                var media = new CaseMedia(folder, id, 1048576 << (item.model - 1), fresh);
+                var media = new DiskFile(folder, id, 1048576 << (item.model - 1), fresh);
                 var speed = switch (item.model) {
                     case 1 -> DrivePerformance.HDD_ONE;
                     case 2 -> DrivePerformance.HDD_TWO;
@@ -233,7 +233,7 @@ final class CaseComputer implements AutoCloseable {
                 storage.attach(new Component<>(VolumeManager.TYPE, manager), NEIGHBORS);
             }
             case FLOPPY -> {
-                var media = new CaseMedia(folder, id, FloppyDisk.CAPACITY, fresh);
+                var media = new DiskFile(folder, id, FloppyDisk.CAPACITY, fresh);
                 try {
                     floppy = new FloppyDisk(BlockDevice.wrap(media.bytes));
                     disks.put(socket, new Disk(media, floppy::flush));
