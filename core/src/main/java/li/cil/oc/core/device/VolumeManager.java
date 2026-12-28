@@ -29,8 +29,20 @@ public final class VolumeManager implements AutoCloseable {
             "unmount", new Callback<>("Release a mounted range by starting sector", (m,c,a) -> m.unmount(Drive.integer(a, 0)))
     ), 0);
     // The backing drive already consumes its hardware slot.
-    private static final ComponentType<MemoryFileSystem> VOLUME =
-            new ComponentType<>("filesystem", MemoryFileSystem.TYPE.methods(), 0);
+    private static final ComponentType<MemoryFileSystem> VOLUME;
+    static {
+        var methods = new java.util.HashMap<>(MemoryFileSystem.TYPE.methods());
+        methods.replaceAll((name, method) -> new Callback<>(method.doc(), method.directLimit(), method.access(),
+                (fs, caller, args) -> {
+                    var drive = fs.backingDrive();
+                    if (drive.failed() && !name.equals("close")) return new Object[]{null, "drive failed"};
+                    boolean transfer = name.equals("read") || name.equals("write");
+                    if (transfer) drive.beginFileTransfer();
+                    try { return method.handler().call(fs, caller, args); }
+                    finally { if (transfer) drive.endFileTransfer(); }
+                }, method.deviceLimit()));
+        VOLUME = new ComponentType<>("filesystem", methods, 0);
+    }
 
     private record Mount(Drive drive, int count, ComponentNetwork.Node node, MemoryFileSystem fs) {}
     private final Map<Integer, Mount> mounts = new TreeMap<>();
@@ -60,6 +72,7 @@ public final class VolumeManager implements AutoCloseable {
 
     private Object[] open(Arguments args, boolean format) {
         synchronized (shared == null ? this : shared.mutex()) {
+            if (drive().failed()) return new Object[]{null, "drive failed"};
             return openRange(args, format);
         }
     }
@@ -128,7 +141,7 @@ public final class VolumeManager implements AutoCloseable {
         try {
             for (int i = 0; i < count; i++) {
                 var range = new Arguments(in.readInt(), in.readInt());
-                if (!in.readUTF().equals(open(range, false)[0])) throw new IOException("Cannot restore volume");
+                if (!in.readUTF().equals(openRange(range, false)[0])) throw new IOException("Cannot restore volume");
             }
         } catch (IOException e) {
             close();

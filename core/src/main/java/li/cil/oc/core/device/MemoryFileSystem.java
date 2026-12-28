@@ -131,6 +131,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.Sh
     private int used;
     private VolumeStorage volume;
     private Drive drive;
+    Drive backingDrive() { return drive; }
     Runnable activity;
     private DrivePerformance speed;
     private int firstSector;
@@ -340,6 +341,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.Sh
         if (n <= 0) return result(null);
         if (!caller.consumeEnergy(n * READ_COST_PER_BYTE * (drive == null ? 1 : drive.cost(false)))) return error("not enough energy");
         byte[] bytes = h.file.read(h.position, n);
+        if (drive != null) drive.fileTransfer(false);
         transferred(caller, h.file, h.position + n - 1);
         h.position += n;
         return result(bytes);
@@ -361,6 +363,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.Sh
             System.arraycopy(bytes, 0, file.data, start, bytes.length);
         }
         used += allocated(file.length()) - previous;
+        if (drive != null) drive.fileTransfer(true);
         transferred(caller, file, (int) end - 1);
         h.position = (int) end;
         return result(true);

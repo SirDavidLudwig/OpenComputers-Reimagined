@@ -22,6 +22,8 @@ public final class DiskFile implements AutoCloseable {
     private final Path folder;
     private Path pending;
     private final DiskStore store;
+    public DriveHealth health() { return store.health(); }
+    public int checksum() { return store.checkpointChecksum(bytes); }
     private final FileChannel lock;
 
     public DiskFile(Path root, UUID id, int capacity, boolean fresh) throws IOException {
@@ -144,7 +146,7 @@ public final class DiskFile implements AutoCloseable {
             if (!folder.equals(file.folder) || group.containsKey(file.id)) throw new IOException("Invalid disk group");
             if (file.pending != null) file.commit();
             file.store.stage(file.bytes);
-            group.put(file.id, DiskStore.checksum(file.bytes));
+            group.put(file.id, file.checksum());
         }
         // Identify affected disks without decoding unrelated (possibly damaged) records.
         if (group.size() > RaidArray.BAYS) throw new IOException("Too many RAID members");

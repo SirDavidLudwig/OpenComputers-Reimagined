@@ -142,4 +142,55 @@ class RaidControllerTest {
             assertFalse(pc.components().containsValue("drive"));
         }
     }
+
+    @Test void physicalWearDegradesAndRebuildsAndNeverResurrectsFailedMembers() throws Exception {
+        var first = UUID.randomUUID();
+        var second = UUID.randomUUID();
+        try (var raid = connect()) {
+            var disk = new DiskFile(folder,first,65536,true);
+            disk.health().configure(new DriveHealth.Settings(true,1,0,1));
+            raid.insert(1,disk);
+            raid.insert(2,new DiskFile(folder,second,65536,true));
+            raid.create("1",List.of(1,2));
+            pc.invoke(find("drive"),"writeByte",1,17);
+            assertEquals("degraded",raid.status());
+            assertEquals("failed",raid.disks().getFirst().get("status"));
+            assertEquals(1L,((Map<?,?>)pc.invoke(controller,"getSmart",1)[0]).get("writes"));
+            assertEquals(17,pc.invoke(find("drive"),"readByte",1)[0]);
+            assertThrows(IllegalArgumentException.class, () -> raid.rebuild(1,0));
+        }
+        try (var raid = connect()) {
+            raid.insert(1,new DiskFile(folder,first,65536,false));
+            raid.insert(2,new DiskFile(folder,second,65536,false));
+            assertEquals("degraded",raid.status());
+            raid.eject(1);
+            var replacement = new DiskFile(folder,UUID.randomUUID(),65536,true);
+            replacement.health().configure(new DriveHealth.Settings(true,200,0,1));
+            raid.insert(1,replacement);
+            raid.rebuild(1,0);
+            for (int i=0; i<20; i++) raid.tick();
+            assertEquals("online",raid.status());
+            assertEquals(127L,replacement.health().smart().get("writes"));
+            raid.scrub();
+            for (int i=0; i<20; i++) raid.tick();
+            assertEquals(127L,replacement.health().smart().get("reads"));
+            assertEquals(17,pc.invoke(find("drive"),"readByte",1)[0]);
+        }
+    }
+
+    @Test void failedStripeDisconnectsWithoutCorruptingSave() throws Exception {
+        try (var raid = connect()) {
+            var first = new DiskFile(folder,UUID.randomUUID(),65536,true);
+            first.health().configure(new DriveHealth.Settings(true,1,1,0));
+            raid.insert(1,first);
+            raid.insert(2,new DiskFile(folder,UUID.randomUUID(),65536,true));
+            raid.create("0",List.of(1,2));
+            pc.invoke(find("drive"),"readSector",1);
+            assertEquals("offline",raid.status());
+            raid.tick();
+            assertFalse(pc.components().containsValue("drive"));
+            assertTrue(pc.components().containsValue("raid"));
+            raid.save();
+        }
+    }
 }

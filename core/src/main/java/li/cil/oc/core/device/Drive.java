@@ -20,6 +20,10 @@ public final class Drive implements Callback.DirectCost, Component.Shared {
     private static final int READ_RATE = 10;
     private static final int WRITE_RATE = 5;
     public static final ComponentType<Drive> TYPE = new ComponentType<>("drive", Map.ofEntries(
+            entry("getSmart", direct(10, "Physical disk health and access counters", (d,c,a) ->
+                    d.data instanceof RaidController ? new Object[]{null, "use raid.getSmart(bay)"} : new Object[]{d.health.smart()})),
+            entry("getHealth", direct(10, "Remaining durability in percent", (d,c,a) ->
+                    d.data instanceof RaidController ? new Object[]{null, "use raid.getSmart(bay)"} : new Object[]{d.health.percent()})),
             entry("getCapacity", direct(Integer.MAX_VALUE, "Size in bytes", (d,c,a) -> new Object[]{d.data.capacity()})),
             entry("getSectorSize", direct(Integer.MAX_VALUE, "Bytes per sector", (d,c,a) -> new Object[]{SECTOR})),
             entry("getPlatterCount", direct(Integer.MAX_VALUE, "Platter count", (d,c,a) -> new Object[]{d.performance.platters()})),
@@ -28,6 +32,7 @@ public final class Drive implements Callback.DirectCost, Component.Shared {
                 d.access(start, false);
                 d.charge(c, SECTOR, false);
                 byte[] result = d.read(start, SECTOR);
+                d.health.access(false);
                 d.complete(c, start / SECTOR);
                 return new Object[]{result};
             }, d -> d.performance.sectorReads())),
@@ -38,6 +43,7 @@ public final class Drive implements Callback.DirectCost, Component.Shared {
                 d.access(start, true);
                 d.charge(c, value.length, true);
                 d.data.write(start, ByteBuffer.wrap(value));
+                if (value.length > 0) d.health.access(true);
                 d.complete(c, start / SECTOR);
                 return new Object[]{true};
             }, d -> d.performance.sectorWrites())),
@@ -46,6 +52,7 @@ public final class Drive implements Callback.DirectCost, Component.Shared {
                 d.access(start, false);
                 d.charge(c, 1, false);
                 int value = Byte.toUnsignedInt(d.read(start, 1)[0]);
+                d.health.access(false);
                 d.complete(c, start / SECTOR);
                 return new Object[]{value};
             }, d -> d.performance.byteReads())),
@@ -56,6 +63,7 @@ public final class Drive implements Callback.DirectCost, Component.Shared {
                 d.access(start, true);
                 d.charge(c, 1, true);
                 d.data.write(start, ByteBuffer.wrap(new byte[]{(byte) value}));
+                d.health.access(true);
                 d.complete(c, start / SECTOR);
                 return new Object[]{true};
             }, d -> d.performance.byteWrites()))
@@ -71,6 +79,7 @@ public final class Drive implements Callback.DirectCost, Component.Shared {
             throw new IllegalArgumentException("not enough energy");
     }
 
+    private final DriveHealth health;
     private final BlockDevice data;
     private final DrivePerformance performance;
     private final int tracks;
@@ -99,6 +108,11 @@ public final class Drive implements Callback.DirectCost, Component.Shared {
     }
 
     public Drive(BlockDevice data, DrivePerformance performance) {
+        this(data, performance, new DriveHealth());
+    }
+
+    public Drive(BlockDevice data, DrivePerformance performance, DriveHealth health) {
+        this.health = Objects.requireNonNull(health);
         if (data.capacity() <= 0 || data.capacity() % SECTOR != 0) throw new IllegalArgumentException("invalid drive length");
         this.data = data;
         this.performance = Objects.requireNonNull(performance);
@@ -161,7 +175,31 @@ public final class Drive implements Callback.DirectCost, Component.Shared {
     private final ArrayList<Range> claimed = new ArrayList<>();
     private record Range(int start, int end, Runnable flush) {}
 
+    boolean failed() {
+        return data instanceof RaidController raid ? !raid.volume().online() : health.failed();
+    }
+
+    void requireAvailable() {
+        if (failed()) throw new IllegalArgumentException("drive failed");
+    }
+
+    void beginFileTransfer() {
+        if (data instanceof RaidController raid) raid.volume().beginAccess();
+    }
+
+    void endFileTransfer() {
+        if (data instanceof RaidController raid) raid.volume().endAccess(this);
+    }
+
+    void fileTransfer(boolean write) { health.access(write); }
+
+    // Mounts, checksums and checkpoint compaction are host bookkeeping.
+    private BlockDevice volume() {
+        return data instanceof RaidController raid ? raid.volume() : data;
+    }
+
     private void access(int offset, boolean write) {
+        requireAvailable();
         for (var range : claimed) {
             if (offset < range.start || offset >= range.end) continue;
             if (write) throw new IllegalArgumentException("drive range in use");
@@ -186,10 +224,10 @@ public final class Drive implements Callback.DirectCost, Component.Shared {
         return new BlockDevice() {
             @Override public int capacity() { return length; }
             @Override public void read(int offset, ByteBuffer target) {
-                data.read(start + checkFromIndexSize(offset, target.remaining(), length), target);
+                volume().read(start + checkFromIndexSize(offset, target.remaining(), length), target);
             }
             @Override public void write(int offset, ByteBuffer source) {
-                data.write(start + checkFromIndexSize(offset, source.remaining(), length), source);
+                volume().write(start + checkFromIndexSize(offset, source.remaining(), length), source);
             }
         };
     }

@@ -16,6 +16,8 @@ import static li.cil.oc.core.network.Visibility.NETWORK;
 public final class RaidController implements BlockDevice, Component.Shared, AutoCloseable {
     public static final ComponentType<RaidController> TYPE = new ComponentType<>("raid", Map.ofEntries(
             Map.entry("getDisks", new Callback<>("List occupied bays", (r,c,a) -> new Object[]{r.disks()})),
+            Map.entry("getSmart", new Callback<>("Physical disk health by bay", (r,c,a) ->
+                    new Object[]{disk(r.files.get(Drive.integer(a,0))).health().smart()})),
             Map.entry("getStatus", new Callback<>("Array health", (r,c,a) -> new Object[]{r.status()})),
             Map.entry("getLevel", new Callback<>("RAID level", (r,c,a) -> new Object[]{r.level()})),
             Map.entry("getCapacity", new Callback<>("Usable bytes", (r,c,a) -> new Object[]{r.capacity()})),
@@ -89,17 +91,17 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
         var result = new ArrayList<Map<String,Object>>();
         files.forEach((slot,file) -> {
             int index = array == null ? -1 : array.index(file.id);
-            String state = index < 0 ? "unused" : !array.present(index) ? "stale" :
+            String state = file.health().failed() ? "failed" : index < 0 ? "unused" : !array.present(index) ? "stale" :
                     index == array.target() ? "rebuilding" : "online";
             result.add(Map.of("slot",slot, "id",file.id.toString(), "member",index+1,
-                    "capacity",file.bytes.capacity(), "status",state));
+                    "capacity",file.bytes.capacity(), "status",state, "health",file.health().percent()));
         });
         return result;
     }
 
     private static RaidArray.Disk disk(DiskFile file) {
         if (file == null) throw new IllegalArgumentException("empty bay");
-        return new RaidArray.Disk(file.id, file.bytes);
+        return new RaidArray.Disk(file.id, file.bytes, file.health());
     }
 
     /** Ownership transfers only on success. */
@@ -226,29 +228,50 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
     public void tick() { tick(power); }
 
     public synchronized void tick(EnergyBuffer power) {
+        // Direct calls can run on workers. Only the host thread may edit the graph.
+        if (drive != null && !array.online()) disconnect();
         if (drive == null || array.target() == -1) return;
         int budget = Math.max(1, drive.performance().sectorWrites() / array.columns());
         for (int i = 0; i < budget && array.target() != -1; i++) {
             if (array.status().equals("degraded")) return;
             if (!power.consume(0.05 * array.width() + (array.target() >= 0 ? 0.125 : 0))) return;
-            array.step(1);
+            array.beginAccess();
+            try { array.step(1); }
+            finally { array.endAccess(drive); }
+            if (!array.online()) {
+                disconnect();
+                break;
+            }
         }
     }
 
     @Override public int capacity() { return array == null ? 0 : array.capacity(); }
-    @Override public synchronized void read(int offset, ByteBuffer target) { configured().read(offset,target); }
-    @Override public synchronized void write(int offset, ByteBuffer source) { configured().write(offset,source); }
+    RaidArray volume() { return configured(); }
+
+    @Override public synchronized void read(int offset, ByteBuffer target) {
+        configured().beginAccess();
+        try { array.read(offset,target); }
+        finally { array.endAccess(drive); }
+    }
+
+    @Override public synchronized void write(int offset, ByteBuffer source) {
+        configured().beginAccess();
+        try { array.write(offset,source); }
+        finally { array.endAccess(drive); }
+    }
 
     public synchronized void save() throws IOException {
         if (array == null) return;
+        if (drive != null && !array.online()) disconnect();
         if (drive != null) drive.flush();
-        if (!pending && !array.dirty()) return;
+        if (!pending && !array.dirty() && !array.healthChanged()) return;
         pending = true;
         array.checkpoint();
         DiskFile.saveGroup(files.values().stream().filter(f -> {
             int i = array.index(f.id);
-            return i >= 0 && array.present(i);
+            return i >= 0 && (array.present(i) || f.health().failed());
         }).toList());
+        array.saved();
         pending = false;
     }
 

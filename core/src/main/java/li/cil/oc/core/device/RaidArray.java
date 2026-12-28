@@ -9,9 +9,12 @@ import static li.cil.oc.core.device.Drive.SECTOR;
 public final class RaidArray implements BlockDevice {
     private static final int MAGIC = 0x4f435241; // OCRA
     public static final int BAYS = 6;
-    public record Disk(UUID id, ByteBuffer data) {
+    public record Disk(UUID id, ByteBuffer data, DriveHealth health) {
+        public Disk(UUID id, ByteBuffer data) { this(id, data, new DriveHealth()); }
+
         public Disk {
             Objects.requireNonNull(id);
+            Objects.requireNonNull(health);
             data = data.duplicate().clear();
             require(!data.isReadOnly() && data.capacity() >= 2 * SECTOR && data.capacity() % SECTOR == 0,
                     "invalid disk capacity");
@@ -20,6 +23,7 @@ public final class RaidArray implements BlockDevice {
         int rows() { return data.capacity() / SECTOR - 1; }
 
         private void requireBlank() {
+            health.requireAvailable();
             for (int offset = 0; offset < data.capacity(); offset += 8)
                 require(data.getLong(offset) == 0, "disk is not blank");
         }
@@ -143,7 +147,7 @@ public final class RaidArray implements BlockDevice {
             require(newest.equals(h), "conflicting array generations");
             int index = array.index(disk.id);
             require(index >= 0 && disk.rows() >= array.members.get(index).rows, "incorrect member size or id");
-            array.media[index] = disk;
+            if (!disk.health.failed()) array.media[index] = disk;
         }
         return array;
     }
@@ -226,6 +230,7 @@ public final class RaidArray implements BlockDevice {
     }
 
     public void rebuild(Disk replacement, int index) {
+        replacement.health.requireAvailable();
         require(redundant() && online(), "array cannot reconstruct data");
         require(target < 0 || !present(target), "already rebuilding");
         require(index >= 0 && index < count && media[index] == null, "expected a missing member");
@@ -284,15 +289,41 @@ public final class RaidArray implements BlockDevice {
         return Arrays.equals(p, stripe[pIndex(row)]) && (qIndex(row) < 0 || Arrays.equals(q, stripe[qIndex(row)]));
     }
 
+    // Finish the whole user request (or maintenance row) before retiring any member.
+    private boolean tracking, memberFailed, healthChanged;
+    void beginAccess() { tracking = true; }
+    boolean healthChanged() { return healthChanged; }
+    void saved() { healthChanged = false; }
+
+    private void track(int disk, boolean write) {
+        accesses++;
+        if (!tracking) return;
+        var health = media[disk].health;
+        if (!health.enabled()) return;
+        health.access(write);
+        healthChanged = true;
+        memberFailed |= health.failed();
+    }
+
+    void endAccess(Drive drive) {
+        tracking = false;
+        if (!memberFailed) return;
+        // Seal the last accepted filesystem write while the full stripe is still available.
+        drive.flush();
+        for (int i = 0; i < count; i++)
+            if (media[i] != null && media[i].health.failed()) media[i] = null;
+        memberFailed = false;
+    }
+
     private void load(int disk, int row) {
         media[disk].data.get((row + 1) * SECTOR, stripe[disk]);
-        accesses++;
+        track(disk, false);
     }
 
     private void store(int disk, int row, byte[] bytes) {
         if (media[disk] == null) return;
         media[disk].data.put((row + 1) * SECTOR, bytes);
-        accesses++;
+        track(disk, true);
     }
 
     private int mirror(int disk) {
