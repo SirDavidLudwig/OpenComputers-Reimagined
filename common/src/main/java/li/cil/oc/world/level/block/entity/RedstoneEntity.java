@@ -51,13 +51,13 @@ public class RedstoneEntity extends WiredEntity implements Redstone.Host {
 
     @Override public int input(int side) {
         var dir = direction(side);
-        var pos = worldPosition.relative(dir);
+        var pos = getBlockPos().relative(dir);
         return level.isLoaded(pos) ? level.getSignal(pos,dir) : 0;
     }
 
     @Override public int comparator(int side) {
         var dir = direction(side);
-        var pos = worldPosition.relative(dir);
+        var pos = getBlockPos().relative(dir);
         if (!level.isLoaded(pos)) return 0;
         var state = level.getBlockState(pos);
         return state.hasAnalogOutputSignal() ? state.getAnalogOutputSignal(level,pos,dir.getOpposite()) : 0;
@@ -65,7 +65,7 @@ public class RedstoneEntity extends WiredEntity implements Redstone.Host {
 
     @Override public void changed() {
         setChanged();
-        if (port != null && !isRemoved()) level.updateNeighborsAt(worldPosition,getBlockState().getBlock(),null);
+        if (port != null && !isRemoved()) level.updateNeighborsAt(getBlockPos(),getBlockState().getBlock(),null);
     }
 
     @Override public void event(int side, int old, int value) {

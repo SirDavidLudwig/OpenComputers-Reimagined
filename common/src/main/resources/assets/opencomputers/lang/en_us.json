@@ -1,4 +1,5 @@
 {
+  "block.opencomputers.robot": "Robot",
   "block.opencomputers.rack": "Server Rack",
   "gui.opencomputers.bus": "Component Bus",
   "gui.opencomputers.rack.on": "Relay on",

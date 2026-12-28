@@ -18,6 +18,7 @@ class WirelessModemTest {
     private final ComponentNetwork graph = new ComponentNetwork();
 
     private final class Station {
+        final Modem modem;
         final ComponentNetwork.Node card = graph.addNode(NETWORK);
         final ArrayList<Signal> messages = new ArrayList<>();
         final ComponentNetwork.Node computer = graph.addComputer(UUID.randomUUID(), (name, args) -> {
@@ -27,7 +28,7 @@ class WirelessModemTest {
 
         Station(Modem.Kind kind, int x) throws Exception { this(kind, x, air); }
         Station(Modem.Kind kind, int x, WirelessNetwork world) throws Exception {
-            Modem.attach(card, kind, world, new Position(x, 2, -1));
+            modem = Modem.attach(card, kind, world, new Position(x, 2, -1));
             computer.connect(card);
             call("open", 42);
         }
@@ -35,6 +36,17 @@ class WirelessModemTest {
         Object call(String method, Object... args) throws Exception {
             return computer.invoke(card.address(), method, args)[0];
         }
+    }
+
+    @Test void mobileRadioKeepsItsPortAcrossCellBoundaries() throws Exception {
+        var robot = new Station(WIRELESS_1, 0);
+        var base = new Station(WIRELESS_1, 300);
+        robot.modem.relocate(new Position(299, 2, -1));
+        base.call("broadcast", 42, "moved");
+        assertEquals(1, robot.messages.size());
+        assertEquals(1.0, robot.messages.getFirst().arguments().checkDouble(3));
+        robot.call("broadcast", 42);
+        assertEquals(1, base.messages.size());
     }
 
     @Test void tierOneIsRadioOnlyWithOnePortAndClampedStrength() throws Exception {

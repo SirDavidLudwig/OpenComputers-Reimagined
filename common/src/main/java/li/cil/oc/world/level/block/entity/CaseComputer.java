@@ -136,6 +136,8 @@ final class CaseComputer implements AutoCloseable {
 
     long boot(Path folder) throws Exception {
         reconfigure(folder);
+        if (owner instanceof RobotComputer mobile)
+            neighbor(owner.address(), "robot").attach(new Component<>(Robot.TYPE, mobile.robot), NEIGHBORS);
         machine.node().connect(owner.port);
         var checkpoint = owner.load(owner.address(), "lua");
         if (checkpoint.isPresent()) {
@@ -176,6 +178,11 @@ final class CaseComputer implements AutoCloseable {
         }
         machine.install(new ComputerCase(owner.tier(), cpu, memory, parts, owner instanceof ServerBlade, buses));
         if (owner instanceof ServerBlade blade) patchCards(blade);
+    }
+
+    void moved() {
+        for (var part : installed.values())
+            if (machine.device(part.node.address()) instanceof Modem modem) modem.relocate(owner.radioPosition());
     }
 
     void patchCards(ServerBlade blade) {

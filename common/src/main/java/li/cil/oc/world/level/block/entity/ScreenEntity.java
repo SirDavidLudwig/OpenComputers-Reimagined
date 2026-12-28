@@ -64,8 +64,8 @@ public class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvide
         color = ((ScreenBlock) state.getBlock()).color;
     }
 
-    ScreenEntity(RackEntity rack) {
-        super(OCBlockEntityTypes.RACK.get(), rack.getBlockPos(), rack.getBlockState());
+    ScreenEntity(net.minecraft.world.level.block.entity.BlockEntity chassis) {
+        super(chassis.getType(), chassis.getBlockPos(), chassis.getBlockState());
         color = DyeColor.WHITE;
     }
 

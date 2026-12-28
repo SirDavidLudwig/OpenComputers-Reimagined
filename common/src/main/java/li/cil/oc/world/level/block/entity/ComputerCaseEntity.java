@@ -10,6 +10,7 @@ import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.network.ComponentNetwork;
 import li.cil.oc.core.runtime.Beep;
 import li.cil.oc.core.runtime.Machine;
+import li.cil.oc.core.runtime.EnergyBuffer;
 import li.cil.oc.core.runtime.RuntimeHost;
 import li.cil.oc.network.protocol.common.custom.CaseSignal;
 import li.cil.oc.world.inventory.CaseMenu;
@@ -91,8 +92,8 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
         super(OCBlockEntityTypes.COMPUTER_CASE.get(), pos, state);
     }
 
-    ComputerCaseEntity(RackEntity rack) {
-        super(OCBlockEntityTypes.RACK.get(), rack.getBlockPos(), rack.getBlockState());
+    ComputerCaseEntity(net.minecraft.world.level.block.entity.BlockEntity chassis) {
+        super(chassis.getType(), chassis.getBlockPos(), chassis.getBlockState());
     }
 
     public boolean hasFault() { return feedback.hasFault(); }
@@ -112,8 +113,10 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
         return false;
     }
 
+    Direction front() { return getBlockState().getValue(ComputerCaseBlock.FACING); }
+
     @Override Direction direction(int side) {
-        var front = getBlockState().getValue(ComputerCaseBlock.FACING);
+        var front = front();
         return switch (side) {
             case 2 -> front.getOpposite();
             case 3 -> front;
@@ -144,18 +147,22 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
         }
     }
 
+    WirelessNetwork.Position radioPosition() {
+        var pos = getBlockPos();
+        return new WirelessNetwork.Position(pos.getX(), pos.getY(), pos.getZ());
+    }
+
     Modem attachModem(ComponentNetwork.Node node, ItemStack stack, HardwareItem item) {
         var kind = item.type == HardwareItem.Type.MODEM ? Modem.Kind.WIRED
                 : item.model == 1 ? Modem.Kind.WIRELESS_1 : Modem.Kind.WIRELESS_2;
-        var pos = new WirelessNetwork.Position(worldPosition.getX(), worldPosition.getY(), worldPosition.getZ());
         var modem = item.type == HardwareItem.Type.LINKED ? tunnels().attach(node, HardwareItem.channel(stack))
-                : Modem.attach(node, kind, grid.air(level), pos);
+                : Modem.attach(node, kind, grid.air(level), radioPosition());
         var data = stack.getOrDefault(CUSTOM_DATA, CustomData.EMPTY).copyTag();
         var settings = new Modem.Settings(data.getDoubleOr("oc_strength", modem.settings().strength()),
                 data.getString("oc_wake").orElse(null), data.getBooleanOr("oc_fuzzy", false));
         modem.configure(settings, new Modem.Host() {
             @Override public boolean active() {
-                return active && !isRemoved() && level.isLoaded(worldPosition);
+                return active && !isRemoved() && level.isLoaded(getBlockPos());
             }
 
             @Override public void activity() {
@@ -211,7 +218,7 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
                     throw invalid;
                 }
             } catch (IllegalArgumentException invalid) {
-                OpenComputers.LOGGER.warn("Invalid wake settings at {}", worldPosition, invalid);
+                OpenComputers.LOGGER.warn("Invalid wake settings at {}", getBlockPos(), invalid);
             }
         }
     }
@@ -263,7 +270,7 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
     }
     int tier() { return ((ComputerCaseBlock) getBlockState().getBlock()).tier; }
     public boolean powered() { return getBlockState().getValue(LIT); }
-    public boolean toggle() { return level.setBlockAndUpdate(worldPosition, getBlockState().cycle(LIT)); }
+    public boolean toggle() { return level.setBlockAndUpdate(getBlockPos(), getBlockState().cycle(LIT)); }
 
     public boolean accessible(Player player) {
         return Container.stillValidBlockEntity(this, player);
@@ -287,9 +294,12 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
 
     public void scheduleTick() { grid.ticking.add(this); }
 
+    EnergyBuffer power() { return port.buffer(); }
+    void supply(Machine machine) { machine.usePower(power()); }
+
     void tick() {
-        var power = port.buffer();
-        if (power.unlimited() != unlimited()) power.configure(CAPACITY, power.stored(), unlimited());
+        var power = power();
+        if (power.unlimited() != unlimited()) power.configure(power.capacity(), power.stored(), unlimited());
         if (power.charge(OCConfig.ENERGY_PER_TICK.get()) > 0) setChanged();
         if (!powered()) return;
         if (session == null && !LuaArchitecture.isAvailable()) {
@@ -303,7 +313,7 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
                 error = "";
                 hdd = floppy = 0;
                 session = new CaseComputer(this);
-                session.machine.usePower(power);
+                supply(session.machine);
                 uptime = session.boot(folder());
             }
             saveDue |= uptime % 100 == 0;
@@ -317,7 +327,7 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
             }
             session.machine.tick(level.getGameTime());
             if (session == null) return;
-            level.getChunkAt(worldPosition).markUnsaved();
+            level.getChunkAt(getBlockPos()).markUnsaved();
             if (uptime++ % 4 == 0) {
                 long drive = session.machine.driveAccesses(), disk = session.machine.floppyAccesses();
                 if (drive != hdd) CaseSignal.send(this, "hdd_access", null);
@@ -350,7 +360,7 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
         error = checkpoint != null && uptime == 0 ? "Cannot resume checkpoint"
                 : failure instanceof IOException ? "Disk or EEPROM unavailable"
                 : failure.getMessage() == null ? "Computer failed" : failure.getMessage();
-        OpenComputers.LOGGER.warn("Computer {} at {} failed", address, worldPosition, failure);
+        OpenComputers.LOGGER.warn("Computer {} at {} failed", address, getBlockPos(), failure);
     }
 
     void powerOff() {
@@ -439,7 +449,7 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
     @Override public long nanoTime() { return clock.getAsLong(); }
     @Override public boolean paused() {
         var server = level.getServer();
-        return server.isPaused() || server.tickRateManager().isFrozen() || !level.shouldTickBlocksAt(worldPosition);
+        return server.isPaused() || server.tickRateManager().isFrozen() || !level.shouldTickBlocksAt(getBlockPos());
     }
 
     @Override public long worldTime() { return level.getGameTime(); }

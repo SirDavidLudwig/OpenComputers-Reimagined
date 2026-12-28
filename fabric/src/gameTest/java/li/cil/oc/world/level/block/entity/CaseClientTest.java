@@ -76,6 +76,7 @@ public class CaseClientTest implements FabricClientGameTest {
                 });
                 if (colors.size() != 16) throw new AssertionError("Missing cable colors");
             });
+            checkRobot(context, world);
             checkRack(context, world);
             var sounds = new java.util.concurrent.ConcurrentHashMap<String, net.minecraft.client.resources.sounds.SoundInstance>();
             net.minecraft.client.sounds.SoundEventListener listener = (sound, event, range, relative) -> {
@@ -515,6 +516,39 @@ public class CaseClientTest implements FabricClientGameTest {
         context.getInput().lookAt(pos);
         context.waitTicks(5);
         checkDisplay(screenshot(context, "world-display-" + pitch.getName()));
+    }
+
+    private static void checkRobot(ClientGameTestContext context, TestSingleplayerContext world) {
+        var pos = context.computeOnClient(mc -> mc.player.blockPosition().south(2).above());
+        world.getServer().runOnServer(server -> {
+            var level = world.getConnection().getServerLevel();
+            level.setBlockAndUpdate(pos.north(), net.minecraft.world.level.block.Blocks.LIGHT.defaultBlockState());
+            level.setBlockAndUpdate(pos, OCBlocks.ROBOT.get().defaultBlockState());
+            var pc = ((RobotEntity)level.getBlockEntity(pos)).computer();
+            var player = world.getConnection().getServerPlayer();
+            ComputerCaseGameTest.equip(pc.createMenu(1, player.getInventory(), player));
+            try {
+                ComputerCaseGameTest.firmware(pc, """
+                        component.invoke(component.list("robot")(), "setLightColor", 0x33aaff)
+                        while true do computer.pullSignal() end
+                        """);
+            } catch (Exception e) { throw new AssertionError(e); }
+            pc.toggle();
+        });
+        context.getInput().lookAt(pos);
+        context.waitFor(mc -> mc.level.getBlockEntity(pos) instanceof RobotEntity);
+        context.waitTicks(30);
+        var image = screenshot(context, "robot");
+        int blue = 0;
+        for (int y = image.getHeight()/2 - 40; y < image.getHeight()/2 + 40; y++) {
+            for (int x = image.getWidth()/2 - 65; x < image.getWidth()/2 + 65; x++) {
+                int rgb = image.getRGB(x, y);
+                int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+                if (b > 110 && b > g + 25 && g > r + 40) blue++;
+            }
+        }
+        if (blue < 40) throw new AssertionError("Missing robot light, blue pixels " + blue);
+        world.getServer().runOnServer(server -> world.getConnection().getServerLevel().removeBlock(pos, false));
     }
 
     private static void checkRack(ClientGameTestContext context, TestSingleplayerContext world) {

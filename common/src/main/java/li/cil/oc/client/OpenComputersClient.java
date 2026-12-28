@@ -9,6 +9,7 @@ import li.cil.oc.client.gui.screens.inventory.TerminalScreen;
 import li.cil.oc.client.renderer.blockentity.CaseRenderer;
 import li.cil.oc.client.renderer.blockentity.DiskDriveRenderer;
 import li.cil.oc.client.renderer.blockentity.RackRenderer;
+import li.cil.oc.client.renderer.blockentity.RobotRenderer;
 import li.cil.oc.client.renderer.blockentity.RaidRenderer;
 import li.cil.oc.client.renderer.blockentity.RelayRenderer;
 import li.cil.oc.client.renderer.blockentity.ScreenRenderer;
@@ -23,6 +24,7 @@ public final class OpenComputersClient {
         OCBlockEntityTypes.SCREEN.listen(ScreenRenderer::register);
         OCBlockEntityTypes.DISK_DRIVE.listen(DiskDriveRenderer::register);
         OCBlockEntityTypes.RACK.listen(RackRenderer::register);
+        OCBlockEntityTypes.ROBOT.listen(RobotRenderer::register);
         OCBlockEntityTypes.RAID.listen(RaidRenderer::register);
         OCBlockEntityTypes.RELAY.listen(RelayRenderer::register);
 

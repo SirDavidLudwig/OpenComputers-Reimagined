@@ -96,7 +96,7 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
     }
 
     final Kind kind;
-    final WirelessNetwork.Position position;
+    private WirelessNetwork.Position position;
     private final WirelessNetwork air;
     private double strength;
     private boolean removed;
@@ -267,6 +267,13 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
             node.emit("modem_message", message);
         }
         if (!removed) wake(message);
+    }
+
+    public void relocate(WirelessNetwork.Position destination) {
+        if (air == null || removed || position.equals(Objects.requireNonNull(destination))) return;
+        air.leave(this);
+        position = destination;
+        air.join(this);
     }
 
     @Override public WirelessNetwork.Position position() { return position; }

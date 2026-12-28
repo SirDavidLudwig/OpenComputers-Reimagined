@@ -4,6 +4,7 @@
     "opencomputers:capacitor",
     "opencomputers:power_converter",
     "opencomputers:power_distributor",
+    "opencomputers:robot",
     "opencomputers:rack",
     "opencomputers:raid",
     "opencomputers:computer_case",

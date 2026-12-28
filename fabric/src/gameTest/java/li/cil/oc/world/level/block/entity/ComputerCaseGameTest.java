@@ -3164,4 +3164,176 @@ public class ComputerCaseGameTest {
         }
         test.succeed();
     }
+
+    @GameTest
+    public void testRobotPlacement(GameTestHelper test) {
+        var block = BuiltInRegistries.BLOCK.getValue(OpenComputers.id("robot"));
+        test.assertTrue(block != Blocks.AIR && block.asItem() != Items.AIR, "Missing robot chassis");
+        test.setBlock(POS, block);
+        var pos = test.absolutePos(POS);
+        var level = test.getLevel();
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            player.setPos(Vec3.atCenterOf(pos).add(0,0,2));
+            block.defaultBlockState().useWithoutItem(level, player, new BlockHitResult(
+                    Vec3.atCenterOf(pos),Direction.SOUTH,pos,false));
+            test.assertTrue(player.containerMenu instanceof CaseMenu, "Robot has no hardware menu");
+            var menu = player.containerMenu;
+            menu.getSlot(0).set(item("cpu_3"));
+            test.assertTrue(menu.stillValid(player), "Cannot edit the robot");
+            player.closeContainer();
+            var saved = level.getBlockEntity(pos).saveWithFullMetadata(level.registryAccess());
+            level.removeBlockEntity(pos);
+            level.setBlockEntity(BlockEntity.loadStatic(pos,level.getBlockState(pos),saved,level.registryAccess()));
+            block.defaultBlockState().useWithoutItem(level, player, new BlockHitResult(
+                    Vec3.atCenterOf(pos),Direction.SOUTH,pos,false));
+            test.assertTrue(player.containerMenu.getSlot(0).getItem().is(item("cpu_3").getItem()), "Lost CPU");
+            level.removeBlock(pos,false);
+            test.assertFalse(player.containerMenu.stillValid(player), "Removed robot menu still active");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotJourney(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        test.setBlock(POS, OCBlocks.ROBOT.get());
+        var origin = test.absolutePos(POS);
+        var pc = test.getBlockEntity(POS, RobotEntity.class).computer();
+        equip(menu(pc,near(test)));
+        String code = """
+                local r = component.proxy(component.list("robot")())
+                assert(r.move(1))
+                assert(r.turn(true))
+                assert(r.move(0))
+                r.setLightColor(0x33aaff)
+                while true do computer.pullSignal() end
+                """;
+        firmware(pc, code);
+        pc.toggle();
+        step(pc);
+        var session = pc.session();
+        test.assertTrue(session != null && session.machine.node().components().containsValue("robot"),
+                "Robot controller unavailable " + pc.error());
+        var id = pc.address();
+        for (int i=0; i<50 && pc.getBlockPos().equals(origin); i++) step(pc);
+        var dest = origin.above();
+        test.assertTrue(level.isEmptyBlock(origin) && level.getBlockEntity(dest) instanceof RobotEntity next
+                && next.computer() == pc && pc.session() == session && pc.getBlockPos().equals(dest),
+                "Movement lost the running machine " + pc.error());
+        var saved = level.getBlockEntity(dest).saveWithFullMetadata(level.registryAccess());
+        level.removeBlockEntity(dest);
+        level.setBlockEntity(BlockEntity.loadStatic(dest,level.getBlockState(dest),saved,level.registryAccess()));
+        var loaded = ((RobotEntity)level.getBlockEntity(dest)).computer();
+        for (int i=0; i<70 && loaded.powered(); i++) step(loaded);
+        test.assertTrue(loaded.address().equals(id) && loaded.powered() && loaded.getBlockPos().equals(origin)
+                && level.isEmptyBlock(dest) && level.getBlockEntity(origin) instanceof RobotEntity,
+                "Move repeated or robot rebooted on restore " + loaded.error());
+        var node = loaded.session().machine.node();
+        var key = node.components().entrySet().stream().filter(e -> e.getValue().equals("robot")).findFirst().orElseThrow().getKey();
+        var robot = (li.cil.oc.core.device.Robot)node.device(key);
+        test.assertTrue(robot.lightColor()==0x33aaff && robot.facing()==li.cil.oc.core.device.Robot.Direction.EAST,
+                "Lost rotation or firmware state");
+        loaded.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotConsole(GameTestHelper test) {
+        test.setBlock(POS, OCBlocks.ROBOT.get());
+        var pc = test.getBlockEntity(POS, RobotEntity.class).computer();
+        var level = test.getLevel();
+        var origin = pc.getBlockPos();
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            player.setPos(Vec3.atCenterOf(origin).add(0, 0, 2));
+            equip(menu(pc, player));
+            pc.toggle();
+            level.getBlockState(origin).useWithoutItem(level, player,
+                    new BlockHitResult(Vec3.atCenterOf(origin), Direction.SOUTH, origin, false));
+            var terminal = player.containerMenu;
+            test.assertTrue(terminal instanceof li.cil.oc.world.inventory.TerminalMenu, "Missing robot terminal");
+            await(test, pc, "OpenOS", 600);
+            command(terminal, player, "lua");
+            for (int i = 0; i < 80; i++) step(pc);
+            command(terminal, player, "require('robot').up()");
+            for (int i = 0; i < 120 && pc.getBlockPos().equals(origin); i++) step(pc);
+            test.assertTrue(pc.getBlockPos().equals(origin.above()) && terminal.stillValid(player),
+                    "OpenOS robot command failed " + text(pc));
+            pc.toggle();
+            test.assertFalse(terminal.stillValid(player), "Terminal stayed open after shutdown");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    static void firmware(ComputerCaseEntity pc, String code) throws Exception {
+        var chip = new li.cil.oc.core.device.Eeprom();
+        new Component<>(li.cil.oc.core.device.Eeprom.TYPE, chip).invoke("set", (n,a) -> true, code);
+        byte[] bytes = chip.snapshot();
+        var eeprom = item("eeprom");
+        net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA, eeprom, tag -> {
+            tag.putString("oc_id", UUID.randomUUID().toString());
+            tag.putByteArray("oc_chip", bytes);
+        });
+        pc.inventory().setItem(8,eeprom);
+    }
+
+    @GameTest
+    public void testRobotCargo(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        test.setBlock(POS, OCBlocks.ROBOT.get());
+        var pos = test.absolutePos(POS);
+        var pc = test.getBlockEntity(POS, RobotEntity.class).computer();
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            player.setPos(Vec3.atCenterOf(pos).add(0, 0, 2));
+            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, item("wrench"));
+            level.getBlockState(pos).useWithoutItem(level, player,
+                    new BlockHitResult(Vec3.atCenterOf(pos), Direction.SOUTH, pos, false));
+            var cargo = player.containerMenu;
+            test.assertTrue(cargo instanceof net.minecraft.world.inventory.ChestMenu, "No robot cargo");
+            cargo.getSlot(0).set(new ItemStack(Items.STONE, 3));
+            cargo.getSlot(1).set(new ItemStack(Items.IRON_PICKAXE));
+            equip(menu(pc, player));
+            firmware(pc, """
+                    local r = component.proxy(component.list("robot")())
+                    assert(r.transferTo(3, 1))
+                    assert(r.count() == 2 and r.count(3) == 1)
+                    assert(r.place(1))
+                    assert(not r.move(1))
+                    assert(not r.place(1))
+                    assert(not r.swing(1))
+                    r.select(2)
+                    assert(r.swing(1))
+                    assert(r.move(1))
+                    while true do computer.pullSignal() end
+                    """);
+            pc.toggle();
+            boolean placed = false;
+            for (int i = 0; i < 150 && pc.getBlockPos().equals(pos); i++) {
+                step(pc);
+                placed |= level.getBlockState(pos.above()).is(Blocks.STONE);
+            }
+            test.assertTrue(placed && pc.getBlockPos().equals(pos.above()) && cargo.stillValid(player)
+                    && cargo.getSlot(0).getItem().getCount() == 1 && cargo.getSlot(1).getItem().isDamaged()
+                    && cargo.getSlot(2).getItem().is(Items.STONE), "Failed robot work " + pc.error());
+            pc.toggle();
+            var dest = pc.getBlockPos();
+            var saved = level.getBlockEntity(dest).saveWithFullMetadata(level.registryAccess());
+            level.removeBlockEntity(dest);
+            level.setBlockEntity(BlockEntity.loadStatic(dest, level.getBlockState(dest), saved, level.registryAccess()));
+            test.assertFalse(cargo.stillValid(player), "Stale cargo menu");
+            player.closeContainer();
+            level.getBlockState(dest).useWithoutItem(level, player,
+                    new BlockHitResult(Vec3.atCenterOf(dest), Direction.SOUTH, dest, false));
+            test.assertTrue(player.containerMenu.getSlot(1).getItem().isDamaged(), "Lost cargo on reload");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
 }

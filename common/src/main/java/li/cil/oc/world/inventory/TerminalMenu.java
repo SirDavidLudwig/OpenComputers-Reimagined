@@ -5,7 +5,7 @@ import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.network.protocol.common.custom.CaseFrame;
 import li.cil.oc.network.protocol.common.custom.TerminalFrame;
 import li.cil.oc.world.level.block.entity.ScreenEntity;
-import li.cil.oc.world.level.block.entity.TerminalServer;
+import li.cil.oc.world.level.block.entity.EmbeddedScreen;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Player;
@@ -26,7 +26,7 @@ public final class TerminalMenu extends AbstractContainerMenu {
         viewer = null;
     }
 
-    public TerminalMenu(int id, TerminalServer terminal, Player viewer) {
+    public TerminalMenu(int id, EmbeddedScreen terminal, Player viewer) {
         super(OCMenuTypes.TERMINAL.get(), id);
         screen = terminal;
         remote = true;
@@ -53,7 +53,7 @@ public final class TerminalMenu extends AbstractContainerMenu {
 
     @Override public boolean stillValid(Player player) {
         return screen != null && player.mayBuild() && !player.isSpectator()
-                && (screen instanceof TerminalServer terminal
+                && (screen instanceof EmbeddedScreen terminal
                     ? player == viewer && terminal.accessible(player)
                     : Container.stillValidBlockEntity(screen, player));
     }
