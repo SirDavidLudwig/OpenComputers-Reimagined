@@ -41,7 +41,7 @@ enum CaseSocket {
         return switch (item.type) {
             case CPU -> this == CPU;
             case RAM -> this == RAM1 || this == RAM2;
-            case GPU, MODEM, WIRELESS -> kind == Kind.CARD;
+            case GPU, MODEM, WIRELESS, LINKED -> kind == Kind.CARD;
             case HDD -> kind == Kind.DRIVE;
             case EEPROM -> this == EEPROM;
             case FLOPPY, INSTALLER -> this == FLOPPY;

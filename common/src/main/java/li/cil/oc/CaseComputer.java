@@ -193,7 +193,7 @@ final class CaseComputer implements AutoCloseable {
                 var card = new GraphicsCard(DisplayTier.values()[item.model - 1]);
                 node.attach(new Component<>(GraphicsCard.TYPE, card), NEIGHBORS);
             }
-            case MODEM, WIRELESS -> owner.attachModem(node, stack, item);
+            case MODEM, WIRELESS, LINKED -> owner.attachModem(node, stack, item);
             case EEPROM -> {
                 if (fresh) {
                     chip = new Eeprom();

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ici",
+    "cLc",
+    "iPi"
+  ],
+  "key": {
+    "i": "minecraft:iron_ingot",
+    "c": "#opencomputers:cables",
+    "L": "opencomputers:network_card",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:relay"
+  }
+}

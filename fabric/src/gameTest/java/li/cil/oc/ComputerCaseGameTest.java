@@ -1138,6 +1138,74 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void relayIsolatesCablesAndRestoresPendingPackets(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        var player = near(test);
+        var a = place(test, POS, "computer_case_3");
+        var b = place(test, POS.east(4), "computer_case_3");
+        var pos = test.absolutePos(POS.east(2));
+        cable(test, POS.east());
+        cable(test, POS.east(3));
+        test.setBlock(POS.east(2), BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:relay")));
+        var entity = level.getBlockEntity(pos);
+        test.assertTrue(entity instanceof MenuProvider, "No relay inventory");
+        var inventory = ((MenuProvider)entity).createMenu(1,player.getInventory(),player);
+        for (int i=0;i<4;i++) {
+            var upgrade = item(new String[]{"cpu_2","ram_4","hard_drive_3","wireless_network_card_1"}[i]);
+            test.assertTrue(inventory.getSlot(i).mayPlace(upgrade) && !inventory.getSlot(i).mayPlace(item("eeprom")), "Wrong relay slot");
+            inventory.getSlot(i).set(upgrade);
+        }
+        a.grid.flush();
+        var graph = a.grid.network;
+        var events = new java.util.ArrayList<String>();
+        var left = graph.addComputer(UUID.randomUUID(),(name,args) -> true);
+        var right = graph.addComputer(UUID.randomUUID(),(name,args) -> {
+            if (name.equals("modem_message")) events.add((String)args[4]);
+            return true;
+        });
+        left.connect(a.port);
+        right.connect(b.port);
+        var first = graph.addNode(li.cil.oc.core.network.Visibility.NETWORK);
+        var second = graph.addNode(li.cil.oc.core.network.Visibility.NETWORK);
+        for (var n : java.util.List.of(first,second))
+            li.cil.oc.core.device.Modem.attach(n,li.cil.oc.core.device.Modem.Kind.WIRED,null,null);
+        left.connect(first);
+        right.connect(second);
+        test.assertFalse(left.canReach(right.address()), "Relay joined component networks");
+        var relay = left.components().entrySet().stream().filter(e -> e.getValue().equals("relay")).findFirst().orElseThrow().getKey();
+        test.assertTrue(left.invoke(relay,"getStrength")[0].equals(16.0),"Radio not installed");
+        right.invoke(second.address(),"open",42);
+        left.invoke(first.address(),"broadcast",42,"queued");
+        var saved = entity.saveWithFullMetadata(level.registryAccess());
+        level.removeBlockEntity(pos);
+        var restored = BlockEntity.loadStatic(pos,level.getBlockState(pos),saved,level.registryAccess());
+        level.setBlockEntity(restored);
+        a.grid.flush();
+        test.assertTrue(left.canReach(relay),"Lost relay address");
+        tickDevice(restored);
+        a.grid.update(level::isLoaded);
+        test.assertTrue(events.isEmpty(),"Forwarded too soon");
+        tickDevice(restored);
+        a.grid.update(level::isLoaded);
+        test.assertTrue(events.equals(java.util.List.of("queued")),"Lost or duplicated pending packet");
+        test.destroyBlock(POS.east(2));
+        a.grid.flush();
+        test.assertFalse(left.canReach(relay),"Stale relay");
+        left.remove();
+        right.remove();
+        first.remove();
+        second.remove();
+        test.succeed();
+    }
+
+    private static <T extends BlockEntity> void tickDevice(T entity) {
+        var level = entity.getLevel();
+        var state = entity.getBlockState();
+        var ticker = state.getTicker(level,entity.getType());
+        ((net.minecraft.world.level.block.entity.BlockEntityTicker<T>)ticker).tick(level,entity.getBlockPos(),state,entity);
+    }
+
+    @GameTest
     public void wirelessComputers(GameTestHelper test) {
         var player = near(test);
         var a = place(test, POS, "computer_case_3");

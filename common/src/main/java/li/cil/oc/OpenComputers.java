@@ -103,6 +103,21 @@ public final class OpenComputers {
                     inventory.player.level().getBlockEntity(pos) instanceof ScreenEntity screen ? screen : null),
                     BlockPos.STREAM_CODEC));
 
+    private static final DeferredRegister<net.minecraft.world.item.crafting.RecipeSerializer<?>> RECIPES =
+            DeferredRegister.create(MOD_ID, Registries.RECIPE_SERIALIZER);
+    static final RegistrySupplier<net.minecraft.world.item.crafting.RecipeSerializer<net.minecraft.world.item.crafting.ShapedRecipe>>
+            LINKED_PAIR = RECIPES.register("linked_pair", LinkedPairRecipe::serializer);
+
+    private static final Identifier RELAY_ID = Identifier.fromNamespaceAndPath(MOD_ID, "relay");
+    private static final RegistrySupplier<RelayBlock> RELAY = BLOCKS.register(RELAY_ID,
+            () -> new RelayBlock(BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK, RELAY_ID))
+                    .strength(3.5f).sound(BlockSoundSets.METAL).requiresCorrectToolForDrops()));
+    static final RegistrySupplier<BlockEntityType<RelayEntity>> RELAY_ENTITY = ENTITIES.register(RELAY_ID,
+            () -> new BlockEntityType<>(RelayEntity::new, Set.of(RELAY.get())));
+    static final RegistrySupplier<MenuType<RelayMenu>> RELAY_MENU = MENUS.register(RELAY_ID,
+            () -> MenuRegistry.ofExtended((id, inventory, pos) -> new RelayMenu(id, inventory, null),
+                    BlockPos.STREAM_CODEC));
+
     private static final Identifier DRIVE_ID = Identifier.fromNamespaceAndPath(MOD_ID, "disk_drive");
     private static final RegistrySupplier<DiskDriveBlock> DRIVE = BLOCKS.register(DRIVE_ID,
             () -> new DiskDriveBlock(BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK, DRIVE_ID))
@@ -128,6 +143,8 @@ public final class OpenComputers {
 
     private static void registerHardware() {
         blockItem(DRIVE);
+        blockItem(RELAY);
+        part("linked_card", HardwareItem.Type.LINKED, 3);
         CABLES.forEach(OpenComputers::blockItem);
         blockItem(KEYBOARD);
         for (int i = 1; i <= 3; i++) {
@@ -209,10 +226,12 @@ public final class OpenComputers {
         ITEMS.register();
         ENTITIES.register();
         MENUS.register();
+        RECIPES.register();
         CaseFrame.register();
         CaseSignal.register();
         if (Platform.getEnvironment() == dev.architectury.utils.Env.CLIENT) {
             DRIVE_ENTITY.listen(DiskDriveRenderer::register);
+            RELAY_MENU.listen(RelayScreen::register);
             DRIVE_MENU.listen(DiskDriveScreen::register);
             CASE_MENU.listen(CaseScreen::register);
             TERMINAL_MENU.listen(TerminalScreen::register);

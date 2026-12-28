@@ -28,7 +28,14 @@ import static li.cil.oc.core.network.Visibility.*;
 
 /** Translates loaded block faces to core links. Never load a chunk to find a neighbor. */
 class WiredEntity extends BlockEntity {
+    li.cil.oc.core.device.TunnelNetwork tunnels() {
+        return OpenComputers.WIRING.getOrCreate((InjectedAttachmentHolderExtension)
+                level.getServer().overworld()).tunnels;
+    }
+
     static final class Grid {
+        final li.cil.oc.core.device.TunnelNetwork tunnels = new li.cil.oc.core.device.TunnelNetwork();
+        final Set<RelayEntity> relays = new LinkedHashSet<>();
         final CableNetwork cables = new CableNetwork();
         final ComponentNetwork network = new ComponentNetwork();
         private WirelessNetwork air;
@@ -52,10 +59,13 @@ class WiredEntity extends BlockEntity {
                 boolean available = loaded.test(block.worldPosition);
                 if (available != block.active) {
                     block.active = available;
+                    if (block instanceof RelayEntity relay) relay.relay.active(available);
                     pending.add(block);
                 }
             }
             flush();
+            for (var relay : relays) if (relay.active && !relay.isRemoved()) relay.tick();
+            relays.clear();
             // Only run cases Minecraft ticked, after all peripherals have joined.
             for (var pc : ticking) if (pc.active && !pc.isRemoved()) pc.tick();
             ticking.clear();
@@ -164,6 +174,8 @@ class WiredEntity extends BlockEntity {
         return updated.getValue(CableBlock.SIDES.get(face)) == CableBlock.Connection.DEVICE;
     }
 
+    Node port(Direction side) { return port; }
+
     void link() {
         // One cable group may touch both a permitted face and the front of this device.
         var routes = new HashMap<Node, Boolean>();
@@ -172,12 +184,17 @@ class WiredEntity extends BlockEntity {
             var other = grid.blocks.get(pos);
             if (other == null) {
                 var cable = grid.cables.port(pos);
-                if (cable != null) routes.merge(cable, connectCable(side), Boolean::logicalOr);
+                if (cable != null) {
+                    if (this instanceof RelayEntity) {
+                        if (connectCable(side)) port(side).connect(cable);
+                        else port(side).disconnect(cable);
+                    } else routes.merge(cable, connectCable(side), Boolean::logicalOr);
+                }
                 continue;
             }
             if (other.port == null) continue;
-            if (active && other.active && CableBlock.connects(getBlockState(), side, other.getBlockState())) port.connect(other.port);
-            else port.disconnect(other.port);
+            if (active && other.active && CableBlock.connects(getBlockState(), side, other.getBlockState())) port(side).connect(other.port(side.getOpposite()));
+            else port(side).disconnect(other.port(side.getOpposite()));
         }
         routes.forEach((node, connected) -> {
             if (connected) port.connect(node);

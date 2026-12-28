@@ -1,0 +1,18 @@
+{
+  "type": "opencomputers:linked_pair",
+  "pattern": [
+    "e e",
+    "LIL",
+    "C C"
+  ],
+  "key": {
+    "e": "minecraft:ender_eye",
+    "C": "opencomputers:microchip_3",
+    "I": "opencomputers:interweb",
+    "L": "opencomputers:network_card"
+  },
+  "result": {
+    "id": "opencomputers:linked_card",
+    "count": 2
+  }
+}

@@ -105,7 +105,8 @@ final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, Exten
         var kind = item.type == HardwareItem.Type.MODEM ? Modem.Kind.WIRED
                 : item.model == 1 ? Modem.Kind.WIRELESS_1 : Modem.Kind.WIRELESS_2;
         var pos = new WirelessNetwork.Position(worldPosition.getX(), worldPosition.getY(), worldPosition.getZ());
-        var modem = Modem.attach(node, kind, grid.air(level), pos);
+        var modem = item.type == HardwareItem.Type.LINKED ? tunnels().attach(node, HardwareItem.channel(stack))
+                : Modem.attach(node, kind, grid.air(level), pos);
         var data = stack.getOrDefault(CUSTOM_DATA, CustomData.EMPTY).copyTag();
         var settings = new Modem.Settings(data.getDoubleOr("oc_strength", modem.settings().strength()),
                 data.getString("oc_wake").orElse(null), data.getBooleanOr("oc_fuzzy", false));
@@ -144,7 +145,8 @@ final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, Exten
         for (var socket : CaseSocket.values()) {
             var stack = parts.getItem(socket.ordinal());
             if (!(stack.getItem() instanceof HardwareItem item) || !socket.accepts(stack, tier())
-                    || item.type != HardwareItem.Type.MODEM && item.type != HardwareItem.Type.WIRELESS) continue;
+                    || item.type != HardwareItem.Type.MODEM && item.type != HardwareItem.Type.WIRELESS
+                    && item.type != HardwareItem.Type.LINKED) continue;
             var data = stack.getOrDefault(CUSTOM_DATA, CustomData.EMPTY).copyTag();
             if (!data.contains("oc_wake")) continue;
             try {

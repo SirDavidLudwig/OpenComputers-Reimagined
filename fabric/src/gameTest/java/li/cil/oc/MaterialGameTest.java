@@ -67,6 +67,11 @@ public class MaterialGameTest {
                 .orElseThrow(() -> new AssertionError("No recipe for " + name)).value();
         var output = recipe.assemble(input);
         test.assertTrue(output.getItem() == item(name) && output.getCount() == count, name + " produced " + output);
+        if (name.equals("linked_card")) {
+            var data = net.minecraft.core.component.DataComponents.CUSTOM_DATA;
+            test.assertTrue(output.get(data) != null && !output.get(data).equals(recipe.assemble(input).get(data)),
+                    "Each crafted pair needs a fresh channel");
+        }
         int water = Arrays.asList(grid).indexOf(WATER_BUCKET);
         if (water >= 0) {
             test.assertTrue(recipe.getRemainingItems(input).get(water).getItem() == BUCKET, "Lost bucket in " + name);
@@ -159,6 +164,10 @@ public class MaterialGameTest {
     @GameTest
     public void caseHardware(GameTestHelper test) {
         craft(test, "cable", 4, 3, AIR, IRON_NUGGET, AIR, IRON_NUGGET, REDSTONE, IRON_NUGGET, AIR, IRON_NUGGET, AIR);
+        craft(test, "relay", 1, 3, IRON_INGOT, item("cable"), IRON_INGOT, item("cable"),
+                item("network_card"), item("cable"), IRON_INGOT, item("printed_circuit_board"), IRON_INGOT);
+        craft(test, "linked_card", 2, 3, ENDER_EYE, AIR, ENDER_EYE, item("network_card"), item("interweb"),
+                item("network_card"), item("microchip_3"), AIR, item("microchip_3"));
         craft(test, "network_card", 1, 2, item("cable"), item("microchip_1"), AIR, item("card_base"));
         craft(test, "wireless_network_card_1", 1, 3, REDSTONE_TORCH, item("microchip_1"), REDSTONE_TORCH,
                 AIR, item("card_base"), AIR);

@@ -13,13 +13,13 @@ import net.minecraft.world.item.context.UseOnContext;
 import java.util.function.Consumer;
 
 final class HardwareItem extends Item {
-    enum Type { CPU, RAM, GPU, MODEM, WIRELESS, EEPROM, HDD, FLOPPY, INSTALLER }
+    enum Type { CPU, RAM, GPU, MODEM, WIRELESS, LINKED, EEPROM, HDD, FLOPPY, INSTALLER }
 
     final Type type;
     final int model;
 
     HardwareItem(Properties properties, Type type, int model) {
-        super(properties.stacksTo(1));
+        super(properties.stacksTo(type == Type.LINKED ? 2 : 1));
         this.type = type;
         this.model = model;
     }
@@ -44,12 +44,22 @@ final class HardwareItem extends Item {
     @Override public void appendHoverText(ItemStack stack, TooltipContext context, TooltipDisplay display,
                                           Consumer<Component> lines, TooltipFlag flag) {
         super.appendHoverText(stack, context, display, lines, flag);
+        if (type == Type.LINKED) {
+            lines.accept(Component.translatable("tooltip.opencomputers.channel",
+                    channel(stack).toString().substring(0, 8)).withStyle(ChatFormatting.GRAY));
+        }
         if (type == Type.CPU) {
             lines.accept(Component.translatableWithFallback("tooltip.opencomputers.cpu.architecture", "Architecture: %s",
                     Component.literal("Lua 5.3").withStyle(ChatFormatting.WHITE)).withStyle(ChatFormatting.GRAY));
             lines.accept(Component.translatableWithFallback("tooltip.opencomputers.cpu.components", "Max components: %s",
                     Cpu.values()[model].maxComponents).withStyle(ChatFormatting.GRAY));
         }
+    }
+
+    static java.util.UUID channel(ItemStack stack) {
+        var data = stack.getOrDefault(net.minecraft.core.component.DataComponents.CUSTOM_DATA,
+                net.minecraft.world.item.component.CustomData.EMPTY);
+        return data.copyTag().read("oc_channel", net.minecraft.core.UUIDUtil.CODEC).orElse(new java.util.UUID(0,0));
     }
 
     int tier() { return type == Type.RAM ? (model + 1) / 2 : model; }

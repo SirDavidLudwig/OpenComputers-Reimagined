@@ -109,7 +109,7 @@ public final class CableNetwork {
                 if (cable == null) {
                     var device = grid.blocks.get(next);
                     if (device != null && device.port != null && device.connectCable(side.getOpposite()))
-                        port.connect(device.port);
+                        port.connect(device.port(side.getOpposite()));
                 } else if (CableBlock.connects(state, side, cable)) {
                     if (other == wires) {
                         if (wires.ports.putIfAbsent(next, port) == null) queue.add(next);
