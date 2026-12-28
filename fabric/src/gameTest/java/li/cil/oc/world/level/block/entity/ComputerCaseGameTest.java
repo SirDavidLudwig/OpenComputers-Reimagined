@@ -2794,4 +2794,71 @@ public class ComputerCaseGameTest {
         }
         test.succeed();
     }
+
+    @GameTest
+    public void testRackPackets(GameTestHelper test) throws Exception {
+        var player = near(test);
+        var level = test.getLevel();
+        test.setBlock(POS, OCBlocks.RACK.get());
+        var rack = test.getBlockEntity(POS, RackEntity.class);
+        var menu = rack.createMenu(1, player.getInventory(), player);
+        var graph = rack.grid.network;
+        var events = new java.util.ArrayList<String>();
+        var left = graph.addComputer(UUID.randomUUID(), (name,args) -> true);
+        var right = graph.addComputer(UUID.randomUUID(), (name,args) -> {
+            if (name.equals("modem_message")) events.add((String) args[4]);
+            return true;
+        });
+        var first = graph.addNode(li.cil.oc.core.network.Visibility.NETWORK);
+        var second = graph.addNode(li.cil.oc.core.network.Visibility.NETWORK);
+        for (var n : java.util.List.of(first, second))
+            li.cil.oc.core.device.Modem.attach(n, li.cil.oc.core.device.Modem.Kind.WIRED, null, null);
+        left.connect(first);
+        right.connect(second);
+        left.connect(rack.port(Direction.DOWN));
+        right.connect(rack.port(Direction.UP));
+        right.invoke(second.address(),"open",42);
+        left.invoke(first.address(),"broadcast",42,"blocked");
+        test.assertTrue(menu.clickMenuButton(player,12), "Rack has no relay switch");
+        test.assertFalse(left.canReach(right.address()) || left.components().containsValue("relay"), "Leaked hardware");
+        left.invoke(first.address(),"broadcast",42,"queued");
+        var saved = rack.saveWithFullMetadata(level.registryAccess());
+        var pos = rack.getBlockPos();
+        level.removeBlockEntity(pos);
+        rack = (RackEntity) BlockEntity.loadStatic(pos,level.getBlockState(pos),saved,level.registryAccess());
+        level.setBlockEntity(rack);
+        left.connect(rack.port(Direction.DOWN));
+        right.connect(rack.port(Direction.UP));
+        for (int i = 0; i < 4; i++) rack.scheduleTick();
+        test.assertTrue(events.isEmpty(), "Forwarded while disabled or too soon");
+        rack.scheduleTick();
+        test.assertTrue(events.equals(java.util.List.of("queued")), "Queue lost on reload");
+        menu = rack.createMenu(2, player.getInventory(), player);
+        test.assertTrue(menu.clickMenuButton(player,12), "Failed to disable relay");
+        test.assertFalse(menu.clickMenuButton(player,13), "Patched an empty bay");
+        menu.getSlot(0).set(item("server_3"));
+        var blade = rack.blade(0);
+        var board = menu(blade,player);
+        var card = item("network_card");
+        net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA,card, tag -> {
+            tag.putString("oc_id",UUID.randomUUID().toString());
+            tag.putString("oc_wake","boot");
+        });
+        board.getSlot(3).set(card);
+        test.assertTrue(menu.clickMenuButton(player,13) && menu.clickMenuButton(player,13), "Cannot patch card to top");
+        test.assertFalse(right.canReach(blade.address()), "Card exposed blade");
+        left.invoke(first.address(),"broadcast",42,"boot");
+        test.assertFalse(blade.powered(), "Wrong side woke blade");
+        right.invoke(second.address(),"broadcast",42,"boot");
+        test.assertTrue(blade.powered(), "Patched card did not wake blade");
+        blade.toggle();
+        menu.getSlot(0).set(ItemStack.EMPTY);
+        right.invoke(second.address(),"broadcast",42,"boot");
+        test.assertFalse(blade.powered(), "Removed blade woke");
+        left.remove();
+        right.remove();
+        first.remove();
+        second.remove();
+        test.succeed();
+    }
 }

@@ -1,6 +1,11 @@
 {
   "block.opencomputers.rack": "Server Rack",
   "gui.opencomputers.bus": "Component Bus",
+  "gui.opencomputers.rack.on": "Relay on",
+  "gui.opencomputers.rack.off": "Relay off",
+  "gui.opencomputers.rack.cards": "Card ports",
+  "gui.opencomputers.rack.bays": "Bay controls",
+  "gui.opencomputers.rack.unplugged": "Off",
   "gui.opencomputers.rack.edit": "Edit",
   "gui.opencomputers.rack.back": "Back",
   "gui.opencomputers.rack.left": "Left",

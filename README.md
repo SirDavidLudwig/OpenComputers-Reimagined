@@ -117,7 +117,8 @@ Each server takes one EEPROM. A component bus adds 8, 12 or 16 to the CPU's comp
 For a first boot, install a CPU, RAM, graphics card, EEPROM and HDD. Select **Top** for that bay. Connect a screen with a keyboard and an external disk drive containing the OpenOS installer to the top network. Servers have no internal floppy slot. Use the same installation steps as a computer case.
 
 - The middle button cycles through back, top, bottom, left, right and isolated. Directions are relative to someone facing the rack. Bays default to the back. Choose distinct sides for independent consoles, or the same side to share peripherals. External cables can also join networks.
-- The rack balances power across all sides and blades even when a blade is isolated. Connect generators to any face except the front. For packet forwarding between separate buses, use an external relay.
+- The rack balances power across all sides and blades even when a blade is isolated. Connect generators to any face except the front. Turn on **Relay** to forward packets between the five buses without sharing components. The switch defaults to off. Like a basic relay it queues 20 packets, forwards one every five ticks and saves pending traffic across reloads. Switching it off discards queued packets.
+- **Card ports** selects an additional packet-only connection for each of the first three wired or tier 2 wireless cards on a blade, in socket order. Click a port to cycle its bus. **Off** leaves only the normal connection. These ports work with the relay off, including for wake messages. Click **Bay controls** to return.
 - Turn a blade off before taking it out. Its address, installed parts and disk identities travel with it. Breaking a rack shuts down the servers and drops the loaded blades. Saving and reloading the world resumes running servers in their original bays.
 
 ### RAID controller

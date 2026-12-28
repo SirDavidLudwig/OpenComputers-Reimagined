@@ -21,6 +21,8 @@ public final class RackScreen extends AbstractContainerScreen<RackMenu> {
     private static final Identifier SLOT = OpenComputers.id("textures/gui/slot.png");
     private static final Identifier ICON = OpenComputers.id("textures/icons/rack_mountable.png");
     private static final RackEntity.Bus[] BUSES = RackEntity.Bus.values();
+    private Button relay, view;
+    private boolean packets;
     private final Button[] power = new Button[RackEntity.BAYS];
     private final Button[] routes = new Button[RackEntity.BAYS];
     private final Button[] boards = new Button[RackEntity.BAYS];
@@ -30,12 +32,13 @@ public final class RackScreen extends AbstractContainerScreen<RackMenu> {
     }
 
     private RackScreen(RackMenu menu, Inventory inventory, Component title) {
-        super(menu, inventory, title);
+        super(menu, inventory, title, 176, 186);
     }
 
     private Button button(int bay, int group, int x, int width) {
         return addRenderableWidget(Button.builder(Component.empty(), ignored ->
-                minecraft.gameMode.handleInventoryButtonClick(menu.containerId, bay + group * RackEntity.BAYS))
+                minecraft.gameMode.handleInventoryButtonClick(menu.containerId, packets
+                        ? RackMenu.PATCH + 3 * bay + group : bay + group * RackEntity.BAYS))
                 .bounds(leftPos + x, topPos + menu.getSlot(bay).y, width, 16).build());
     }
 
@@ -45,25 +48,51 @@ public final class RackScreen extends AbstractContainerScreen<RackMenu> {
             power[i] = button(i, 0, 28, 51);
             routes[i] = button(i, 1, 81, 50);
             boards[i] = button(i, 2, 133, 35);
-            boards[i].setMessage(Component.translatable("gui.opencomputers.rack.edit"));
         }
+        relay = addRenderableWidget(Button.builder(Component.empty(), ignored ->
+                minecraft.gameMode.handleInventoryButtonClick(menu.containerId, RackMenu.RELAY))
+                .bounds(leftPos + 8, topPos + 81, 79, 16).build());
+        view = addRenderableWidget(Button.builder(Component.empty(), ignored -> {
+            packets = !packets;
+            containerTick();
+        }).bounds(leftPos + 89, topPos + 81, 79, 16).build());
         containerTick();
     }
 
     @Override protected void containerTick() {
+        relay.setMessage(Component.translatable(menu.relaying() ? "gui.opencomputers.rack.on" : "gui.opencomputers.rack.off"));
+        view.setMessage(Component.translatable(packets ? "gui.opencomputers.rack.bays" : "gui.opencomputers.rack.cards"));
         for (int i = 0; i < RackEntity.BAYS; i++) {
+            if (packets) {
+                patch(power[i], menu.patch(i,0));
+                patch(routes[i], menu.patch(i,1));
+                patch(boards[i], menu.patch(i,2));
+                continue;
+            }
+            boards[i].setMessage(Component.translatable("gui.opencomputers.rack.edit"));
+            routes[i].active = true;
             power[i].active = boards[i].active = menu.getSlot(i).hasItem();
             power[i].setMessage(Component.translatable(menu.running(i) ? "gui.opencomputers.stop" : "gui.opencomputers.start"));
-            var bus = BUSES[menu.route(i)];
-            routes[i].setMessage(Component.translatable("gui.opencomputers.rack." + bus.name().toLowerCase(Locale.ROOT)));
+            routes[i].setMessage(label(menu.route(i)));
         }
+    }
+
+    private static Component label(int route) {
+        return Component.translatable("gui.opencomputers.rack." + BUSES[route].name().toLowerCase(Locale.ROOT));
+    }
+
+    private static void patch(Button button, int route) {
+        button.active = route >= 0;
+        button.setMessage(route < 0 ? Component.empty() : route == RackEntity.Bus.NONE.ordinal()
+                ? Component.translatable("gui.opencomputers.rack.unplugged") : label(route));
     }
 
     @Override protected void extractLabels(GuiGraphicsExtractor g) {}
 
     @Override public void extractBackground(GuiGraphicsExtractor g) {
         super.extractBackground(g);
-        g.blit(TEXTURED, BACKGROUND, leftPos, topPos, 0, 0, imageWidth, imageHeight, 256, 256);
+        g.blit(TEXTURED, BACKGROUND, leftPos, topPos, 0, 0, imageWidth, 80, 256, 256);
+        g.blit(TEXTURED, BACKGROUND, leftPos, topPos + 80, 0, 60, imageWidth, 106, 256, 256);
         for (int i = 0; i < RackEntity.BAYS; i++) {
             var slot = menu.getSlot(i);
             int x = leftPos + slot.x, y = topPos + slot.y;

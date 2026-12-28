@@ -96,10 +96,18 @@ public class CaseClientTest implements FabricClientGameTest {
                     && r.getSlot(0).hasItem() && mc.gui.screen() != null);
             context.waitTicks(3);
             context.takeScreenshot("rack");
+            context.runOnClient(mc -> {
+                var gui = mc.gui.screen();
+                double x = (gui.width - 176) / 2 + 46, y = (gui.height - 186) / 2 + 89;
+                if (!(gui.getChildAt(x,y).orElseThrow() instanceof Button button) || !button.active)
+                    throw new AssertionError("No relay toggle");
+                button.onPress(null);
+            });
+            context.waitFor(mc -> mc.player.containerMenu instanceof li.cil.oc.world.inventory.RackMenu r && r.relaying());
             var edit = context.computeOnClient(mc -> {
                 var gui = mc.gui.screen();
                 var window = mc.getWindow();
-                double x = (gui.width - 176) / 2 + 150, y = (gui.height - 166) / 2 + 14;
+                double x = (gui.width - 176) / 2 + 150, y = (gui.height - 186) / 2 + 14;
                 if (!(gui.getChildAt(x,y).orElseThrow() instanceof Button button) || !button.active)
                     throw new AssertionError("Cannot click Edit on occupied bay");
                 return new double[]{x * window.getScreenWidth() / gui.width, y * window.getScreenHeight() / gui.height};

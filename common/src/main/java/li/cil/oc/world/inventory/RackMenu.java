@@ -2,6 +2,7 @@ package li.cil.oc.world.inventory;
 
 import dev.architectury.registry.menu.MenuRegistry;
 import li.cil.oc.world.level.block.entity.RackEntity;
+import li.cil.oc.world.level.block.entity.ServerBlade;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
@@ -29,21 +30,41 @@ public final class RackMenu extends AbstractContainerMenu {
                 @Override public int getMaxStackSize() { return 1; }
             });
         }
-        addStandardInventorySlots(inventory, 8, 84);
+        addStandardInventorySlots(inventory, 8, 104);
     }
 
-    private final SimpleContainerData stats = new SimpleContainerData(RackEntity.BAYS);
-    public boolean running(int i) { return rack == null ? stats.get(i) >= 8 : rack.blade(i) != null && rack.blade(i).powered(); }
+    public static final int RELAY = 3 * RackEntity.BAYS;
+    public static final int PATCH = RELAY + 1;
+    private final SimpleContainerData stats = new SimpleContainerData(RackEntity.BAYS + 1);
+    public boolean relaying() { return stats.get(RackEntity.BAYS) != 0; }
+    public int patch(int bay, int index) { return ((stats.get(bay) >> (4 + 3 * index)) & 7) - 1; }
+    public boolean running(int i) { return rack == null ? (stats.get(i) & 8) != 0 : rack.blade(i) != null && rack.blade(i).powered(); }
     public int route(int i) { return stats.get(i) & 7; }
 
     @Override public void broadcastChanges() {
-        if (rack != null) for (int i = 0; i < RackEntity.BAYS; i++)
-            stats.set(i, rack.route(i) + (running(i) ? 8 : 0));
+        if (rack != null) {
+            stats.set(RackEntity.BAYS, rack.relaying() ? 1 : 0);
+            for (int i = 0; i < RackEntity.BAYS; i++) {
+                var blade = rack.blade(i);
+                int packed = rack.route(i) + (running(i) ? 8 : 0);
+                if (blade != null) for (int j = 0; j < ServerBlade.PATCHES; j++)
+                    packed |= (blade.patch(j) + 1) << (4 + 3 * j);
+                stats.set(i, packed);
+            }
+        }
         super.broadcastChanges();
     }
 
     @Override public boolean clickMenuButton(Player player, int id) {
-        if (rack == null || !stillValid(player) || id < 0 || id >= 3 * RackEntity.BAYS) return false;
+        if (rack == null || !stillValid(player) || id < 0 || id >= PATCH + ServerBlade.PATCHES * RackEntity.BAYS) return false;
+        if (id == RELAY) {
+            rack.toggleRelay();
+            return true;
+        }
+        if (id >= PATCH) {
+            var server = rack.blade((id - PATCH) / ServerBlade.PATCHES);
+            return server != null && server.cyclePatch((id - PATCH) % ServerBlade.PATCHES);
+        }
         int index = id % RackEntity.BAYS;
         var blade = rack.blade(index);
         if (id < RackEntity.BAYS) return blade != null && blade.toggle();

@@ -144,7 +144,7 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
         }
     }
 
-    void attachModem(ComponentNetwork.Node node, ItemStack stack, HardwareItem item) {
+    Modem attachModem(ComponentNetwork.Node node, ItemStack stack, HardwareItem item) {
         var kind = item.type == HardwareItem.Type.MODEM ? Modem.Kind.WIRED
                 : item.model == 1 ? Modem.Kind.WIRELESS_1 : Modem.Kind.WIRELESS_2;
         var pos = new WirelessNetwork.Position(worldPosition.getX(), worldPosition.getY(), worldPosition.getZ());
@@ -172,6 +172,7 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
                 setChanged();
             }
         });
+        return modem;
     }
 
     // A stopped case has no Lua session. Keep only cards listening for a wake message.
@@ -197,7 +198,8 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
                 if (grid.network.contains(id)) continue;
                 var card = grid.network.addNode(id, NETWORK);
                 try {
-                    attachModem(card, stack, item);
+                    var modem = attachModem(card, stack, item);
+                    if (this instanceof ServerBlade blade) blade.patch(modem, stack);
                     card.connect(port);
                     standby.add(card);
                 } catch (RuntimeException invalid) {

@@ -289,4 +289,27 @@ class RelayTest {
         assertTrue(a.received.isEmpty() && c.received.isEmpty());
         assertTrue(chain.stream().allMatch(r -> r.queued() == 0));
     }
+
+    @Test void secondaryWireOnlyCarriesThisCardsPacketsAndFollowsRemoval() throws Exception {
+        var a = new Station();
+        var b = new Station();
+        var local = new Station();
+        local.pc.connect(a.pc);
+        var card = (Modem) a.pc.device(a.node.address());
+        card.patch(graph, b.pc);
+        assertFalse(b.pc.canReach(a.pc.address()));
+        assertEquals(Map.of(b.node.address(),"modem"), b.pc.components());
+        a.send("out");
+        local.send("local");
+        b.send("in");
+        assertEquals(1, b.received.size());
+        assertEquals(2, a.received.size());
+        assertEquals(1, local.received.size());
+        card.patch(graph, null);
+        a.send("unplugged");
+        assertEquals(1, b.received.size());
+        card.patch(graph, b.pc);
+        a.node.remove();
+        assertEquals(2, b.pc.connected().size());
+    }
 }

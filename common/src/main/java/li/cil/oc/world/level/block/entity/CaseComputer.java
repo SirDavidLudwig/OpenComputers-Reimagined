@@ -175,6 +175,12 @@ final class CaseComputer implements AutoCloseable {
             }
         }
         machine.install(new ComputerCase(owner.tier(), cpu, memory, parts, owner instanceof ServerBlade, buses));
+        if (owner instanceof ServerBlade blade) patchCards(blade);
+    }
+
+    void patchCards(ServerBlade blade) {
+        for (var part : installed.values())
+            if (machine.device(part.node.address()) instanceof Modem modem) blade.patch(modem, part.stack);
     }
 
     void redstoneChanged(int side, int old, int value) {

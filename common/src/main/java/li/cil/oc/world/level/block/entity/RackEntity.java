@@ -1,6 +1,10 @@
 package li.cil.oc.world.level.block.entity;
 
 import dev.architectury.registry.menu.ExtendedMenuDataProvider;
+import com.mojang.serialization.Codec;
+import li.cil.oc.OpenComputers;
+import li.cil.oc.core.device.Relay;
+import li.cil.oc.core.network.Visibility;
 import li.cil.oc.core.network.ComponentNetwork.Node;
 import li.cil.oc.core.runtime.EnergyBuffer;
 import li.cil.oc.world.inventory.RackMenu;
@@ -25,6 +29,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.UUID;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -37,6 +44,35 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     private final ServerBlade[] blades = new ServerBlade[BAYS];
     private final int[] routes = new int[BAYS];
     private int lights;
+    private Relay relay;
+    private byte[] pending;
+
+    public boolean relaying() { return relay != null; }
+
+    public void toggleRelay() {
+        if (relay == null) connectRelay();
+        else {
+            relay.close();
+            relay = null;
+        }
+        setChanged();
+    }
+
+    private void connectRelay() {
+        relay = new Relay(grid.network, UUID.randomUUID(), grid.air(level), null);
+        for (var side : Direction.values()) {
+            var plug = relay.side(side.ordinal());
+            plug.setVisibility(Visibility.NONE);
+            if (side != getBlockState().getValue(FACING)) plug.connect(port(side));
+        }
+        if (pending != null) {
+            try { relay.restore(pending); }
+            catch (IOException invalid) { OpenComputers.LOGGER.warn("Invalid rack queue at {}", worldPosition, invalid); }
+            pending = null;
+        }
+        relay.active(active);
+        relay.onChanged(this::setChanged);
+    }
     private final ComputerFeedback[] feedback = new ComputerFeedback[BAYS];
 
     public int status(int bay) { return (lights >> (bay * 2)) & 3; }
@@ -80,9 +116,11 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     public int route(int bay) { return routes[bay]; }
     public int lights() { return lights; }
 
-    private Node bus(int bay) {
+    private Node bus(int bay) { return bus(BUSES[routes[bay]]); }
+
+    Node bus(Bus route) {
         var front = getBlockState().getValue(FACING);
-        return switch (BUSES[routes[bay]]) {
+        return switch (route) {
             case BACK -> port(front.getOpposite());
             case TOP -> port(Direction.UP);
             case BOTTOM -> port(Direction.DOWN);
@@ -113,17 +151,24 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
 
     @Override Node createPort() {
         var node = super.createPort();
+        if (pending != null) connectRelay();
         for (int i = 0; i < BAYS; i++) if (blades[i] != null) mount(i);
         return node;
     }
 
     @Override void removePort() {
         for (var blade : blades) if (blade != null) blade.setRemoved();
+        if (relay != null) {
+            pending = relay.save();
+            relay.close();
+            relay = null;
+        }
         super.removePort();
     }
 
     @Override void link() {
         super.link();
+        if (relay != null) relay.active(active);
         for (var blade : blades) if (blade != null) blade.active = active;
     }
 
@@ -139,6 +184,7 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     }
 
     public void scheduleTick() {
+        if (relay != null) relay.tick();
         for (var blade : blades) if (blade != null) blade.scheduleTick();
     }
 
@@ -173,6 +219,11 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
             if (status(i) != 2) feedback[i].clearDisk();
         }
         if (port != null || level != null && level.isClientSide()) return;
+        pending = input.read("relay", Codec.BYTE_BUFFER).map(data -> {
+            byte[] bytes = new byte[data.remaining()];
+            data.get(bytes);
+            return bytes;
+        }).orElse(null);
         bays.getItems().clear();
         ContainerHelper.loadAllItems(input, bays.getItems());
         for (int i = 0; i < BAYS; i++) {
@@ -186,6 +237,8 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     @Override protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
         output.putInt("lights", lights);
+        var queue = relay == null ? pending : relay.save();
+        if (queue != null) output.store("relay", Codec.BYTE_BUFFER, ByteBuffer.wrap(queue));
         for (int i = 0; i < BAYS; i++) {
             output.putInt("route" + i, routes[i]);
             if (blades[i] != null) blades[i].saveAdditional(output.child("blade" + i));

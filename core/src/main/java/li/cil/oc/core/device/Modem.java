@@ -98,6 +98,26 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
     private final WirelessNetwork air;
     private double strength;
     private boolean removed;
+    private ComponentNetwork.Node secondary;
+
+    /** One extra packet-only connection. Never join the two component networks. */
+    public void patch(ComponentNetwork graph, ComponentNetwork.Node bus) {
+        if (secondary != null) {
+            secondary.remove();
+            secondary = null;
+        }
+        if (bus == null || removed || links != null || kind == Kind.WIRELESS_1) return;
+        var plug = graph.addNode(li.cil.oc.core.network.Visibility.NETWORK);
+        try {
+            plug.attach(new Component<>(new ComponentType<Receiver>("modem", Map.of()), this::receive),
+                    li.cil.oc.core.network.Visibility.NONE);
+            plug.connect(bus);
+            secondary = plug;
+        } catch (RuntimeException failure) {
+            plug.remove();
+            throw failure;
+        }
+    }
 
     public static Modem attach(ComponentNetwork.Node node, Kind kind, WirelessNetwork air, WirelessNetwork.Position position) {
         var modem = new Modem(node, kind, air, position);
@@ -147,6 +167,10 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
 
     @Override public void removed() {
         removed = true;
+        if (secondary != null) {
+            secondary.remove();
+            secondary = null;
+        }
         if (air != null) air.leave(this);
         if (links != null) links.leave(channel, this);
     }
@@ -221,6 +245,7 @@ public sealed class Modem implements TunnelNetwork.Endpoint, WirelessNetwork.Rad
             return new Object[]{null, "not enough energy"};
 
         if (kind != Kind.WIRELESS_1) packet.wire(node);
+        if (secondary != null) packet.wire(secondary);
         if (strength > 0 && !removed) air.send(this, strength, packet);
         return new Object[]{true};
     }

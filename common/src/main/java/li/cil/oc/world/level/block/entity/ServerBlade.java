@@ -1,6 +1,9 @@
 package li.cil.oc.world.level.block.entity;
 
+import li.cil.oc.core.device.Modem;
 import li.cil.oc.world.inventory.CaseMenu;
+import li.cil.oc.world.inventory.CaseSocket;
+import li.cil.oc.world.level.block.entity.RackEntity.Bus;
 import li.cil.oc.world.item.HardwareItem;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
@@ -20,6 +23,42 @@ public final class ServerBlade extends ComputerCaseEntity {
     final ItemStack item;
     public final int bay;
     private boolean running;
+    public static final int PATCHES = 3;
+    private final Bus[] patches = {Bus.NONE, Bus.NONE, Bus.NONE};
+
+    // Number only cards with a wired interface, in socket order.
+    private int patchIndex(ItemStack card) {
+        int index = 0;
+        for (var socket : CaseSocket.values()) {
+            var stack = parts.getItem(socket.ordinal());
+            if (stack.getItem() instanceof HardwareItem item && (item.type == HardwareItem.Type.MODEM
+                    || item.type == HardwareItem.Type.WIRELESS && item.model == 2)) {
+                if (stack == card) break;
+                index++;
+            }
+        }
+        return Math.min(index, PATCHES);
+    }
+
+    public int patch(int index) {
+        return index < patchIndex(ItemStack.EMPTY) ? patches[index].ordinal() : -1;
+    }
+
+    void patch(Modem modem, ItemStack card) {
+        int index = patchIndex(card);
+        modem.patch(grid.network, index < PATCHES ? rack.bus(patches[index]) : null);
+    }
+
+    public boolean cyclePatch(int index) {
+        int route = patch(index);
+        if (route < 0) return false;
+        var buses = Bus.values();
+        patches[index] = buses[(route + 1) % buses.length];
+        if (session() != null) session().patchCards(this);
+        else updateStandby();
+        setChanged();
+        return true;
+    }
 
     ServerBlade(RackEntity rack, int bay, ItemStack item) {
         super(rack);
@@ -58,12 +97,16 @@ public final class ServerBlade extends ComputerCaseEntity {
 
     @Override protected void loadAdditional(ValueInput input) {
         running = input.getBooleanOr("running", false);
+        var buses = Bus.values();
+        for (int i = 0; i < PATCHES; i++)
+            patches[i] = buses[Math.clamp(input.getIntOr("patch" + i, Bus.NONE.ordinal()), 0, buses.length - 1)];
         super.loadAdditional(input);
     }
 
     @Override protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
         output.putBoolean("running", running);
+        for (int i = 0; i < PATCHES; i++) output.putInt("patch" + i, patches[i].ordinal());
         pack();
     }
 
