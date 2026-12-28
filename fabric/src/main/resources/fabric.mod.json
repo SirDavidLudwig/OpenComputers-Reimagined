@@ -15,6 +15,7 @@
     "minecraft": "${minecraft}",
     "java": ">=25",
     "fabricloader": ">=${loader}",
+    "team_reborn_energy": ">=5.0.0",
     "fabric-api": ">=${fabricApi}",
     "forgeconfigapiport": ">=${configPort}",
     "architectury": ">=${architectury}"

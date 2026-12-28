@@ -85,6 +85,7 @@ public final class RelayEntity extends WiredEntity implements ExtendedMenuDataPr
             setChanged();
         }
         configure();
+        relay.power().configure(600, 0, OCConfig.UNLIMITED_POWER.get());
         if (saved != null) {
             try { relay.restore(saved); }
             catch (IOException invalid) { OpenComputers.LOGGER.warn("Invalid relay queue at {}",worldPosition,invalid); }
@@ -103,7 +104,21 @@ public final class RelayEntity extends WiredEntity implements ExtendedMenuDataPr
     public void scheduleTick() { grid.relays.add(this); }
 
     void tick() {
-        if (relay.power().charge(OCConfig.ENERGY_PER_TICK.get()) > 0) setChanged();
+        var battery = relay.power();
+        if (battery.charge(OCConfig.ENERGY_PER_TICK.get()) > 0) setChanged();
+        if (!battery.unlimited()) {
+            double needed = Math.min(10, battery.capacity() - battery.stored());
+            for (var side : Direction.values()) {
+                if (needed <= 0) break;
+                var source = port(side).networkPower();
+                if (source == null || source.unlimited()) continue;
+                double amount = Math.min(needed, source.totalStored());
+                if (amount > 0 && source.consume(amount)) {
+                    needed -= battery.charge(amount);
+                    setChanged();
+                }
+            }
+        }
         if (relay.tick() > 0 && activityUntil <= level.getGameTime() + 15) {
             markActivity();
             CaseSignal.send(this, "relay", null);

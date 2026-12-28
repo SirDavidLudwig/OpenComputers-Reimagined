@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ici",
+    "gCg",
+    "iPi"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "g": "#c:ingots/gold",
+    "C": "opencomputers:microchip_1",
+    "P": "opencomputers:printed_circuit_board",
+    "c": "#opencomputers:cables"
+  },
+  "result": {
+    "id": "opencomputers:power_converter"
+  }
+}

@@ -70,6 +70,7 @@ public final class RaidEntity extends WiredEntity implements ExtendedMenuDataPro
         if (grid.network.contains(id)) id = UUID.randomUUID();
         controller = new RaidController(grid.network, id);
         reconcile();
+        controller.power().configure(600, 0, OCConfig.UNLIMITED_POWER.get());
         if (saved != null) {
             try { controller.restore(saved); }
             catch (IOException | IllegalArgumentException invalid) {

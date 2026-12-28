@@ -1,6 +1,9 @@
 {
   "values": [
     "opencomputers:disk_drive",
+    "opencomputers:capacitor",
+    "opencomputers:power_converter",
+    "opencomputers:power_distributor",
     "opencomputers:raid",
     "opencomputers:computer_case",
     "opencomputers:white_chamelium",

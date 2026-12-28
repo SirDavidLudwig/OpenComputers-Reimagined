@@ -92,6 +92,14 @@ public class MaterialGameTest {
                 GLASS, GOLD_INGOT, DYE.blue(), GOLD_INGOT);
         craft(test, "screen_3", 1, 3, OBSIDIAN, GLOWSTONE_DUST, OBSIDIAN, GLOWSTONE_DUST, item("microchip_3"),
                 GLASS, OBSIDIAN, GLOWSTONE_DUST, OBSIDIAN);
+        craft(test, "analyzer", 1, 2, REDSTONE_TORCH, AIR, item("transistor"), GOLD_NUGGET,
+                item("printed_circuit_board"), GOLD_NUGGET);
+        craft(test, "capacitor", 1, 3, IRON_INGOT, item("transistor"), IRON_INGOT, GOLD_NUGGET, PAPER,
+                GOLD_NUGGET, IRON_INGOT, item("printed_circuit_board"), IRON_INGOT);
+        craft(test, "power_converter", 1, 3, IRON_INGOT, item("cable"), IRON_INGOT, GOLD_INGOT, item("microchip_1"),
+                GOLD_INGOT, IRON_INGOT, item("printed_circuit_board"), IRON_INGOT);
+        craft(test, "power_distributor", 1, 3, IRON_INGOT, GOLD_INGOT, IRON_INGOT, item("cable"), item("microchip_1"),
+                item("cable"), IRON_INGOT, item("printed_circuit_board"), IRON_INGOT);
         craft(test, "wrench", 1, 3, IRON_INGOT, AIR, IRON_INGOT,
                 AIR, item("microchip_2"), AIR, AIR, IRON_INGOT, AIR);
         var buttons = item("button_group");

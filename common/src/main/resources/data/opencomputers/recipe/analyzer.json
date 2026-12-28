@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "r ",
+    "Tg",
+    "Pg"
+  ],
+  "key": {
+    "g": "#c:nuggets/gold",
+    "r": "minecraft:redstone_torch",
+    "T": "opencomputers:transistor",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:analyzer"
+  }
+}

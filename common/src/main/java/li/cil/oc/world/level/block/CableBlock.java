@@ -111,6 +111,7 @@ public final class CableBlock extends Block {
         return switch (state.getBlock()) {
             case CableBlock ignored -> true;
             case RedstoneBlock ignored -> true;
+            case PowerBlock ignored -> true;
             case RelayBlock ignored -> true;
             case DiskDriveBlock ignored -> true;
             case RaidBlock ignored -> side != state.getValue(FACING);

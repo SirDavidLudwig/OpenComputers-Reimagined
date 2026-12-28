@@ -36,6 +36,8 @@ public class WiredEntity extends BlockEntity {
 
     static final class Grid {
         final TunnelNetwork tunnels = new TunnelNetwork();
+        final Set<PowerEntity> powerBlocks = new LinkedHashSet<>();
+        boolean capacityChanged;
         final Set<RelayEntity> relays = new LinkedHashSet<>();
         final CableNetwork cables = new CableNetwork();
         final ComponentNetwork network = new ComponentNetwork();
@@ -59,13 +61,16 @@ public class WiredEntity extends BlockEntity {
         void update(Predicate<BlockPos> loaded) {
             for (var block : blocks.values()) {
                 boolean available = loaded.test(block.worldPosition);
+                if (available) block.checkCharge();
                 if (available != block.active) {
                     block.active = available;
+                    if (block instanceof PowerEntity) capacityChanged = true;
                     if (block instanceof RelayEntity relay) relay.relay.active(available);
                     pending.add(block);
                 }
             }
             flush();
+            for (var block : powerBlocks) if (block.active) block.tickPower();
             for (var relay : relays) if (relay.active && !relay.isRemoved()) relay.tick();
             relays.clear();
             // Only run cases Minecraft ticked, after all peripherals have joined.
@@ -74,6 +79,10 @@ public class WiredEntity extends BlockEntity {
         }
 
         void flush() {
+            if (capacityChanged) {
+                for (var block : powerBlocks) if (block.active) block.updateCapacity();
+                capacityChanged = false;
+            }
             if (pending.isEmpty() && !cables.pending()) return;
             var changes = new LinkedHashSet<>(pending);
             pending.clear();
@@ -104,6 +113,31 @@ public class WiredEntity extends BlockEntity {
     }
 
     Grid grid;
+    private long inputTick = Long.MIN_VALUE;
+    private long accepted;
+    private double lastCharge;
+
+    long reserveInput(long offered, int limit) {
+        long tick = level.getGameTime();
+        if (tick != inputTick) {
+            accepted = 0;
+            inputTick = tick;
+        }
+        long received = port.buffer().reserve(Math.min(offered, limit - accepted), PowerInput.RATIO);
+        accepted += received;
+        return received;
+    }
+
+    void cancelInput(long amount) { accepted -= amount; }
+
+    private void checkCharge() {
+        if (port == null || port.buffer() == null || this instanceof PowerEntity) return;
+        double current = port.buffer().stored();
+        if (lastCharge != current) {
+            lastCharge = current;
+            level.getChunkAt(worldPosition).markUnsaved();
+        }
+    }
     boolean active = true;
     Node port;
     private UUID keyboardId;
@@ -126,6 +160,10 @@ public class WiredEntity extends BlockEntity {
             grid.pending.add(this);
         } else {
             port = createPort();
+            if (this instanceof PowerEntity block) {
+                grid.powerBlocks.add(block);
+                grid.capacityChanged = true;
+            }
             link();
             if (getBlockState().getBlock() instanceof KeyboardBlock) grid.pending.add(this);
         }
@@ -187,7 +225,7 @@ public class WiredEntity extends BlockEntity {
             if (other == null) {
                 var cable = grid.cables.port(pos);
                 if (cable != null) {
-                    if (this instanceof RelayEntity) {
+                    if (this instanceof RelayEntity || this instanceof PowerEntity) {
                         if (connectCable(side)) port(side).connect(cable);
                         else port(side).disconnect(cable);
                     } else routes.merge(cable, connectCable(side), Boolean::logicalOr);
@@ -214,6 +252,7 @@ public class WiredEntity extends BlockEntity {
     void leave() {
         if (grid == null) return;
         grid.blocks.remove(worldPosition, this);
+        if (grid.powerBlocks.remove(this)) grid.capacityChanged = true;
         if (this instanceof ScreenEntity || getBlockState().getBlock() instanceof KeyboardBlock) grid.pending.add(this);
         if (!(this instanceof ScreenEntity)) removePort();
     }

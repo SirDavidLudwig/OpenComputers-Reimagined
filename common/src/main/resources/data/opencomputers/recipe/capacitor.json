@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iTi",
+    "gpg",
+    "iPi"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "g": "#c:nuggets/gold",
+    "p": "minecraft:paper",
+    "T": "opencomputers:transistor",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:capacitor"
+  }
+}

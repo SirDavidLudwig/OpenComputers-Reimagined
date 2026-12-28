@@ -2426,4 +2426,90 @@ public class ComputerCaseGameTest {
         }
         test.succeed();
     }
+
+    @GameTest
+    public void sharedPowerAndDistribution(GameTestHelper test) {
+        var level = test.getLevel();
+        boolean old = OCConfig.UNLIMITED_POWER.get();
+        try {
+            OCConfig.UNLIMITED_POWER.set(false);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+            var pc = place(test, POS, "computer_case_3");
+            equip(menu(pc, near(test)));
+            test.setBlock(POS.east(), OCBlocks.CABLES.lightGray().get());
+            var cap = POS.east(2);
+            for (var pos : java.util.List.of(cap, cap.above()))
+                test.setBlock(pos, BuiltInRegistries.BLOCK.getValue(OpenComputers.id("capacitor")));
+            test.setBlock(cap.south(), BuiltInRegistries.BLOCK.getValue(OpenComputers.id("power_distributor")));
+            test.setBlock(cap.south(2), BuiltInRegistries.BLOCK.getValue(OpenComputers.id("power_converter")));
+            pc.grid.update(level::isLoaded);
+            test.assertTrue(pc.port.buffer() != null, "Case has no network storage");
+            var source = test.getBlockEntity(cap.south(2), WiredEntity.class);
+            var first = test.getBlockEntity(cap, WiredEntity.class);
+            test.assertTrue(first.port.buffer().capacity() == 2400 && pc.port.buffer().totalCapacity() == 5800,
+                    "Missing capacitor adjacency bonus or distributor face buffer");
+            test.assertTrue(!source.port.connected().contains(pc.port), "Distributor exposed components");
+            source.port.buffer().charge(100);
+            for (int i = 0; i < 10; i++) pc.grid.update(level::isLoaded);
+            double before = pc.port.buffer().totalStored();
+            test.assertTrue(before > 50 && before < 100, "Distributor failed to balance power");
+            pc.toggle();
+            step(pc);
+            test.assertTrue(pc.powered(), "Computer could not boot on network power " + pc.error());
+            pc.toggle();
+            test.destroyBlock(POS.east());
+            pc.grid.update(level::isLoaded);
+            test.assertTrue(pc.port.buffer().totalCapacity() == 500, "Broken cable still transfers power");
+            var abs = first.getBlockPos();
+            var data = first.saveWithFullMetadata(level.registryAccess());
+            var charge = first.port.buffer().stored();
+            level.removeBlockEntity(abs);
+            var copy = (WiredEntity) BlockEntity.loadStatic(abs, level.getBlockState(abs), data, level.registryAccess());
+            level.setBlockEntity(copy);
+            pc.grid.update(level::isLoaded);
+            test.assertTrue(charge > 0 && copy.port.buffer().stored() == charge, "Capacitor lost power across reload");
+        } finally {
+            OCConfig.UNLIMITED_POWER.set(old);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void fabricPowerTransactions(GameTestHelper test) {
+        var level = test.getLevel();
+        boolean old = OCConfig.UNLIMITED_POWER.get();
+        try {
+            OCConfig.UNLIMITED_POWER.set(false);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+            var pc = place(test, POS, "computer_case");
+            var api = team.reborn.energy.api.EnergyStorage.SIDED;
+            var pos = pc.getBlockPos();
+            var storage = api.find(level, pos, Direction.UP);
+            test.assertTrue(storage != null && storage.getCapacity() == 5000, "Missing Fabric Energy input");
+            test.assertTrue(api.find(level, pos, Direction.NORTH) == null, "Case front accepts power");
+            try (var tx = net.fabricmc.fabric.api.transfer.v1.transaction.Transaction.openOuter()) {
+                test.assertTrue(storage.insert(500, tx) == 50 && storage.getAmount() == 50, "Tier 1 rate");
+            }
+            test.assertTrue(storage.getAmount() == 0, "Simulated charge persisted");
+            try (var tx = net.fabricmc.fabric.api.transfer.v1.transaction.Transaction.openOuter()) {
+                test.assertTrue(storage.insert(30, tx) == 30, "Aborted transfer consumed throughput");
+                try (var child = tx.openNested()) {
+                    test.assertTrue(storage.insert(20, child) == 20, "Nested insert failed");
+                }
+                var other = api.find(level, pos, Direction.EAST);
+                test.assertTrue(other.insert(80, tx) == 20 && storage.extract(50, tx) == 0, "Shared rate or extraction");
+                tx.commit();
+            }
+            test.assertTrue(pc.port.buffer().stored() == 5, "Wrong energy conversion");
+            test.destroyBlock(POS);
+            try (var tx = net.fabricmc.fabric.api.transfer.v1.transaction.Transaction.openOuter()) {
+                test.assertTrue(storage.insert(1, tx) == 0, "Stale handler accepted energy");
+            }
+        } finally {
+            OCConfig.UNLIMITED_POWER.set(old);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+        }
+        test.succeed();
+    }
 }

@@ -52,6 +52,10 @@ public final class OCItems {
     }
 
     private static void registerHardware() {
+        blockItem(OCBlocks.CAPACITOR);
+        blockItem(OCBlocks.CONVERTER);
+        blockItem(OCBlocks.DISTRIBUTOR);
+        material("analyzer", p -> p.stacksTo(1));
         var wrench = OpenComputers.id("wrench");
         ITEMS.register(wrench, () -> new WrenchItem(new Item.Properties().setId(ResourceKey.create(Registries.ITEM, wrench))));
         blockItem(OCBlocks.DISK_DRIVE);

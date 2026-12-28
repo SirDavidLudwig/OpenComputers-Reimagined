@@ -27,6 +27,9 @@ public final class OCBlocks {
             computerCase("computer_case_3", 3), computerCase("computer_case_creative", 4));
     public static final List<RegistrySupplier<ScreenBlock>> SCREENS = List.of(screen(1), screen(2), screen(3));
 
+    public static final RegistrySupplier<PowerBlock> CAPACITOR = metal("capacitor", PowerBlock::new);
+    public static final RegistrySupplier<PowerBlock> CONVERTER = metal("power_converter", PowerBlock::new);
+    public static final RegistrySupplier<PowerBlock> DISTRIBUTOR = metal("power_distributor", PowerBlock::new);
     public static final RegistrySupplier<RedstoneBlock> REDSTONE_IO = metal("redstone_io", RedstoneBlock::new);
     public static final RegistrySupplier<RelayBlock> RELAY = metal("relay", RelayBlock::new);
     public static final RegistrySupplier<DiskDriveBlock> DISK_DRIVE = metal("disk_drive", DiskDriveBlock::new);

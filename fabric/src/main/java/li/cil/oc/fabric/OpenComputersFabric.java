@@ -11,5 +11,6 @@ public final class OpenComputersFabric implements ModInitializer {
     public void onInitialize() {
         ConfigRegistry.INSTANCE.register(OpenComputers.MOD_ID, ModConfig.Type.LOCAL, OCConfig.SPEC);
         OpenComputers.init();
+        FabricPower.register();
     }
 }

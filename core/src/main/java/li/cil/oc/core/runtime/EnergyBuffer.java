@@ -12,6 +12,7 @@ public final class EnergyBuffer {
     private static final long SCALE = 3_072_000_000L;
     private long capacity = 500 * SCALE;
     private long stored = capacity;
+    private long pending;
     private boolean unlimited = true;
 
     private final Object grid;
@@ -73,10 +74,44 @@ public final class EnergyBuffer {
         return amount - moved;
     }
 
+    /** Reserve whole external units without letting workers spend an uncommitted transfer. */
+    public long reserve(long offered, int perUnit) {
+        if (offered < 0 || perUnit <= 0 || SCALE % perUnit != 0) throw new IllegalArgumentException();
+        synchronized (grid) {
+            if (unlimited) return 0;
+            long room = total(true) - total(false) - reserved();
+            long amount = Math.min(offered, Math.max(0, room) / (SCALE / perUnit));
+            pending += amount * (SCALE / perUnit);
+            return amount;
+        }
+    }
+
+    private long reserved() {
+        long sum = 0;
+        for (var cell : group) sum += cell.pending;
+        return sum;
+    }
+
+    public double projected() {
+        synchronized (grid) { return (double) (total(false) + reserved()) / SCALE; }
+    }
+
+    public void finish(long amount, int perUnit, boolean commit) {
+        synchronized (grid) {
+            if (amount < 0 || perUnit <= 0 || SCALE % perUnit != 0 || amount > pending / (SCALE / perUnit))
+                throw new IllegalArgumentException();
+            long value = amount * (SCALE / perUnit);
+            pending -= value;
+            if (commit) transfer(value, true);
+        }
+    }
+
     public double charge(double offered) {
         long amount = units(offered);
         synchronized (grid) {
-            return unlimited ? 0 : (double) transfer(amount, true) / SCALE;
+            if (unlimited || amount == 0) return 0;
+            long available = Math.max(0, total(true) - total(false) - reserved());
+            return (double) transfer(Math.min(amount, available), true) / SCALE;
         }
     }
 

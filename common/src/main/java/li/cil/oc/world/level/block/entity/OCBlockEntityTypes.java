@@ -30,6 +30,8 @@ public final class OCBlockEntityTypes {
             register("disk_drive", DiskDriveEntity::new, List.of(OCBlocks.DISK_DRIVE));
     public static final RegistrySupplier<BlockEntityType<RaidEntity>> RAID =
             register("raid", RaidEntity::new, List.of(OCBlocks.RAID));
+    public static final RegistrySupplier<BlockEntityType<PowerEntity>> POWER =
+            register("power", PowerEntity::new, List.of(OCBlocks.CAPACITOR, OCBlocks.CONVERTER, OCBlocks.DISTRIBUTOR));
     public static final RegistrySupplier<BlockEntityType<WiredEntity>> WIRE =
             register("wire", WiredEntity::new, List.of(OCBlocks.KEYBOARD));
 

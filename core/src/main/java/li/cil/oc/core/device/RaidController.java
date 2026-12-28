@@ -54,7 +54,7 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
     private final ComponentNetwork graph;
     private final Node port;
     private final TreeMap<Integer,DiskFile> files = new TreeMap<>();
-    private final EnergyBuffer power = new EnergyBuffer();
+    private final EnergyBuffer power;
     private RaidArray array;
     private Node raw, storage;
     private Drive drive;
@@ -65,6 +65,7 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
     public RaidController(ComponentNetwork graph, UUID id) {
         this.graph = graph;
         port = graph.addNode(id, NETWORK);
+        power = port.addBuffer();
         port.attach(new Component<>(TYPE, this), NETWORK);
     }
 

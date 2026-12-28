@@ -117,7 +117,9 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
     public SimpleContainer inventory() { return parts; }
 
     @Override ComponentNetwork.Node createPort() {
-        return grid.network.addNode(li.cil.oc.core.network.Visibility.NONE);
+        var node = grid.network.addNode(li.cil.oc.core.network.Visibility.NONE);
+        node.addBuffer().configure(CAPACITY, reserve, unlimited());
+        return node;
     }
 
     @Override boolean enabled() {
@@ -231,6 +233,7 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
 
     @Override void removePort() {
         clearStandby();
+        if (port != null) reserve = port.buffer().stored();
         super.removePort();
     }
 
@@ -289,14 +292,10 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
     public void scheduleTick() { grid.ticking.add(this); }
 
     void tick() {
-        int supply = unlimited() ? 0 : OCConfig.ENERGY_PER_TICK.get();
-        if (!powered()) {
-            if (supply > 0 && reserve < CAPACITY) {
-                reserve = Math.min(CAPACITY, reserve + supply);
-                setChanged();
-            }
-            return;
-        }
+        var power = port.buffer();
+        if (power.unlimited() != unlimited()) power.configure(CAPACITY, power.stored(), unlimited());
+        if (power.charge(OCConfig.ENERGY_PER_TICK.get()) > 0) setChanged();
+        if (!powered()) return;
         if (session == null && !LuaArchitecture.isAvailable()) {
             error = "Native Lua 5.3 unavailable";
             // Leave saved cases suspended so a compatible server can resume the checkpoint.
@@ -308,11 +307,8 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
                 error = "";
                 hdd = floppy = 0;
                 session = new CaseComputer(this);
-                var power = session.machine.power();
-                power.configure(CAPACITY, reserve, unlimited());
+                session.machine.usePower(power);
                 uptime = session.boot(folder());
-                // A live checkpoint can predate a server power configuration change.
-                if (checkpoint != null) power.configure(CAPACITY, reserve, unlimited());
             }
             saveDue |= uptime % 100 == 0;
             if (!session.machine.executing()) {
@@ -323,7 +319,6 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
                 if (saveDue) session.save();
                 saveDue = false;
             }
-            session.machine.power().charge(supply);
             session.machine.tick(level.getGameTime());
             if (session == null) return;
             level.getChunkAt(worldPosition).markUnsaved();
@@ -378,7 +373,6 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
             session = null;
             try { closing.close(); }
             catch (Exception failure) { report(failure); }
-            reserve = closing.machine.power().stored();
         }
         uptime = 0;
         saveDue = false;
@@ -438,7 +432,7 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
             catch (Exception failure) { report(failure); }
         }
         if (checkpoint != null) output.store("checkpoint", UUIDUtil.CODEC, checkpoint);
-        output.putDouble("energy", session == null ? reserve : session.machine.power().stored());
+        output.putDouble("energy", port == null ? reserve : port.buffer().stored());
         output.store("address", UUIDUtil.CODEC, address);
         ContainerHelper.saveAllItems(output, parts.getItems());
     }
