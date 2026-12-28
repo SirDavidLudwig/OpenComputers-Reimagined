@@ -22,6 +22,7 @@ public final class NeoForgePower extends SnapshotJournal<Long> implements Energy
     @SubscribeEvent
     public static void register(RegisterCapabilitiesEvent event) {
         event.registerBlockEntity(Capabilities.Energy.BLOCK, OCBlockEntityTypes.COMPUTER_CASE.get(), NeoForgePower::find);
+        event.registerBlockEntity(Capabilities.Energy.BLOCK, OCBlockEntityTypes.RELAY.get(), NeoForgePower::find);
         event.registerBlockEntity(Capabilities.Energy.BLOCK, OCBlockEntityTypes.POWER.get(), NeoForgePower::find);
     }
 

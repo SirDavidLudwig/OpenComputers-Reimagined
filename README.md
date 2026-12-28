@@ -24,7 +24,7 @@ Try `computer.beep(880, 0.25)` or `computer.beep(".-")` at the OpenOS Lua prompt
 
 Look straight ahead when placing an upright screen. Look down to place a screen with the glass facing up, or up to place one with the glass facing down. Turn before placing to choose which way the text reads.
 
-The lower of the screen and GPU tiers sets the maximum mode. Tier 1 supports 50 × 16 in black and white, Tier 2 supports 80 × 25 with 16 colors, and Tier 3 supports 160 × 50 with 256 colors. Cases default to unlimited power. Connections to power mods are still pending.
+The lower of the screen and GPU tiers sets the maximum mode. Tier 1 supports 50 × 16 in black and white, Tier 2 supports 80 × 25 with 16 colors, and Tier 3 supports 160 × 50 with 256 colors. Cases default to unlimited power. See [Power networks](#power-networks) to use an external generator.
 
 ### Multiblock screens
 
@@ -37,6 +37,31 @@ The bottom-left panel as seen from the front keeps its address and picture. The 
 Panels join in placement order. In an L shape, the first pair stays together until you break, recolor or rotate one of them. Completing the rectangle joins both rows or columns. The server saves the grouping and checks it against the loaded panels at the end of the tick. Computers see only the resulting screens, so loading a wall panel by panel does not temporarily use extra component slots. Only the bottom-left panel saves the picture. If the server still has the whole wall loaded, you can view it and use its keyboard from any visible panel, even when the bottom-left panel is outside your client’s view distance.
 
 On Tier 2 and 3, right-click the glass to send a `touch` event. With a keyboard attached, right-click to open the terminal or crouch and right-click with both hands empty to touch. `component.screen.setTouchModeInverted(true)` swaps those actions. Without a keyboard, crouch and right-click with both hands empty to open the read-only terminal. Player-fired arrows can also touch the glass. Tier 3 supports fractional, zero-based coordinates with `component.screen.setPrecise(true)`. Otherwise coordinates start at one. Walking on a face-up display sends `walk` with the panel column and row from the upper left.
+
+### Analyzer
+
+Craft an Analyzer with a redstone torch, transistor, printed circuit board and two gold nuggets. Right-click an OC block for a private report in chat. Ctrl-right-click to copy a component address, or click the highlighted UUID in chat. Cables and power blocks report energy without exposing an internal routing address.
+
+Inspect any panel of a screen to get the whole display's dimensions and its bottom-left component address. A case reports its last error and the component count against the installed CPU's limit. While running, it also reports mounted HDD health. A RAID controller lists array status and drive health by bay. The Analyzer reads these values without opening menus or sending input.
+
+### Power networks
+
+To use external power, edit the server's `config/opencomputers-local.toml`. Set `unlimitedPower = false` and `energyPerTick = 0` under `[computer]`, then restart. Connect an energy source that pushes power into a case's side, back, top or bottom, or into a **Power Converter** on its OC cable network. On Fabric the mod bundles [Team Reborn Energy](https://github.com/TechReborn/Energy). On NeoForge it accepts FE through the block energy capability. Inputs accept 10 external units per OC unit and never export power. Limits apply across all faces together.
+
+| Input | External units per tick | Local OC capacity |
+| --- | ---: | ---: |
+| Tier 1 case | 50 | 500 |
+| Tier 2 case | 100 | 500 |
+| Tier 3 case | 200 | 500 |
+| Relay | 100 | 600 |
+| Relay | 100 | 600 |
+| Power Converter | 5,000 | 1,000 |
+
+OC cables share power along loaded component connections. A computer needs 5 OC units to start and shuts down when it cannot pay its CPU bill. The case, RAID controller and attached capacitors contribute their own reserves. A relay can recharge from its connected networks without linking them. Removing a cable leaves charge in the blocks that store it. Creative cases always run for free.
+
+- A **Capacitor** stores 1,600 OC units plus 800 per adjacent capacitor and 400 per capacitor two blocks away along an axis. Losing neighbors preserves existing charge while the extra capacity drains.
+- A **Power Distributor** balances charge across its six isolated faces, with 500 units of storage per face. Computers on different faces share power while keeping their components private.
+- Use the Analyzer to check charge or run `=computer.energy(), computer.maxEnergy()` in the OpenOS Lua interpreter to see the available network reserve and capacity.
 
 ### Connecting computers
 
@@ -115,7 +140,7 @@ Right-click to check the queue and install upgrades. A stock relay can hold 20 p
 
 A full queue drops new arrivals. Removing a disk leaves existing work queued. Each packet can cross five relays. Each receiver tracks its 256 most recent transmission IDs to suppress duplicate paths. A relay saves pending packets, remaining delay, charge and settings with its chunk. Nothing keeps chunks loaded.
 
-Use `component.relay.setStrength(n)` to adjust radio range and `setRepeater(false)` to disable radio-to-radio retransmission. The relay still bridges between cables and radio. Read the current settings with `getStrength()` and `isRepeater()`. Finite relays have a 600-unit reserve and use the configured energy supply. A depleted relay continues forwarding wired traffic.
+Use `component.relay.setStrength(n)` to adjust radio range and `setRepeater(false)` to disable radio-to-radio retransmission. The relay still bridges between cables and radio. Read the current settings with `getStrength()` and `isRepeater()`. Finite relays have a 600-unit reserve and can charge from external power, OC networks or the configured energy supply. A depleted relay continues forwarding wired traffic.
 
 ### Linked cards
 
@@ -404,7 +429,7 @@ Minecraft and the web console run guest code between ticks. To enable this, call
 
 ### Energy accounting
 
-Every managed machine owns an [EnergyBuffer](core/src/main/java/li/cil/oc/core/runtime/EnergyBuffer.java). To start with a finite reserve, call `machine.power().configure(500, 500, false)` once before boot. On the host thread, call `machine.power().charge(offered)` before each tick, including while stopped. It returns the amount accepted. Live snapshots include the buffer. Hosts can use `EnergyBuffer.write` and `EnergyBuffer.read` for cold saves. The Minecraft case still runs with unlimited power.
+Every managed machine owns an [EnergyBuffer](core/src/main/java/li/cil/oc/core/runtime/EnergyBuffer.java). To start with a finite reserve, call `machine.power().configure(500, 500, false)` once before boot. On the host thread, call `machine.power().charge(offered)` before each tick, including while stopped. It returns the amount accepted. Live snapshots include the buffer. Hosts can use `EnergyBuffer.write` and `EnergyBuffer.read` for cold saves. Minecraft uses a host-owned buffer on the case port. Pass a buffer from `node.addBuffer()` to `machine.usePower(buffer)` before boot to use this approach. The host persists the local charge separately so restoring a session cannot overwrite a live network.
 
 The core uses OpenComputers 1.16.5 default rates. Every 10 simulation ticks it samples CPU state and screen illumination. At 20 ticks per second, a continuously active computer uses 10 units per second at every CPU tier. A sleeping computer uses 1. A wake-up on the sample tick costs the active rate, and a device pause costs no CPU energy. A deferred call itself counts as active work.
 
@@ -685,7 +710,7 @@ writeWearChance = 0.002
 
 For [HDD wear](#hard-drive-health), choose a positive initial durability and probabilities between 0 and 1 inclusive. To enable it in the standalone web host, create `hard-drives.properties` beside that computer’s `computer.bin` with `durabilityEnabled=true`. You can also set the other three keys there, one per line, without the section header. Restart the host to apply changes.
 
-To meter Minecraft cases, set `unlimitedPower = false` and choose `energyPerTick` from 0 to 500. Try 2 for normal use. The 500-unit reserve starts empty and charges every loaded tick, including while off. Starting needs 5 units. A supply of 0 leaves an empty case unable to start. Creative cases always have unlimited power.
+To meter Minecraft cases, set `unlimitedPower = false` and choose `energyPerTick` from 0 to 500. Try 2 for normal use. The 500-unit reserve starts empty and charges every loaded tick, including while off. Starting needs 5 units. A supply of 0 requires power from the [network](#power-networks) or an external source. Creative cases always have unlimited power.
 
 `maxSignalQueueSize` sets the number of pending events per machine (minimum 256). `threads` accepts integers from 1 to 64. This sets the maximum number of concurrent guest workers across all dimensions of a Minecraft server. Native Lua also uses a thread for each suspended native stack. The web console has one worker for its single computer.
 

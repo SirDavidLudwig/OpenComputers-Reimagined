@@ -15,6 +15,7 @@ final class FabricPower extends SnapshotParticipant<Long> implements EnergyStora
 
     static void register() {
         EnergyStorage.SIDED.registerForBlockEntity(FabricPower::find, OCBlockEntityTypes.COMPUTER_CASE.get());
+        EnergyStorage.SIDED.registerForBlockEntity(FabricPower::find, OCBlockEntityTypes.RELAY.get());
         EnergyStorage.SIDED.registerForBlockEntity(FabricPower::find, OCBlockEntityTypes.POWER.get());
     }
 

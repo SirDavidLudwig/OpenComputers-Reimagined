@@ -34,7 +34,25 @@ public final class EnergyBuffer {
         }
     }
 
-    public double capacity() { synchronized (grid) { return (double) capacity / SCALE; } }
+    /** A removed device may be saved before the graph finishes publishing a batch. */
+    public void disconnect() {
+        synchronized (grid) {
+            if (group.size() == 1) return;
+            var remaining = group.stream().filter(cell -> cell != this).toList();
+            for (var cell : remaining) cell.group = remaining;
+            group = List.of(this);
+        }
+    }
+
+    /** Retain existing charge when a capacitor loses a neighbor. Excess can only drain. */
+    public void resize(double capacity) {
+        if (capacity <= 0 || capacity > 1_000_000) throw new IllegalArgumentException("Invalid energy buffer");
+        synchronized (grid) { this.capacity = units(capacity); }
+    }
+
+    private long size() { return Math.max(capacity, stored); }
+
+    public double capacity() { synchronized (grid) { return (double) size() / SCALE; } }
     public double stored() { synchronized (grid) { return (double) stored / SCALE; } }
     public boolean unlimited() { synchronized (grid) { return unlimited; } }
     public double totalStored() { synchronized (grid) { return (double) total(false) / SCALE; } }
@@ -42,7 +60,7 @@ public final class EnergyBuffer {
 
     private long total(boolean size) {
         long sum = 0;
-        for (var cell : group) if (!cell.unlimited) sum += size ? cell.capacity : cell.stored;
+        for (var cell : group) if (!cell.unlimited) sum += size ? cell.size() : cell.stored;
         return sum;
     }
 
@@ -69,7 +87,7 @@ public final class EnergyBuffer {
     }
 
     private long move(long amount, boolean fill) {
-        long moved = Math.min(amount, fill ? capacity - stored : stored);
+        long moved = Math.min(amount, fill ? size() - stored : stored);
         stored += fill ? moved : -moved;
         return amount - moved;
     }
@@ -138,19 +156,20 @@ public final class EnergyBuffer {
             long charge = 0, size = 0;
             for (var cell : cells) {
                 charge += cell.stored;
-                size += cell.capacity;
+                size += cell.size();
             }
             for (var cell : cells) {
-                cell.stored = size == cell.capacity ? charge : Math.round((double) charge / size * cell.capacity);
+                long capacity = cell.size();
+                cell.stored = size == capacity ? charge : Math.round((double) charge / size * capacity);
                 charge -= cell.stored;
-                size -= cell.capacity;
+                size -= capacity;
             }
         }
     }
 
     public void write(DataOutput out) throws IOException {
         synchronized (grid) {
-            out.writeLong(capacity);
+            out.writeLong(size());
             out.writeLong(stored);
             out.writeBoolean(unlimited);
         }

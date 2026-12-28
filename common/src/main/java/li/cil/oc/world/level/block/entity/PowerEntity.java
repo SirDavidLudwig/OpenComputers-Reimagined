@@ -47,8 +47,7 @@ public final class PowerEntity extends WiredEntity {
                     size += 800 / distance;
             }
         }
-        var cell = cells.getFirst();
-        cell.configure(size, Math.min(size, cell.stored()), false);
+        cells.getFirst().resize(size);
     }
 
     void tickPower() {

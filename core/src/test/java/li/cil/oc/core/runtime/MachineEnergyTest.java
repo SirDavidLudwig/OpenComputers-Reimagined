@@ -286,6 +286,14 @@ class MachineEnergyTest {
             assertEquals(0.5, pc.energy());
         }
         try (var pc = runtime.createMachine("test", id)) {
+            var live = new EnergyBuffer();
+            live.configure(25, 17, false);
+            pc.usePower(live);
+            pc.restore(image);
+            assertEquals(17, pc.energy());
+            assertEquals(25, pc.maxEnergy());
+        }
+        try (var pc = runtime.createMachine("test", id)) {
             pc.restore(image);
             assertEquals(8, pc.maxEnergy());
             assertEquals(0.5, pc.energy());
@@ -413,7 +421,7 @@ class MachineEnergyTest {
         assertEquals(7.5, b.totalStored());
     }
 
-    @Test void machineCanRunOffAConnectedBufferWithoutRestoringOverTheHost() throws Exception {
+    @Test void machineCanRunOffAConnectedBuffer() throws Exception {
         var runtime = runtime(ctx -> () -> new Sleep(20));
         var plug = runtime.network().addNode(Visibility.NONE);
         var supply = runtime.network().addNode(Visibility.NONE);
@@ -431,5 +439,53 @@ class MachineEnergyTest {
             plug.disconnect(supply);
             assertFalse(pc.consumeEnergy(1));
         }
+    }
+
+    @Test void hiddenCableFollowsEnergyWithoutComponentDiscovery() {
+        var graph = new ComponentNetwork();
+        var cable = graph.addNode(Visibility.NONE);
+        var source = graph.addNode(Visibility.NONE);
+        var cell = source.addBuffer();
+        cell.configure(1, 0, false);
+        cable.connect(source);
+        assertSame(cell, cable.networkPower());
+        cable.disconnect(source);
+        assertNull(cable.networkPower());
+    }
+
+    @Test void pendingInputsShareRoomAndStayUnavailableUntilCommit() {
+        var graph = new ComponentNetwork();
+        var left = graph.addNode(Visibility.NONE);
+        var right = graph.addNode(Visibility.NONE);
+        var a = left.addBuffer();
+        var b = right.addBuffer();
+        a.configure(1, 0.125, false);
+        b.configure(1, 0, false);
+        left.connect(right);
+        assertEquals(13, a.reserve(13, 10));
+        assertEquals(5, b.reserve(Long.MAX_VALUE, 10));
+        assertFalse(b.consume(1));
+        assertEquals(0.075, a.charge(5), 1e-10);
+        a.finish(13, 10, false);
+        b.finish(5, 10, true);
+        assertEquals(0.7, b.totalStored(), 1e-10);
+        assertThrows(IllegalArgumentException.class, () -> b.finish(1, 10, true));
+        assertEquals(b.totalStored(), b.projected());
+    }
+
+    @Test void removingStorageDuringABatchCannotSpendItTwice() {
+        var graph = new ComponentNetwork();
+        var left = graph.addNode(Visibility.NONE);
+        var right = graph.addNode(Visibility.NONE);
+        var a = left.addBuffer();
+        var b = right.addBuffer();
+        a.configure(1, 0, false);
+        b.configure(1, 1, false);
+        left.connect(right);
+        graph.batch(() -> {
+            right.remove();
+            assertFalse(a.consume(1));
+            assertEquals(1, b.stored());
+        });
     }
 }

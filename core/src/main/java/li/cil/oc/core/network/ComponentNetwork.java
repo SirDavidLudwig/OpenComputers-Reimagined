@@ -3,6 +3,7 @@ package li.cil.oc.core.network;
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.runtime.EnergyBuffer;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -17,7 +18,6 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import li.cil.oc.core.runtime.EnergyBuffer;
 import java.util.function.Predicate;
 
 /** Topology changes run on one host thread. Workers read published discovery snapshots. */
@@ -201,7 +201,9 @@ public final class ComponentNetwork {
             checkPeer(other);
             if (!neighbors.add(other)) return false;
             other.neighbors.add(this);
-            if (!isPassiveLeaf() && !other.isPassiveLeaf()) refresh(List.of(this));
+            if (isPassiveLeaf()) networkPower = other.networkPower;
+            else if (other.isPassiveLeaf()) other.networkPower = networkPower;
+            else refresh(List.of(this));
             return true;
         }
 
@@ -216,6 +218,10 @@ public final class ComponentNetwork {
             if (!neighbors.remove(other)) return false;
             other.neighbors.remove(this);
             if (affectsDiscovery) refresh(List.of(this, other));
+            else {
+                if (neighbors.isEmpty()) networkPower = buffer;
+                if (other.neighbors.isEmpty()) other.networkPower = other.buffer;
+            }
             return true;
         }
 
@@ -226,7 +232,7 @@ public final class ComponentNetwork {
             List<Node> affected = isPassiveLeaf() ? List.of() : List.copyOf(neighbors);
             neighbors.clear();
             removed = true;
-            if (buffer != null) EnergyBuffer.link(List.of(buffer));
+            if (buffer != null) buffer.disconnect();
             networkPower = null;
             if (component != null && component.device() instanceof Component.NodeListener device) device.removed();
             observers = List.of();

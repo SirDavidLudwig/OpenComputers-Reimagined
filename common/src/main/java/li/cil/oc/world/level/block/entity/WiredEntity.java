@@ -6,6 +6,7 @@ import li.cil.oc.core.device.TunnelNetwork;
 import li.cil.oc.core.device.WirelessNetwork;
 import li.cil.oc.core.network.ComponentNetwork.Node;
 import li.cil.oc.core.network.ComponentNetwork;
+import li.cil.oc.core.runtime.EnergyBuffer;
 import li.cil.oc.world.level.block.CableBlock;
 import li.cil.oc.world.level.block.KeyboardBlock;
 import net.minecraft.core.BlockPos;
@@ -117,13 +118,15 @@ public class WiredEntity extends BlockEntity {
     private long accepted;
     private double lastCharge;
 
+    EnergyBuffer battery() { return port == null ? null : port.buffer(); }
+
     long reserveInput(long offered, int limit) {
         long tick = level.getGameTime();
         if (tick != inputTick) {
             accepted = 0;
             inputTick = tick;
         }
-        long received = port.buffer().reserve(Math.min(offered, limit - accepted), PowerInput.RATIO);
+        long received = battery().reserve(Math.min(offered, limit - accepted), PowerInput.RATIO);
         accepted += received;
         return received;
     }
@@ -131,8 +134,8 @@ public class WiredEntity extends BlockEntity {
     void cancelInput(long amount) { accepted -= amount; }
 
     private void checkCharge() {
-        if (port == null || port.buffer() == null || this instanceof PowerEntity) return;
-        double current = port.buffer().stored();
+        if (battery() == null || this instanceof PowerEntity) return;
+        double current = battery().stored();
         if (lastCharge != current) {
             lastCharge = current;
             level.getChunkAt(worldPosition).markUnsaved();

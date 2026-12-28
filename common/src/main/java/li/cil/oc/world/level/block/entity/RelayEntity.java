@@ -7,6 +7,7 @@ import li.cil.oc.config.OCConfig;
 import li.cil.oc.core.device.Relay;
 import li.cil.oc.core.device.WirelessNetwork;
 import li.cil.oc.core.network.ComponentNetwork.Node;
+import li.cil.oc.core.runtime.EnergyBuffer;
 import li.cil.oc.network.protocol.common.custom.CaseSignal;
 import li.cil.oc.world.inventory.RelayMenu;
 import li.cil.oc.world.item.HardwareItem;
@@ -96,6 +97,8 @@ public final class RelayEntity extends WiredEntity implements ExtendedMenuDataPr
         relay.onChanged(this::setChanged);
         return relay.side(0);
     }
+
+    @Override EnergyBuffer battery() { return relay == null ? null : relay.power(); }
 
     @Override Node port(Direction side) { return relay.side(side.ordinal()); }
 

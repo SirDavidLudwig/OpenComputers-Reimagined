@@ -2372,6 +2372,10 @@ public class ComputerCaseGameTest {
             raid.controller().create("1", java.util.List.of(1,2));
             raid.controller().write(0,java.nio.ByteBuffer.wrap(new byte[512]));
             test.assertTrue(raid.controller().disks().getFirst().get("health").equals(50.0), "RAID ignored wear settings");
+            var report = Analyzer.inspect(test.getLevel(), raid.getBlockPos(), Direction.NORTH);
+            var message = report.message().getString();
+            test.assertTrue(report.address().equals(raid.port.address()) && message.contains(raid.controller().status())
+                    && message.contains("50.0%"), "Analyzer missing RAID status or bay health: " + message);
         } finally {
             OCConfig.DURABILITY_ENABLED.set(previous.enabled());
             OCConfig.DURABILITY.set(previous.durability());
@@ -2502,6 +2506,21 @@ public class ComputerCaseGameTest {
                 tx.commit();
             }
             test.assertTrue(pc.port.buffer().stored() == 5, "Wrong energy conversion");
+            test.setBlock(POS.east(2), OCBlocks.RELAY.get());
+            var relay = api.find(level, pos.east(2), Direction.WEST);
+            try (var tx = net.fabricmc.fabric.api.transfer.v1.transaction.Transaction.openOuter()) {
+                test.assertTrue(relay != null && relay.insert(300, tx) == 100, "Relay missing its 10 OC input");
+                tx.commit();
+            }
+            test.assertTrue(relay.getAmount() == 100, "Relay was precharged or did not accept energy");
+            test.setBlock(POS.south(2), OCBlocks.CONVERTER.get());
+            var converter = api.find(level, pos.south(2), Direction.WEST);
+            try (var tx = net.fabricmc.fabric.api.transfer.v1.transaction.Transaction.openOuter()) {
+                test.assertTrue(converter.getCapacity() == 10000 && converter.insert(Long.MAX_VALUE, tx) == 5000,
+                        "Wrong converter capacity or input rate");
+                tx.commit();
+            }
+            test.assertTrue(converter.getAmount() == 5000, "Converter did not commit charge");
             test.destroyBlock(POS);
             try (var tx = net.fabricmc.fabric.api.transfer.v1.transaction.Transaction.openOuter()) {
                 test.assertTrue(storage.insert(1, tx) == 0, "Stale handler accepted energy");
@@ -2552,6 +2571,41 @@ public class ComputerCaseGameTest {
                     "Analyzer captured unrelated interactions");
         } finally {
             level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void capacitorChargeSurvivesPartialChunkUnload(GameTestHelper test) {
+        test.setBlock(POS, OCBlocks.CAPACITOR.get());
+        test.setBlock(POS.east(), OCBlocks.CAPACITOR.get());
+        var a = test.getBlockEntity(POS, PowerEntity.class);
+        var b = test.getBlockEntity(POS.east(), PowerEntity.class);
+        a.grid.flush();
+        a.port.buffer().charge(4800);
+        a.grid.update(pos -> !pos.equals(b.getBlockPos()));
+        test.assertTrue(a.port.buffer().totalStored() == 2400, "Lost charge on temporary loss of adjacency bonus");
+        a.grid.update(test.getLevel()::isLoaded);
+        test.assertTrue(a.port.buffer().totalStored() == 4800, "Rejoining banks changed the charge");
+        test.succeed();
+    }
+
+    @GameTest
+    public void freePowerDoesNotDrainExternalGenerators(GameTestHelper test) {
+        var level = test.getLevel();
+        boolean old = OCConfig.UNLIMITED_POWER.get();
+        try {
+            OCConfig.UNLIMITED_POWER.set(true);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+            test.setBlock(POS, OCBlocks.CONVERTER.get());
+            var converter = team.reborn.energy.api.EnergyStorage.SIDED.find(level, test.absolutePos(POS), Direction.UP);
+            try (var tx = net.fabricmc.fabric.api.transfer.v1.transaction.Transaction.openOuter()) {
+                test.assertTrue(converter == null || converter.insert(1, tx) == 0,
+                        "Unlimited power consumed external energy");
+            }
+        } finally {
+            OCConfig.UNLIMITED_POWER.set(old);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
         }
         test.succeed();
     }

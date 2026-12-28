@@ -78,7 +78,7 @@ public record Analyzer(UUID address, Component message) {
             line(message, "address", Component.literal(id.toString()).withStyle(style ->
                     style.withColor(ChatFormatting.AQUA).withClickEvent(copy)));
         }
-        var local = block instanceof RelayEntity relay ? relay.relay.power() : node.buffer();
+        var local = block instanceof RelayEntity ? block.battery() : node.buffer();
         if (local != null) line(message, "local", charge(local, false));
         line(message, "network", charge(node.networkPower(), true));
         return new Analyzer(id, message);

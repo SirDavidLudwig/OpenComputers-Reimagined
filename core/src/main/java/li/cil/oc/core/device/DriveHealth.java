@@ -52,7 +52,7 @@ public final class DriveHealth {
 
     boolean enabled() { return settings.enabled(); }
     public boolean failed() { return maximum != 0 && remaining == 0; }
-    double percent() { return maximum == 0 ? 100.0 : 100.0 * remaining / maximum; }
+    public double percent() { return maximum == 0 ? 100.0 : 100.0 * remaining / maximum; }
     public Map<String,Object> smart() {
         return Map.of("enabled", settings.enabled(), "reads", reads, "writes", writes,
                 "durability", maximum == 0 ? settings.durability() : remaining,
