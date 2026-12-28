@@ -3086,4 +3086,68 @@ public class ComputerCaseGameTest {
         receiver.remove();
         test.succeed();
     }
+
+    @GameTest
+    public void testRackRim(GameTestHelper test) {
+        var block = OCBlocks.RACK.get().defaultBlockState();
+        var pos = test.absolutePos(POS);
+        for (var front : Direction.Plane.HORIZONTAL) {
+            var state = block.setValue(FACING, front);
+            var center = Vec3.atCenterOf(pos).add(front.getUnitVec3().scale(0.5));
+            for (int i = 0; i < 4; i++) {
+                var row = center.add(0, (4.5 - i * 3) / 16, 0);
+                for (double x : new double[]{-7.5, -6.5, 6.5, 7.5}) {
+                    var hit = row.add(front.getClockWise().getUnitVec3().scale(x / 16));
+                    int bay = li.cil.oc.world.level.block.RackBlock.bay(state, pos, front, hit);
+                    test.assertTrue(bay == (Math.abs(x) < 7 ? i : -1), "Rack frame targets a blade on " + front);
+                }
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRackDrawers(GameTestHelper test) {
+        var level = test.getLevel();
+        var a = test.makeMockServerPlayerInLevel();
+        var b = test.makeMockServerPlayerInLevel();
+        try {
+            test.setBlock(POS, OCBlocks.RACK.get());
+            var rack = test.getBlockEntity(POS, RackEntity.class);
+            var pos = rack.getBlockPos();
+            a.setPos(Vec3.atCenterOf(pos));
+            b.setPos(Vec3.atCenterOf(pos));
+            rack.inventory().setItem(0,item("server_2"));
+            rack.inventory().setItem(3,item("server_1"));
+            var address = rack.blade(0).address();
+            var bus = rack.blade(0).port;
+            java.util.function.IntSupplier open = () -> {
+                rack.scheduleTick();
+                return rack.getUpdateTag(level.registryAccess()).getIntOr("open",0);
+            };
+            var menu = rack.createMenu(1,a.getInventory(),a);
+            test.assertTrue(open.getAsInt() == 0, "Rack menu opened the drawers");
+            test.assertTrue(menu.clickMenuButton(a,8) && a.containerMenu instanceof CaseMenu, "Cannot edit blade");
+            test.assertTrue(open.getAsInt() == 1, "Edited blade did not slide out");
+            rack.open(0,b);
+            a.closeContainer();
+            test.assertTrue(open.getAsInt() == 1, "Closed while another player was editing");
+            rack.open(3,a);
+            test.assertTrue(open.getAsInt() == 9, "Independent bays");
+            test.assertFalse(rack.saveWithFullMetadata(level.registryAccess()).contains("open"), "Saved transient editors");
+            b.closeContainer();
+            test.assertTrue(open.getAsInt() == 8 && rack.blade(0).port == bus && rack.blade(0).address().equals(address),
+                    "Closing a drawer remounted hardware or closed another bay");
+            var blade = rack.inventory().removeItem(3,1);
+            rack.inventory().setItem(3,blade);
+            test.assertTrue(open.getAsInt() == 0, "Reinstalled blade inherited a stale editor");
+            rack.open(0,b);
+            b.setPos(Vec3.atCenterOf(pos).add(20,0,0));
+            test.assertTrue(open.getAsInt() == 0, "Departed player left drawer open");
+        } finally {
+            level.getServer().getPlayerList().remove(a);
+            level.getServer().getPlayerList().remove(b);
+        }
+        test.succeed();
+    }
 }

@@ -62,6 +62,7 @@ public final class RackBlock extends HorizontalDirectionalBlock implements Entit
         if (type != OCBlockEntityTypes.RACK.get()) return null;
         if (level.isClientSide()) return (world, pos, current, entity) -> {
             var rack = (RackEntity) entity;
+            rack.tickDrawers();
             for (int i = 0; i < RackEntity.BAYS; i++) if (rack.status(i) == 2) {
                 CaseSound.hum(rack.feedback(i));
                 break;
@@ -71,8 +72,10 @@ public final class RackBlock extends HorizontalDirectionalBlock implements Entit
     }
 
     public static int bay(BlockState state, BlockPos pos, Direction face, net.minecraft.world.phys.Vec3 location) {
+        if (face != state.getValue(FACING)) return -1;
+        double x = face.getAxis() == Direction.Axis.X ? location.z - pos.getZ() : location.x - pos.getX();
         double y = (location.y - pos.getY()) * 16;
-        return face == state.getValue(FACING) && y > 2 && y <= 14 ? (int) ((14 - y) / 3) : -1;
+        return x >= 1/16.0 && x < 15/16.0 && y > 2 && y <= 14 ? (int) ((14 - y) / 3) : -1;
     }
 
     @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos,

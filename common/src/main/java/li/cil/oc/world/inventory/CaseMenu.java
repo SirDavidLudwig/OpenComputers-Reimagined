@@ -84,6 +84,8 @@ public final class CaseMenu extends AbstractContainerMenu {
         addStandardInventorySlots(inventory, 8, 84);
     }
 
+    public boolean edits(ComputerCaseEntity target) { return computer == target; }
+
     private boolean editable() { return computer == null || computer.editable(); }
 
     public String error() { return error; }

@@ -28,6 +28,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.ChestLidController;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -51,6 +52,8 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     private final ComputerFeedback[] feedback = new ComputerFeedback[BAYS];
     private final int[] routes = new int[BAYS];
     private int lights;
+    private int open;
+    private final ChestLidController[] drawers = new ChestLidController[BAYS];
     private Relay relay;
     private byte[] pending;
 
@@ -145,8 +148,10 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     public DiskDriveEntity drive(int bay) { return mounts[bay] instanceof RackDrive drive ? drive : null; }
 
     public boolean open(int bay, ServerPlayer player) {
-        if (mounts[bay] instanceof ServerBlade blade) MenuRegistry.openExtendedMenu(player, blade);
-        else if (mounts[bay] instanceof RackDrive drive) MenuRegistry.openExtendedMenu(player, drive);
+        if (mounts[bay] instanceof ServerBlade blade) {
+            MenuRegistry.openExtendedMenu(player, blade);
+            blade.editors.add(player);
+        } else if (mounts[bay] instanceof RackDrive drive) MenuRegistry.openExtendedMenu(player, drive);
         else return false;
         return true;
     }
@@ -210,6 +215,7 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     }
 
     @Override void removePort() {
+        open = 0;
         for (var device : mounts) if (device != null) device.setRemoved();
         if (relay != null) {
             pending = relay.save();
@@ -238,10 +244,35 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
 
     public void scheduleTick() {
         if (relay != null) relay.tick();
+        int editing = 0;
         for (var device : mounts) {
-            if (device instanceof ServerBlade blade) blade.scheduleTick();
+            if (device instanceof ServerBlade blade) {
+                blade.scheduleTick();
+                if (blade.editing()) editing |= 1 << blade.bay;
+            }
             if (device instanceof RackDrive drive) drive.tick();
         }
+        if (open != editing) {
+            open = editing;
+            var state = getBlockState();
+            level.sendBlockUpdated(worldPosition, state, state, Block.UPDATE_CLIENTS);
+        }
+    }
+
+    public void tickDrawers() {
+        for (int i = 0; i < BAYS; i++) {
+            boolean extend = (open & (1 << i)) != 0;
+            if (drawers[i] == null) {
+                if (!extend || status(i) == 0) continue;
+                drawers[i] = new ChestLidController();
+            }
+            drawers[i].shouldBeOpen(extend);
+            drawers[i].tickLid();
+        }
+    }
+
+    public float openness(int bay, float partialTick) {
+        return drawers[bay] == null ? 0 : drawers[bay].getOpenness(partialTick);
     }
 
     void sync() {
@@ -272,12 +303,16 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     @Override public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
         var tag = new CompoundTag();
         tag.putInt("lights", lights);
+        // Editors are transient. New chunk watchers need the current target, world saves do not.
+        if (open != 0) tag.putInt("open", open);
         return tag;
     }
 
     @Override protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
         lights = input.getIntOr("lights", 0);
+        open = input.getIntOr("open", 0);
+        for (int i = 0; i < BAYS; i++) if (status(i) == 0) drawers[i] = null;
         for (int i = 0; i < BAYS; i++) if (feedback[i] != null) {
             feedback[i].fault = status(i) == 3;
             if (status(i) != 2 && (lights & (DRIVE << i)) == 0) feedback[i].clearDisk();

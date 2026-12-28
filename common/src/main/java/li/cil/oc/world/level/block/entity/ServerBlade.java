@@ -7,6 +7,7 @@ import li.cil.oc.world.level.block.entity.RackEntity.Bus;
 import li.cil.oc.world.item.HardwareItem;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -14,12 +15,24 @@ import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
+import java.util.HashSet;
+import java.util.Set;
+
 /** A case owned and ticked by its rack. Only the rack occupies the world position. */
 public final class ServerBlade extends ComputerCaseEntity {
     private final RackEntity rack;
     final ItemStack item;
     public final int bay;
     private boolean running;
+    final Set<ServerPlayer> editors = new HashSet<>();
+
+    boolean editing() {
+        if (editors.isEmpty()) return false;
+        editors.removeIf(player -> player.isRemoved() || !(player.containerMenu instanceof CaseMenu menu)
+                || !menu.edits(this) || !menu.stillValid(player));
+        return !editors.isEmpty();
+    }
+
     public static final int PATCHES = 3;
     private final Bus[] patches = {Bus.NONE, Bus.NONE, Bus.NONE};
 
@@ -68,6 +81,7 @@ public final class ServerBlade extends ComputerCaseEntity {
 
     // Never register this child as a second world block or remove the rack's grid entry.
     @Override void leave() {
+        editors.clear();
         if (grid != null) grid.ticking.remove(this);
         removePort();
         grid = null;

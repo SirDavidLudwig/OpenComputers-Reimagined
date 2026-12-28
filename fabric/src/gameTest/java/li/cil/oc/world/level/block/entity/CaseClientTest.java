@@ -76,6 +76,7 @@ public class CaseClientTest implements FabricClientGameTest {
                 });
                 if (colors.size() != 16) throw new AssertionError("Missing cable colors");
             });
+            checkRack(context, world);
             var sounds = new java.util.concurrent.ConcurrentHashMap<String, net.minecraft.client.resources.sounds.SoundInstance>();
             net.minecraft.client.sounds.SoundEventListener listener = (sound, event, range, relative) -> {
                 if (sound.getIdentifier().getNamespace().equals("opencomputers"))
@@ -124,6 +125,8 @@ public class CaseClientTest implements FabricClientGameTest {
             context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
             context.waitFor(mc -> mc.gui.screen() instanceof CaseScreen && mc.player.containerMenu instanceof CaseMenu board
                     && board.blade && board.tier == 3 && board.getSlot(17).isActive());
+            context.waitFor(mc -> mc.level.getBlockEntity(external) instanceof RackEntity rack
+                    && rack.openness(0,1) == 1 && rack.openness(1,1) == 0);
             context.takeScreenshot("server");
             clickPower(context, "gui.opencomputers.start");
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu board && !board.error().isEmpty());
@@ -131,6 +134,8 @@ public class CaseClientTest implements FabricClientGameTest {
             if (!sounds.containsKey("tone_640")) throw new AssertionError("Missing server failure sound");
             context.getInput().pressKey(InputConstants.KEY_ESCAPE);
             context.waitFor(mc -> mc.gui.screen() == null);
+            context.waitFor(mc -> mc.level.getBlockEntity(external) instanceof RackEntity rack
+                    && rack.openness(0,1) == 0);
             world.getServer().runOnServer(server -> {
                 var level = connection.getServerLevel();
                 var player = connection.getServerPlayer();
@@ -510,6 +515,57 @@ public class CaseClientTest implements FabricClientGameTest {
         context.getInput().lookAt(pos);
         context.waitTicks(5);
         checkDisplay(screenshot(context, "world-display-" + pitch.getName()));
+    }
+
+    private static void checkRack(ClientGameTestContext context, TestSingleplayerContext world) {
+        var pos = context.computeOnClient(mc -> mc.player.blockPosition().south(2).above());
+        world.getServer().runOnServer(server -> {
+            var level = world.getConnection().getServerLevel();
+            var state = OCBlocks.RACK.get().defaultBlockState();
+            // A fixed light in front keeps the texture check independent of daylight tint.
+            level.setBlockAndUpdate(pos.north(), net.minecraft.world.level.block.Blocks.LIGHT.defaultBlockState());
+            level.setBlockAndUpdate(pos.west(), state);
+            level.setBlockAndUpdate(pos, state);
+            var rack = (RackEntity) level.getBlockEntity(pos);
+            rack.inventory().setItem(0, part("server_1"));
+            rack.inventory().setItem(2, part("server_3"));
+        });
+        context.getInput().lookAt(pos);
+        context.waitFor(mc -> mc.level.getBlockEntity(pos) instanceof RackEntity rack && rack.status(2) == 1);
+        context.waitTicks(10);
+        var image = screenshot(context, "rack-bays");
+        // The unpowered server texture has muted green indicators. Check the plate itself, independently of the full-bright overlays.
+        int green = 0;
+        for (int y = image.getHeight() / 3; y < 2 * image.getHeight() / 3; y++) {
+            for (int x = image.getWidth() / 2 - 80; x < image.getWidth() / 2 + 80; x++) {
+                int rgb = image.getRGB(x,y);
+                int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+                if (g > 40 && g < 105 && g > r + 8 && g > b + 8 && Math.abs(r - b) < 10) green++;
+            }
+        }
+        if (green < 40) throw new AssertionError("Dark server plates, visible green pixels: " + green);
+
+        // Simulate the update an observer receives, without a menu covering the rack.
+        world.getServer().runOnServer(server -> {
+            var connection = world.getConnection();
+            var rack = (RackEntity) connection.getServerLevel().getBlockEntity(pos);
+            var packet = net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket.create(rack, (block, registries) -> {
+                var tag = rack.getUpdateTag(registries);
+                tag.putInt("open", 4);
+                return tag;
+            });
+            connection.getServerPlayer().connection.send(packet);
+        });
+        context.waitFor(mc -> mc.level.getBlockEntity(pos) instanceof RackEntity rack
+                && rack.openness(2,0) < rack.openness(2,1) && rack.openness(0,1) == 0);
+        context.waitFor(mc -> mc.level.getBlockEntity(pos) instanceof RackEntity rack && rack.openness(2,0) == 1);
+        context.takeScreenshot("rack-extended");
+        world.getServer().runOnServer(server -> {
+            var level = world.getConnection().getServerLevel();
+            level.removeBlock(pos, false);
+            level.removeBlock(pos.west(), false);
+            level.removeBlock(pos.north(), false);
+        });
     }
 
     private static int greenRun(BufferedImage image) {

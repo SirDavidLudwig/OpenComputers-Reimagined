@@ -67,4 +67,25 @@ class HardwareResourcesTest {
             }
         }
     }
+
+    @Test void rackFrameLeavesFourOpenBaysAndHasABackWall() throws Exception {
+        try (var in = getClass().getResourceAsStream("/assets/opencomputers/models/block/rack.json")) {
+            var model = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
+            assertTrue(model.has("elements"), "Solid cube covers the bays");
+            for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
+                int depth = 16;
+                for (var element : model.getAsJsonArray("elements")) {
+                    var part = element.getAsJsonObject();
+                    if (!part.getAsJsonObject("faces").has("north")) continue;
+                    var from = part.getAsJsonArray("from");
+                    var to = part.getAsJsonArray("to");
+                    if (x >= from.get(0).getAsInt() && x < to.get(0).getAsInt()
+                            && y >= from.get(1).getAsInt() && y < to.get(1).getAsInt())
+                        depth = Math.min(depth, from.get(2).getAsInt());
+                }
+                boolean rim = x == 0 || x == 15 || y < 2 || y >= 14;
+                assertEquals(rim ? 0 : 15, depth, "Rack depth at " + x + "," + y);
+            }
+        }
+    }
 }
