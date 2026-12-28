@@ -15,6 +15,10 @@ class OCConfigTest {
     void missingSettingsGetTheOriginalThreadCount() {
         var config = CommentedConfig.inMemory();
         OCConfig.SPEC.correct(config);
+        assertEquals(Boolean.FALSE, config.get("hardDrives.durabilityEnabled"));
+        assertEquals(10000, config.getInt("hardDrives.durability"));
+        assertEquals(0.001, config.<Double>get("hardDrives.readWearChance"));
+        assertEquals(0.002, config.<Double>get("hardDrives.writeWearChance"));
         assertEquals(4, config.getInt("computer.threads"));
         assertEquals(Boolean.TRUE, config.get("computer.unlimitedPower"));
         assertEquals(0, config.getInt("computer.energyPerTick"));

@@ -49,10 +49,6 @@ public final class HardwareItem extends Item {
     @Override public void appendHoverText(ItemStack stack, TooltipContext context, TooltipDisplay display,
                                           Consumer<Component> lines, TooltipFlag flag) {
         super.appendHoverText(stack, context, display, lines, flag);
-        if (type == Type.LINKED) {
-            lines.accept(Component.translatable("tooltip.opencomputers.channel",
-                    channel(stack).toString().substring(0, 8)).withStyle(ChatFormatting.GRAY));
-        }
         if (type == Type.CPU) {
             lines.accept(Component.translatableWithFallback("tooltip.opencomputers.cpu.architecture", "Architecture: %s",
                     Component.literal("Lua 5.3").withStyle(ChatFormatting.WHITE)).withStyle(ChatFormatting.GRAY));
@@ -61,15 +57,19 @@ public final class HardwareItem extends Item {
         }
         var data = stack.get(DataComponents.CUSTOM_DATA);
         if (data == null) return;
-        var address = data.copyTag().getStringOr("oc_id", "");
-        if (address.length() != 36) return;
-        try {
-            if (UUID.fromString(address).toString().equalsIgnoreCase(address))
-                lines.accept(Component.literal(address.substring(0, 13) + "...").withStyle(ChatFormatting.DARK_GRAY));
-        } catch (IllegalArgumentException invalid) {
-            // Malformed item data has no usable component address.
-        }
+        var tag = data.copyTag();
+        var address = tag.getStringOr("oc_id", "");
+        if (ADDRESS.matcher(address).matches())
+            lines.accept(Component.literal(abbreviate(address)).withStyle(ChatFormatting.DARK_GRAY));
+        if (type == Type.LINKED) tag.read("oc_channel", net.minecraft.core.UUIDUtil.CODEC).ifPresent(id ->
+                lines.accept(Component.translatable("tooltip.opencomputers.channel", abbreviate(id.toString()))
+                        .withStyle(ChatFormatting.GRAY)));
     }
+
+    private static final java.util.regex.Pattern ADDRESS = java.util.regex.Pattern.compile(
+            "(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+
+    private static String abbreviate(String address) { return address.substring(0, 13) + "..."; }
 
     public static UUID channel(ItemStack stack) {
         var data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY);

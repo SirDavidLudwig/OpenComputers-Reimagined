@@ -2,6 +2,7 @@ package li.cil.oc.standalone;
 
 import li.cil.oc.core.device.DeviceImage;
 import li.cil.oc.core.device.DiskFile;
+import li.cil.oc.core.device.DriveHealth;
 import li.cil.oc.core.device.RaidArray;
 import li.cil.oc.core.device.RaidController;
 
@@ -17,7 +18,10 @@ final class RaidRack {
     private final Map<Integer,UUID> slots = new TreeMap<>();
     final RaidController controller;
 
-    RaidRack(Path folder, RaidController controller) {
+    private final DriveHealth.Settings wear;
+
+    RaidRack(Path folder, RaidController controller, DriveHealth.Settings wear) {
+        this.wear = wear;
         this.folder = folder;
         this.controller = controller;
     }
@@ -39,6 +43,7 @@ final class RaidRack {
                 || slots.containsValue(id)) throw new IllegalArgumentException("Invalid disk or bay");
         var disk = new DiskFile(folder, id, 1048576 << (tier - 1), fresh);
         try {
+            disk.health().configure(wear);
             controller.insert(bay, disk);
         } catch (IOException | RuntimeException failure) {
             disk.close();

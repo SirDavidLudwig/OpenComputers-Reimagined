@@ -2,6 +2,7 @@ package li.cil.oc.standalone;
 
 import li.cil.oc.core.device.DiskDrive;
 import li.cil.oc.core.device.DiskStore;
+import li.cil.oc.core.device.DriveHealth;
 
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Callback;
@@ -95,6 +96,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     static final int MAX_SCREENS = 8;
     private static final CallContext HOST = (name, args) -> false;
 
+    private final DriveHealth.Settings wear;
     private final Path file;
     final boolean openOS;
     final UUID diskAddress;
@@ -158,6 +160,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         links = primary == null ? new TunnelNetwork() : primary.links;
         air = primary == null ? new WirelessNetwork() : primary.air;
         this.file = file;
+        wear = readWearSettings(file.resolveSibling("hard-drives.properties"));
         this.openOS = openOS;
         this.lock = lock;
         var radioSettings = new HashMap<String, Modem.Settings>();
@@ -591,10 +594,24 @@ final class Computer implements RuntimeHost, AutoCloseable {
         return part("gpu", GraphicsCard.TYPE, new GraphicsCard(tier(Math.max(1, level))));
     }
 
+    private static DriveHealth.Settings readWearSettings(Path path) throws IOException {
+        var defaults = DriveHealth.Settings.DEFAULT;
+        if (Files.notExists(path)) return defaults;
+        var settings = new java.util.Properties();
+        try (var reader = Files.newBufferedReader(path)) { settings.load(reader); }
+        String enabled = settings.getProperty("durabilityEnabled", "false");
+        if (!enabled.equals("true") && !enabled.equals("false"))
+            throw new IllegalArgumentException("Expected durabilityEnabled=true or false");
+        return new DriveHealth.Settings(Boolean.parseBoolean(enabled),
+                Integer.parseInt(settings.getProperty("durability", Integer.toString(defaults.durability()))),
+                Double.parseDouble(settings.getProperty("readWearChance", Double.toString(defaults.readChance()))),
+                Double.parseDouble(settings.getProperty("writeWearChance", Double.toString(defaults.writeChance()))));
+    }
+
     private void openDrive(int number, Integer checksum, int head) throws IOException {
         String suffix = number == 1 ? "" : "-" + number;
         drives.put(number, HardDisk.open(file.getParent(), number, checksum, head, runtime.network(),
-                machine.node(), address("drive" + suffix), address("storage" + suffix)));
+                machine.node(), address("drive" + suffix), address("storage" + suffix), wear));
     }
 
     private ComputerCase inventory(Hardware parts) {
@@ -828,7 +845,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     }
 
     private void connectRaid() {
-        raid = new RaidRack(file.getParent(), new RaidController(runtime.network(), address("raid")));
+        raid = new RaidRack(file.getParent(), new RaidController(runtime.network(), address("raid")), wear);
         machine.node().connect(raid.controller.port());
     }
 
@@ -1015,7 +1032,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         if (openOS) for (int n : hardware.disks()) {
             var disk = drives.get(n);
             disk.drive().flush();
-            out.writeInt(DiskStore.checksum(disk.medium()));
+            out.writeInt(disk.store().checkpointChecksum(disk.medium()));
             if (live) out.writeInt(disk.drive().headPosition());
             media.add(disk.store());
         }

@@ -98,6 +98,7 @@ public final class RaidEntity extends WiredEntity implements ExtendedMenuDataPro
                 int capacity = 1048576 << (((HardwareItem) stack.getItem()).model - 1);
                 var file = new DiskFile(CaseMedia.folder(level), diskId, capacity, fresh);
                 try {
+                    file.health().configure(OCConfig.driveHealth());
                     controller.insert(i + 1, file);
                 } catch (IOException | RuntimeException failure) {
                     file.close();

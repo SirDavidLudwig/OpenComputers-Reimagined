@@ -168,6 +168,11 @@ public class ComputerCaseGameTest {
         var player = near(test);
         var context = net.minecraft.world.item.Item.TooltipContext.of(test.getLevel());
         var flag = net.minecraft.world.item.TooltipFlag.NORMAL;
+        var link = item("linked_card");
+        net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA,link,tag ->
+                tag.store("oc_channel",net.minecraft.core.UUIDUtil.CODEC,UUID.fromString("abcdef12-3456-4789-9999-123456789abc")));
+        test.assertTrue(link.getTooltipLines(context,player,flag).stream().anyMatch(line ->
+                line.getString().contains("abcdef12-3456...")), "Linked card channel prefix");
         for (var name : java.util.List.of("hard_drive_1", "graphics_card_2", "linked_card", "network_card",
                 "eeprom", "floppy_disk", "openos_disk", "redstone_card")) {
             var stack = item(name);
@@ -2293,6 +2298,51 @@ public class ComputerCaseGameTest {
         dest.toggle();
         await(test, dest, "OpenOS", 500);
         dest.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void hardDriveWearFollowsTheItemFromCaseToRaid(GameTestHelper test) throws Exception {
+        var previous = OCConfig.driveHealth();
+        try {
+            OCConfig.DURABILITY_ENABLED.set(true);
+            OCConfig.DURABILITY.set(2);
+            OCConfig.READ_WEAR_CHANCE.set(0.0);
+            OCConfig.WRITE_WEAR_CHANCE.set(1.0);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+            var player = near(test);
+            var pc = place(test, POS, "computer_case_3");
+            var parts = menu(pc, player);
+            equip(parts);
+            var display = terminal(test, POS.above(), player, 2);
+            keyboard(test, POS.above(2));
+            pc.toggle();
+            await(test, pc, "OpenOS", 600);
+            command(display,player,"lua");
+            for (int i = 0; i < 80; i++) step(pc);
+            command(display,player,"d=component.drive; d.writeByte(1, 17)");
+            for (int i = 0; i < 80; i++) step(pc);
+            command(display,player,"=d.getSmart().durability");
+            for (int i = 0; i < 80; i++) step(pc);
+            test.assertTrue(text(pc).endsWith("1\nlua>"), "Wrong SMART counter " + text(pc));
+            pc.toggle();
+            var disk = parts.getSlot(6).remove(1);
+            test.setBlock(POS.east(), OCBlocks.RAID.get());
+            var raid = test.getBlockEntity(POS.east(), RaidEntity.class);
+            raid.inventory().setItem(0, disk);
+            test.assertTrue(raid.controller().disks().getFirst().get("health").equals(50.0), "Disk lost health");
+            raid.inventory().setItem(0,item("hard_drive_1"));
+            raid.inventory().setItem(1,item("hard_drive_1"));
+            raid.controller().create("1", java.util.List.of(1,2));
+            raid.controller().write(0,java.nio.ByteBuffer.wrap(new byte[512]));
+            test.assertTrue(raid.controller().disks().getFirst().get("health").equals(50.0), "RAID ignored wear settings");
+        } finally {
+            OCConfig.DURABILITY_ENABLED.set(previous.enabled());
+            OCConfig.DURABILITY.set(previous.durability());
+            OCConfig.READ_WEAR_CHANCE.set(previous.readChance());
+            OCConfig.WRITE_WEAR_CHANCE.set(previous.writeChance());
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+        }
         test.succeed();
     }
 }

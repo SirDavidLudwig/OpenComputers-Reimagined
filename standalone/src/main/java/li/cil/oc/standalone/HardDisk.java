@@ -5,6 +5,7 @@ import li.cil.oc.core.device.DiskStore;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.device.BlockDevice;
 import li.cil.oc.core.device.Drive;
+import li.cil.oc.core.device.DriveHealth;
 import li.cil.oc.core.device.DrivePerformance;
 import li.cil.oc.core.device.VolumeManager;
 import li.cil.oc.core.network.ComponentNetwork;
@@ -20,7 +21,7 @@ import static li.cil.oc.core.network.Visibility.*;
 record HardDisk(DiskStore store, ByteBuffer medium, Drive drive, Node raw, Node storage,
                 VolumeManager volumes) implements AutoCloseable {
     static HardDisk open(Path folder, int tier, Integer checksum, int head, ComponentNetwork network,
-                         Node computer, UUID address, UUID controller) throws IOException {
+                         Node computer, UUID address, UUID controller, DriveHealth.Settings wear) throws IOException {
         var profile = switch (tier) {
             case 1 -> DrivePerformance.HDD_ONE;
             case 2 -> DrivePerformance.HDD_TWO;
@@ -32,7 +33,8 @@ record HardDisk(DiskStore store, ByteBuffer medium, Drive drive, Node raw, Node 
         Node raw = null, storage = null;
         try {
             var medium = store.load(checksum);
-            var drive = new Drive(BlockDevice.wrap(medium), profile);
+            store.health().configure(wear);
+            var drive = new Drive(BlockDevice.wrap(medium), profile, store.health());
             drive.restoreHeadPosition(head);
             raw = network.addNode(address, NETWORK);
             raw.attach(new Component<>(Drive.TYPE, drive), NEIGHBORS);

@@ -223,7 +223,8 @@ final class CaseComputer implements AutoCloseable {
                     case 2 -> DrivePerformance.HDD_TWO;
                     default -> DrivePerformance.HDD_THREE;
                 };
-                var drive = new Drive(BlockDevice.wrap(media.bytes), speed);
+                media.health().configure(OCConfig.driveHealth());
+                var drive = new Drive(BlockDevice.wrap(media.bytes), speed, media.health());
                 disks.put(socket, new Disk(media, drive::flush));
                 node.attach(new Component<>(Drive.TYPE, drive), NEIGHBORS);
                 var manager = new VolumeManager(runtime.network(), machine.node(), id);
@@ -263,7 +264,7 @@ final class CaseComputer implements AutoCloseable {
             out.writeLong(uptime);
             out.writeInt(devices.size());
             for (var id : devices) out.writeUTF(id.toString());
-            for (var disk : disks.values()) out.writeInt(DiskStore.checksum(disk.media.bytes));
+            for (var disk : disks.values()) out.writeInt(disk.media.checksum());
             for (var volume : volumes.values()) volume.writeMounts(out);
             writeBytes(out, temporary.snapshot());
             writeBytes(out, machine.snapshot());
@@ -364,7 +365,7 @@ final class CaseComputer implements AutoCloseable {
         for (var id : devices)
             if (!id.toString().equals(in.readUTF())) throw new IOException("Case hardware changed");
         for (var disk : disks.values())
-            if (in.readInt() != DiskStore.checksum(disk.media.bytes)) throw new IOException("Disk changed since save");
+            if (in.readInt() != disk.media.checksum()) throw new IOException("Disk changed since save");
         for (var volume : volumes.values()) volume.readMounts(in);
         temporary = MemoryFileSystem.restore(TMP_SIZE, DeviceImage.read(in, in.readInt(), 2 * 1024 * 1024));
         machine.restore(DeviceImage.read(in, in.readInt(), image.length));

@@ -1,6 +1,7 @@
 package li.cil.oc.config;
 
 import li.cil.oc.core.ComputerConfig;
+import li.cil.oc.core.device.DriveHealth;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 public final class OCConfig {
@@ -10,6 +11,10 @@ public final class OCConfig {
     public static final ModConfigSpec.BooleanValue UNLIMITED_POWER;
     public static final ModConfigSpec.IntValue ENERGY_PER_TICK;
     private static final ModConfigSpec.IntValue MAX_SIGNAL_QUEUE_SIZE;
+
+    public static final ModConfigSpec.BooleanValue DURABILITY_ENABLED;
+    public static final ModConfigSpec.IntValue DURABILITY;
+    public static final ModConfigSpec.DoubleValue READ_WEAR_CHANCE, WRITE_WEAR_CHANCE;
 
     static {
         var builder = new ModConfigSpec.Builder();
@@ -29,10 +34,26 @@ public final class OCConfig {
         ENERGY_PER_TICK = builder.comment("Energy supplied per loaded tick to each finite case (500 unit capacity).")
                 .gameRestart().defineInRange("energyPerTick", 0, 0, 500);
         builder.pop();
+        var wear = DriveHealth.Settings.DEFAULT;
+        builder.push("hardDrives");
+        DURABILITY_ENABLED = builder.comment("Track HDD reads and writes and allow permanent failure at zero durability.")
+                .gameRestart().define("durabilityEnabled", wear.enabled());
+        DURABILITY = builder.comment("Initial durability for drives without existing wear history.")
+                .gameRestart().defineInRange("durability", wear.durability(), 1, Integer.MAX_VALUE);
+        READ_WEAR_CHANCE = builder.comment("Probability of losing one point on a read.")
+                .gameRestart().defineInRange("readWearChance", wear.readChance(), 0.0, 1.0);
+        WRITE_WEAR_CHANCE = builder.comment("Probability of losing one point on a write.")
+                .gameRestart().defineInRange("writeWearChance", wear.writeChance(), 0.0, 1.0);
+        builder.pop();
         SPEC = builder.build();
     }
 
     private OCConfig() {}
+
+    public static DriveHealth.Settings driveHealth() {
+        return new DriveHealth.Settings(DURABILITY_ENABLED.get(), DURABILITY.getAsInt(),
+                READ_WEAR_CHANCE.get(), WRITE_WEAR_CHANCE.get());
+    }
 
     public static ComputerConfig computerConfig() {
         return new ComputerConfig(COMPUTER_THREADS.getAsInt(), MAX_SIGNAL_QUEUE_SIZE.getAsInt());

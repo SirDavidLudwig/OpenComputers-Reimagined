@@ -54,6 +54,26 @@ Only ticking chunks run computers. Unloading a cable breaks that path. Unloading
 
 Hard drives and writable floppies use sparse `.ocdisk` files in `<world>/opencomputers/disks/`. Each disk has a neighboring `.lock` file that stays there after shutdown. On first use the server moves older disks from `opencomputers/` into `disks/`. If both locations contain the same ID, startup stops without overwriting either copy. Back up the entire `opencomputers/` directory with the world. Disk items carry the media ID, so copying an item refers to the same disk. A writable disk can be mounted in only one case or external drive at a time. A missing or damaged disk prevents startup. The BIOS, its boot preference and any firmware changes travel on the EEPROM item. The installer is read-only and has a separate recipe that uses a disk platter to avoid consuming a writable floppy.
 
+### Hard drive health
+
+An OC hardware item with a saved component address shows the first 13 UUID characters followed by `...` in dark gray. Linked cards also show their paired channel separately. You can use the address prefix to identify the same disk after moving it.
+
+HDD wear is opt-in. Set [durabilityEnabled](#configuration) to true and restart. Each successful nonempty raw or managed file read or write has an independent chance to spend one durability point. The default chances are 0.1% for reads and 0.2% for writes. With 10,000 points this averages ten million reads or five million writes. These are gameplay settings. RAID members count their own sector transfers, including parity, scrubs and rebuilds. Floppies, filesystem bookkeeping, saves and health queries do not wear disks.
+
+In the OpenOS Lua shell, inspect a physical drive or a RAID bay with these expressions.
+
+```lua
+=component.drive.getHealth()
+=component.drive.getSmart()
+=component.raid.getSmart(1)
+```
+
+`getHealth()` returns a percentage. The SMART table contains `enabled`, `reads`, `writes`, `durability`, `maxDurability`, `health` and `failed`. For multiple drives use `component.proxy(component.get("ADDRESS_PREFIX", "drive"))` in place of `component.drive`. Use the controller to query member disks of a logical RAID drive.
+
+The last successful transfer completes. At zero, further data access fails, including through open files. Diagnostics remain available. Replace failed RAID members and rebuild while sufficient redundancy remains. Disabling wear freezes the counters and durability. It cannot restore a failed disk. Changes to starting durability apply to disks without tracked accesses.
+
+Tracked images store the counters and durability in a 36-byte header inside the same `.ocdisk`. This can add 36 bytes beyond the guest capacity for a full disk. Back up your saves before enabling wear. Older builds cannot open tracked disks.
+
 ### RAID controller
 
 Connect a **RAID Controller** to a case or cable on any face except the front. Right-click it to load up to six HDDs. The slots run from 1 to 6, left to right. In the standalone OpenOS console, expand **Hardware → RAID controller**, connect it and select a disk for each bay. Ejected disks stay in the selector.
@@ -218,7 +238,7 @@ At `lua>`, try `6*7`. Press **Ctrl+D** or enter `exit` or `exit()` to return to 
 
 The installer contains [OpenOS](core/lua/src/main/openos) from the supplied OpenComputers 1.16.5 distribution ([license](core/lua/src/main/resources/li/cil/oc/core/lua/LICENSE-OpenComputers)). It includes the original shell, programs, libraries and manuals.
 
-The standalone host keeps machine state in `standalone/run/openos/computer.bin`, drives A, B and C in `drive.ocdisk`, `drive-2.ocdisk` and `drive-3.ocdisk` and two writable 512 KiB floppies in `floppy.ocdisk` (internal) and `external.ocdisk` (external). It creates each floppy on first insertion. Eject the floppy before moving its file between stopped hosts. All writable media are memory-mapped. Drive A reports 1 MiB to the guest. Its host file starts at 268 bytes and grows by 512 bytes per nonzero sector, even for writes at the end of the drive. The file never exceeds 1 MiB. Clearing sectors to zero reclaims their space at the next save. The host filesystem may round these sizes up to its allocation unit. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. OpenOS and the basic console reject each other's saves.
+The standalone host keeps machine state in `standalone/run/openos/computer.bin`, drives A, B and C in `drive.ocdisk`, `drive-2.ocdisk` and `drive-3.ocdisk` and two writable 512 KiB floppies in `floppy.ocdisk` (internal) and `external.ocdisk` (external). It creates each floppy on first insertion. Eject the floppy before moving its file between stopped hosts. All writable media are memory-mapped. Drive A reports 1 MiB to the guest. Its host file starts at 268 bytes and grows by 512 bytes per nonzero sector, even for writes at the end of the drive. With wear disabled on a new disk the file never exceeds 1 MiB. Clearing sectors to zero reclaims their space at the next save. The host filesystem may round these sizes up to its allocation unit. The 256 KiB drive at `/tmp` survives a live resume and resets on a fresh boot. OpenOS and the basic console reject each other's saves.
 
 OpenOS runs on the installed virtual devices. The standalone host has no Minecraft redstone world, internet card or user management. The clock uses UTC, modification times are unknown, and each code point occupies one cell. The standalone machine boots with a tier-two CPU, 1 MiB of guest RAM and a tier-one HDD. See [machine limits](#machine-limits) for accounting and timing. Only run trusted programs.
 
@@ -653,7 +673,15 @@ threads = 4
 maxSignalQueueSize = 256
 unlimitedPower = true
 energyPerTick = 0
+
+[hardDrives]
+durabilityEnabled = false
+durability = 10000
+readWearChance = 0.001
+writeWearChance = 0.002
 ```
+
+For [HDD wear](#hard-drive-health), choose a positive initial durability and probabilities between 0 and 1 inclusive. To enable it in the standalone web host, create `hard-drives.properties` beside that computer’s `computer.bin` with `durabilityEnabled=true`. You can also set the other three keys there, one per line, without the section header. Restart the host to apply changes.
 
 To meter Minecraft cases, set `unlimitedPower = false` and choose `energyPerTick` from 0 to 500. Try 2 for normal use. The 500-unit reserve starts empty and charges every loaded tick, including while off. Starting needs 5 units. A supply of 0 leaves an empty case unable to start. Creative cases always have unlimited power.
 
