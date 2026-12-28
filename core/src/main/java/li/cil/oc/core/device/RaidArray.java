@@ -119,6 +119,10 @@ public final class RaidArray implements BlockDevice {
 
     /** Only the newest coherent generation is authoritative. A stale member must be rebuilt. */
     public static RaidArray assemble(List<Disk> disks) {
+        return assemble(disks, null);
+    }
+
+    static RaidArray assemble(List<Disk> disks, RaidArray previous) {
         Header newest = null;
         var headers = new HashMap<UUID, Header>();
         for (var disk : disks) {
@@ -129,6 +133,9 @@ public final class RaidArray implements BlockDevice {
             if (newest == null || h.generation > newest.generation) newest = h;
         }
         if (newest == null) return null;
+        // Removing the last up-to-date member must not promote an old mirror.
+        if (previous != null && previous.id.equals(newest.array) && previous.generation > newest.generation)
+            return previous.offline(previous.generation);
         var array = new RaidArray(newest);
         for (var disk : disks) {
             var h = headers.get(disk.id);
@@ -166,6 +173,11 @@ public final class RaidArray implements BlockDevice {
         dirty = false;
     }
 
+    RaidArray offline(long minimumGeneration) {
+        return new RaidArray(new Header(id, level, members, minimumGeneration, null, -1, 0, 0));
+    }
+
+    long generation() { return generation; }
     public UUID id() { return id; }
     public String level() { return level; }
     public int cursor() { return cursor; }

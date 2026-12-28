@@ -25,6 +25,40 @@ class RaidControllerTest {
         return pc.components().entrySet().stream().filter(e -> name.equals(e.getValue())).findFirst().orElseThrow().getKey();
     }
 
+    @Test void insertingNewerMirrorInvalidatesObsoleteMounts() throws Exception {
+        byte[] saved;
+        var old = UUID.randomUUID();
+        var current = UUID.randomUUID();
+        try (var raid = connect()) {
+            raid.insert(1, new DiskFile(folder, old, 65536, true));
+            raid.insert(2, new DiskFile(folder, current, 65536, true));
+            raid.create("1", List.of(1,2));
+            pc.invoke(find("storage"), "format", 1, 127, "old");
+            raid.eject(1);
+            pc.invoke(find("storage"), "unmount", 1);
+            pc.invoke(find("storage"), "format", 1, 127, "new", true);
+        }
+        try (var raid = connect()) {
+            raid.insert(1, new DiskFile(folder, old, 65536, false));
+            pc.invoke(find("storage"), "mount", 1, 127);
+            var oldVolume = find("filesystem");
+            raid.insert(2, new DiskFile(folder, current, 65536, false));
+            assertFalse(pc.canReach(oldVolume));
+            pc.invoke(find("storage"), "mount", 1, 127);
+            assertEquals("new", pc.invoke(find("filesystem"), "getLabel")[0]);
+            raid.eject(2);
+            assertFalse(pc.components().containsValue("drive"), "stale mirror was promoted");
+            saved = raid.snapshot();
+        }
+        try (var raid = connect()) {
+            raid.insert(1, new DiskFile(folder, old, 65536, false));
+            raid.restore(saved);
+            assertEquals("offline",raid.status());
+            raid.insert(2, new DiskFile(folder, current, 65536, false));
+            assertEquals("degraded",raid.status());
+        }
+    }
+
     @Test void filesystemStaysLiveDuringHotSwapAndRestoresAcrossMove() throws Exception {
         UUID[] ids = new UUID[4];
         Arrays.setAll(ids, i -> UUID.randomUUID());

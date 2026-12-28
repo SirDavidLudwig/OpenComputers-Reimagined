@@ -37,6 +37,21 @@ class RaidSaveTest {
         }
     }
 
+    @Test void damagedJournalIsIsolatedToParticipatingDrives() throws Exception {
+        var first = UUID.randomUUID();
+        try (var a = new DiskFile(folder, first, SIZE, true)) {
+            a.bytes.put(512, (byte) 7);
+            DiskFile.prepare(List.of(a));
+        }
+        try (var journals = Files.newDirectoryStream(folder.resolve("disks"), "*.raid-commit")) {
+            Files.write(journals.iterator().next(), new byte[]{0});
+        }
+        assertThrows(IOException.class, () -> new DiskFile(folder, first, SIZE, false));
+        try (var other = new DiskFile(folder, UUID.randomUUID(), SIZE, true)) {
+            assertEquals(0, other.bytes.get(512));
+        }
+    }
+
     @Test void failedStagingCannotPublishAnyDisk() throws Exception {
         var first = UUID.randomUUID();
         var second = UUID.randomUUID();

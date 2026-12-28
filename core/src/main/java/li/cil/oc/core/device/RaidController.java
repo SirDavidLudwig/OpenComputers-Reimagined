@@ -84,7 +84,6 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
     public int errors() { return array == null ? 0 : array.errors(); }
     public double progress() { return array == null || array.target() == -1 ? 0 : (double) array.cursor() / array.rows(); }
     public long accesses() { return priorAccesses + (array == null ? 0 : array.accesses()); }
-    public boolean owns(UUID id) { return volumes != null && volumes.owns(id); }
 
     public List<Map<String,Object>> disks() {
         var result = new ArrayList<Map<String,Object>>();
@@ -110,7 +109,7 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
         save();
         var set = new ArrayList<>(files.values());
         set.add(file);
-        var next = RaidArray.assemble(set.stream().map(RaidController::disk).toList());
+        var next = RaidArray.assemble(set.stream().map(RaidController::disk).toList(), array);
         if (array != null && array.online() && next != null && !next.online())
             throw new IllegalArgumentException("conflicting disk generation");
         checkAddresses(next);
@@ -122,7 +121,7 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
         var file = files.get(slot);
         if (file == null) return;
         save();
-        var next = RaidArray.assemble(files.values().stream().filter(d -> d != file).map(RaidController::disk).toList());
+        var next = RaidArray.assemble(files.values().stream().filter(d -> d != file).map(RaidController::disk).toList(), array);
         files.remove(slot);
         attach(next);
         file.close();
@@ -174,7 +173,8 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
 
     private void attach(RaidArray next) {
         priorAccesses = accesses();
-        if (drive != null && (next == null || !next.online() || !raw.address().equals(next.id()))) disconnect();
+        if (drive != null && (next == null || !next.online() || !raw.address().equals(next.id())
+                || array.generation() != next.generation())) disconnect();
         array = next;
         if (drive != null || next == null || !next.online()) return;
         drive = new Drive(this, speed());
@@ -254,6 +254,8 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
         save();
         return DeviceImage.encode(0x52414901, out -> {
             power.write(out);
+            out.writeUTF(array == null ? "" : array.id().toString());
+            out.writeLong(array == null ? 0 : array.generation());
             out.writeBoolean(drive != null);
             if (drive != null) {
                 out.writeUTF(address());
@@ -267,6 +269,10 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
         var in = DeviceImage.open(0x52414901,image);
         var saved = EnergyBuffer.read(in);
         power.configure(saved.capacity(),saved.stored(),saved.unlimited());
+        String expected = in.readUTF();
+        long generation = in.readLong();
+        if (array != null && expected.equals(array.id().toString()) && generation > array.generation())
+            attach(array.offline(generation));
         if (!in.readBoolean() || drive == null || !in.readUTF().equals(address())) return;
         drive.restoreHeadPosition(in.readInt());
         volumes.readMounts(in);

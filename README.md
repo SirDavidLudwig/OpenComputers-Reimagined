@@ -54,6 +54,30 @@ Only ticking chunks run computers. Unloading a cable breaks that path. Unloading
 
 Hard drives and writable floppies use sparse `.ocdisk` files in `<world>/opencomputers/disks/`. Each disk has a neighboring `.lock` file that stays there after shutdown. On first use the server moves older disks from `opencomputers/` into `disks/`. If both locations contain the same ID, startup stops without overwriting either copy. Back up the entire `opencomputers/` directory with the world. Disk items carry the media ID, so copying an item refers to the same disk. A writable disk can be mounted in only one case or external drive at a time. A missing or damaged disk prevents startup. The BIOS, its boot preference and any firmware changes travel on the EEPROM item. The installer is read-only and has a separate recipe that uses a disk platter to avoid consuming a writable floppy.
 
+### RAID controller
+
+Connect a **RAID Controller** to a case or cable on any face except the front. Right-click it to load up to six HDDs. The slots run from 1 to 6, left to right. In the standalone OpenOS console, expand **Hardware → RAID controller**, connect it and select a disk for each bay. Ejected disks stay in the selector.
+
+Choose a layout and press **Create**, or use `raid create 6 1 2 3 4` to use only bays 1 through 4. Creation checks every selected disk for existing data. It requires blank media. Each disk reserves its first 512-byte sector for membership and recovery information. In the table, N is the member count and S is the smallest remaining member capacity.
+
+| Layout | Members | Usable bytes | Missing members tolerated |
+| --- | --- | --- | --- |
+| JBOD | 2–6 | Sum of remaining capacities | None |
+| RAID 0 | 2–6 | N × S | None |
+| RAID 1 | 2–6 | S | All but one |
+| RAID 5 | 3–6 | (N − 1) × S | Any one |
+| RAID 6 | 4–6 | (N − 2) × S | Any two |
+| RAID 10 | 4 or 6 | N × S / 2 | One per mirror pair |
+
+RAID 10 pairs consecutive members in creation order. Moving disks between bays preserves that order. Each member keeps its own `<world>/opencomputers/disks/<uuid>.ocdisk` or standalone `disks/<uuid>.ocdisk`. There is no separate data image for the array. Keep any pending files and `.raid-commit` records with the images during recovery. Avoid writing to individual members in ordinary drives, or operating two separated halves of a mirror. Keep a backup.
+
+1. Run `raid status` to see health, member positions and the logical drive address. Use `--controller=PREFIX` if more than one controller is connected.
+2. Substitute the drive prefix in `mkfs 0 data --drive=PREFIX` and run `mount data /data`. The same logical drive works with `fdisk` and `install`. Existing OpenOS installations need the new `/bin/raid.lua` from the updated installer.
+3. To replace a missing member, insert a blank HDD at least as large as S plus one sector. Select its bay and press **Rebuild**, or run `raid rebuild 3` for bay 3. An optional second number selects the missing member. Rebuild one disk at a time. An old member that missed writes needs rebuilding too.
+4. Check progress with `raid status`. Reads and writes continue while enough members are available. Background work consumes power and pauses when the controller stops ticking. **Check** or `raid scrub` verifies mirrors or parity and reports inconsistent stripes without guessing which copy is correct.
+
+The core supplies the `raid` callbacks `getDisks`, `getLevel`, `getCapacity`, `getDrive`, `getStatus`, `getRebuildProgress` (0–1 while working), `getErrors`, `create(level[, bays])`, `rebuild(bay[, member])` and `scrub()`. The array exposes the normal `drive` and `storage` components while accessible. Throughput uses the HDD tier, data width and parity costs. Rebuilds use a per-tick write budget.
+
 ### Relay
 
 Connect different cable networks to different faces of a **Relay**. Modem messages cross the relay. Screens, keyboards, drives and other components stay on their own side. Avoid a cable bypass between networks you want to keep separate. Each connected network sees one `relay` component even when it touches several faces.

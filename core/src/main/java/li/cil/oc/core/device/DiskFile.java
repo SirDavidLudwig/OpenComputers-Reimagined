@@ -114,6 +114,7 @@ public final class DiskFile implements AutoCloseable {
         synchronized (DiskFile.class) {
             try (var paths = Files.newDirectoryStream(folder, "*.raid-commit")) {
                 for (var path : paths) {
+                    if (!path.getFileName().toString().contains(id.toString())) continue;
                     Integer expected = readJournal(path).get(id);
                     if (expected != null) {
                         pending = path;
@@ -145,7 +146,10 @@ public final class DiskFile implements AutoCloseable {
             file.store.stage(file.bytes);
             group.put(file.id, DiskStore.checksum(file.bytes));
         }
-        var journal = folder.resolve(UUID.randomUUID() + ".raid-commit");
+        // Identify affected disks without decoding unrelated (possibly damaged) records.
+        if (group.size() > RaidArray.BAYS) throw new IOException("Too many RAID members");
+        String members = String.join("+", group.keySet().stream().map(UUID::toString).toList());
+        var journal = folder.resolve(members + ".raid-commit");
         publish(journal, group);
         for (var file : files) file.pending = journal;
     }

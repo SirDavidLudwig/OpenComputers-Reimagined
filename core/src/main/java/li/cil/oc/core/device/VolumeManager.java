@@ -112,10 +112,6 @@ public final class VolumeManager implements AutoCloseable {
         for (int start : java.util.List.copyOf(mounts.keySet())) release(start, mounts.get(start));
     }
 
-    public boolean owns(UUID id) {
-        return mounts.values().stream().anyMatch(m -> m.node.address().equals(id));
-    }
-
     // Restore devices before resuming Lua, then bind descriptors to the running machine.
     public void writeMounts(DataOutputStream out) throws IOException {
         out.writeInt(mounts.size());
