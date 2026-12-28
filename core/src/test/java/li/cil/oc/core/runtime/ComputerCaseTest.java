@@ -276,4 +276,32 @@ class ComputerCaseTest {
             assertTrue(c.start());
         }
     }
+
+    @Test void bladesUseServerLimitsAndExtraBusesOnlyExtendDiscovery() {
+        var memory = java.util.Collections.nCopies(4, Ram.K1024);
+        var buses = java.util.List.of(1, 2, 3);
+        assertEquals(2, CARD2.serverLimit(1));
+        assertEquals(3, CARD2.serverLimit(3));
+        assertEquals(2, CARD4.serverLimit(3));
+        assertEquals(0, FLOPPY.serverLimit(3));
+        assertEquals(0, DRIVE4.limit(4));
+        var parts = Map.of(EEPROM, new Part(Kind.EEPROM, 1, device(Eeprom.TYPE, new Eeprom())),
+                DRIVE4, new Part(Kind.DRIVE, 3, device(new ComponentType<>("disk", Map.of()), new Object())));
+        assertThrows(IllegalArgumentException.class, () -> ComputerCase.server(2,Cpu.THREE,memory,buses,parts));
+        assertThrows(IllegalArgumentException.class, () -> ComputerCase.server(2,Cpu.THREE,java.util.List.of(),java.util.List.of(),parts));
+        assertThrows(IllegalArgumentException.class, () -> ComputerCase.server(1,Cpu.TWO,java.util.List.of(),java.util.List.of(3),Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> ComputerCase.server(1,Cpu.THREE,java.util.List.of(),java.util.List.of(),Map.of()));
+        var server = ComputerCase.server(3,Cpu.THREE,memory,buses,parts);
+        assertEquals(52, server.maxComponents());
+        try (var pc = computer()) {
+            pc.install(server);
+            for (int i = 0; i < 18; i++)
+                pc.node().connect(device(new ComponentType<>("test", Map.of()), new Object()));
+            assertTrue(pc.start());
+            assertEquals(4 * 1024 * 1024, actual.memoryBytes());
+            assertEquals(1.5, pc.callBudget());
+            pc.install(ComputerCase.server(3,Cpu.THREE,memory,java.util.List.of(),parts));
+            assertEquals("too many components", pc.lastError().getMessage());
+        }
+    }
 }

@@ -78,7 +78,7 @@ public final class Machine implements CallContext, AutoCloseable {
     public void install(ComputerCase next) {
         if (busy) throw new IllegalStateException("Machine executing");
         awaitExecution();
-        if (state == State.CLOSED || engine != null && (inventory == null || inventory.tier() != next.tier()))
+        if (state == State.CLOSED || engine != null && (inventory == null || inventory.tier() != next.tier() || inventory.server() != next.server()))
             throw new IllegalStateException("Power off before changing cases");
         var old = hardware;
         busy = true;
@@ -178,7 +178,7 @@ public final class Machine implements CallContext, AutoCloseable {
     }
 
     private void checkComponents() {
-        if (componentCount() > hardware.cpu().maxComponents) throw new IllegalStateException("too many components");
+        if (componentCount() > (inventory == null ? hardware.cpu().maxComponents : inventory.maxComponents())) throw new IllegalStateException("too many components");
     }
 
     @Override public boolean start() { return start(false); }
