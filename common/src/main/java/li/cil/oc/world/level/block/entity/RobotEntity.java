@@ -5,6 +5,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.world.Container;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -15,8 +16,15 @@ import net.minecraft.world.level.storage.ValueOutput;
 public final class RobotEntity extends BlockEntity {
     RobotComputer computer;
     private int light = -1;
+    public final ComputerFeedback feedback = new ComputerFeedback(this, () -> light >= 0);
     private Direction previous;
     private long animationEnd;
+
+    public void sample() {
+        if (computer != null) computer.sample();
+    }
+
+    public int signal(Direction side) { return computer == null ? 0 : computer.signal(side); }
 
     public int light() { return light; }
     public Direction previous() { return previous; }
@@ -52,17 +60,11 @@ public final class RobotEntity extends BlockEntity {
         super(OCBlockEntityTypes.ROBOT.get(), pos, state);
     }
 
-    public net.minecraft.world.Container cargo() {
-        computer();
-        return computer.cargo;
-    }
+    public Container cargo() { return controller().cargo; }
+    public ScreenEntity terminal() { return controller().terminal; }
+    public ComputerCaseEntity computer() { return controller(); }
 
-    public ScreenEntity terminal() {
-        computer();
-        return computer.terminal;
-    }
-
-    public ComputerCaseEntity computer() {
+    private RobotComputer controller() {
         if (computer == null) computer = new RobotComputer(this);
         if (computer.port == null && !isRemoved()) computer.mount();
         return computer;

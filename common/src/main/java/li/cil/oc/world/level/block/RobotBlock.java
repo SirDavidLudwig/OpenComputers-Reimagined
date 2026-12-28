@@ -1,16 +1,17 @@
 package li.cil.oc.world.level.block;
 
 import dev.architectury.registry.menu.MenuRegistry;
+import li.cil.oc.client.resources.sounds.CaseSound;
+import li.cil.oc.world.item.WrenchItem;
 import li.cil.oc.world.level.block.entity.OCBlockEntityTypes;
 import li.cil.oc.world.level.block.entity.RobotEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
-import li.cil.oc.world.item.WrenchItem;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleMenuProvider;
-import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -22,6 +23,7 @@ import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.redstone.Orientation;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -46,13 +48,32 @@ public final class RobotBlock extends HorizontalDirectionalBlock implements Enti
         return SHAPE;
     }
 
+    @Override protected boolean isSignalSource(BlockState state) { return true; }
+
+    @Override protected int getSignal(BlockState state, BlockGetter level, BlockPos pos, Direction side) {
+        return RedstoneBlock.output(level, pos, side);
+    }
+
+    @Override protected int getDirectSignal(BlockState state, BlockGetter level, BlockPos pos, Direction side) {
+        return getSignal(state, level, pos, side);
+    }
+
+    @Override protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighbor,
+                                             Orientation orientation, boolean movedByPiston) {
+        if (!level.isClientSide() && level.getBlockEntity(pos) instanceof RobotEntity robot) robot.sample();
+    }
+
     @Override public RobotEntity newBlockEntity(BlockPos pos, BlockState state) {
         return new RobotEntity(pos, state);
     }
 
     @Override public <T extends BlockEntity> BlockEntityTicker<T> getTicker(
             Level level, BlockState state, BlockEntityType<T> type) {
-        if (level.isClientSide() || type != OCBlockEntityTypes.ROBOT.get()) return null;
+        if (type != OCBlockEntityTypes.ROBOT.get()) return null;
+        if (level.isClientSide()) return (world, pos, current, entity) -> {
+            var feedback = ((RobotEntity)entity).feedback;
+            if (feedback.powered()) CaseSound.hum(feedback);
+        };
         return (world, pos, current, entity) -> ((RobotEntity)entity).computer().scheduleTick();
     }
 

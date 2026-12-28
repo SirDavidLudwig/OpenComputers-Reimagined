@@ -9,6 +9,7 @@ import li.cil.oc.world.level.block.entity.DiskDriveEntity;
 import li.cil.oc.world.level.block.entity.RelayEntity;
 import li.cil.oc.world.level.block.entity.RaidEntity;
 import li.cil.oc.world.level.block.entity.RackEntity;
+import li.cil.oc.world.level.block.entity.RobotEntity;
 import li.cil.oc.world.level.block.entity.RackDrive;
 import li.cil.oc.world.level.block.entity.ServerBlade;
 import li.cil.oc.world.level.block.entity.WiredEntity;
@@ -44,6 +45,7 @@ public record CaseSignal(BlockPos pos, int bay, String event, Optional<Beep> ton
                 }
             }
             else if (entity instanceof ComputerCaseEntity computer) CaseSound.receive(computer.feedback, signal);
+            else if (entity instanceof RobotEntity robot) CaseSound.receive(robot.feedback, signal);
             else if (entity instanceof RackEntity rack && signal.bay >= 0 && signal.bay < RackEntity.BAYS)
                 CaseSound.receive(rack.feedback(signal.bay), signal);
             // The sound packet can arrive before this tick's placement update.

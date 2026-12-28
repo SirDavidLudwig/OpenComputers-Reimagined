@@ -2,12 +2,10 @@ package li.cil.oc.world.level.block.entity;
 
 import com.google.common.hash.Hashing;
 import dev.architectury.registry.menu.MenuRegistry;
-import li.cil.oc.core.component.Component;
 import li.cil.oc.core.network.ComponentNetwork.Node;
 import li.cil.oc.world.item.HardwareItem;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;

@@ -3336,4 +3336,63 @@ public class ComputerCaseGameTest {
         }
         test.succeed();
     }
+
+    @GameTest
+    public void testRobotRedstone(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        test.setBlock(POS, OCBlocks.ROBOT.get());
+        var pc = test.getBlockEntity(POS, RobotEntity.class).computer();
+        var pos = pc.getBlockPos();
+        level.setBlockAndUpdate(pos.above().east(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+        equip(menu(pc, near(test)));
+        pc.parts.setItem(4, item("redstone_card"));
+        firmware(pc, """
+                local r = component.proxy(component.list("robot")())
+                local rs = component.proxy(component.list("redstone")())
+                rs.setOutput(3, 10)
+                assert(r.move(1))
+                assert(r.turn(true))
+                assert(rs.getInput(3) == 15)
+                while true do computer.pullSignal() end
+                """);
+        pc.toggle();
+        for (int i = 0; i < 80; i++) step(pc);
+        test.assertTrue(pc.powered() && level.getSignal(pos.above(), Direction.WEST) == 10
+                && level.getSignal(pos.above(), Direction.SOUTH) == 0
+                && level.getSignal(pos, Direction.SOUTH) == 0, "Stale mobile redstone " + pc.error());
+        pc.toggle();
+        test.assertTrue(level.getSignal(pos.above(), Direction.WEST) == 0, "Output latched on shutdown");
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotActivationAndObstacles(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        test.setBlock(POS.south(2), OCBlocks.ROBOT.get());
+        var pc = test.getBlockEntity(POS.south(2), RobotEntity.class).computer();
+        var pos = pc.getBlockPos();
+        level.setBlockAndUpdate(pos.above(), Blocks.CHEST.defaultBlockState());
+        var chest = (net.minecraft.world.Container) level.getBlockEntity(pos.above());
+        chest.setItem(0, new ItemStack(Items.DIAMOND));
+        level.setBlockAndUpdate(pos.north(2), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(pos.north(), Blocks.LEVER.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, Direction.SOUTH));
+        equip(menu(pc, near(test)));
+        firmware(pc, """
+                local r = component.proxy(component.list("robot")())
+                assert(r.detect(1))
+                assert(not r.move(1))
+                assert(not r.use(1))
+                assert(not r.swing(1))
+                assert(r.use(3))
+                while true do computer.pullSignal() end
+                """);
+        pc.toggle();
+        for (int i = 0; i < 100; i++) step(pc);
+        test.assertTrue(pc.powered() && pc.getBlockPos().equals(pos) && level.getBlockEntity(pos.above()) == chest
+                && chest.getItem(0).is(Items.DIAMOND) && level.getSignal(pos.north(), Direction.NORTH) == 15,
+                "Wrong activation or damaged inventory " + pc.error());
+        pc.toggle();
+        test.succeed();
+    }
 }

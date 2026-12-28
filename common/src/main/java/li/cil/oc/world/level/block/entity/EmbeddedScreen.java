@@ -9,6 +9,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.entity.BlockEntity;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -21,7 +22,7 @@ import static li.cil.oc.core.network.Visibility.NETWORK;
 public abstract class EmbeddedScreen extends ScreenEntity {
     private Node keyboard;
 
-    EmbeddedScreen(net.minecraft.world.level.block.entity.BlockEntity chassis) {
+    EmbeddedScreen(BlockEntity chassis) {
         super(chassis);
     }
 

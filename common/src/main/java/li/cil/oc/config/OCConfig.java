@@ -31,7 +31,7 @@ public final class OCConfig {
                         ComputerConfig.MIN_SIGNAL_QUEUE_SIZE, Integer.MAX_VALUE);
         UNLIMITED_POWER = builder.comment("Ignore energy costs. Creative cases always have unlimited power.")
                 .gameRestart().define("unlimitedPower", true);
-        ENERGY_PER_TICK = builder.comment("Energy supplied per loaded tick to each finite case (500 unit capacity).")
+        ENERGY_PER_TICK = builder.comment("Energy supplied per loaded tick to each finite case (500 capacity) or robot (20000 capacity).")
                 .gameRestart().defineInRange("energyPerTick", 0, 0, 500);
         builder.pop();
         var wear = DriveHealth.Settings.DEFAULT;

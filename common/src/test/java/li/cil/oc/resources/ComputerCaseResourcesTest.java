@@ -151,4 +151,17 @@ class ComputerCaseResourcesTest {
         var blocks = json("data/minecraft/tags/block/mineable/pickaxe").getAsJsonArray("values");
         assertTrue(blocks.asList().stream().anyMatch(id -> "opencomputers:computer_case".equals(id.getAsString())));
     }
+
+    @Test
+    void robotItemUsesChassisFacesInsteadOfDisplayingTheEntireTextureSheet() throws IOException {
+        sheet("item/robot", 32);
+        var model = json("assets/opencomputers/models/item/robot");
+        assertTrue(model.has("elements"), "Raw robot atlas as item icon");
+        for (var element : model.getAsJsonArray("elements")) {
+            for (var face : element.getAsJsonObject().getAsJsonObject("faces").entrySet()) {
+                var uv = face.getValue().getAsJsonObject().getAsJsonArray("uv");
+                assertTrue(uv.get(1).getAsDouble() <= 8 && uv.get(3).getAsDouble() <= 8);
+            }
+        }
+    }
 }

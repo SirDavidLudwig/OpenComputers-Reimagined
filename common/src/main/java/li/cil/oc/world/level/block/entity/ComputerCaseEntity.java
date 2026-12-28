@@ -38,6 +38,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -92,7 +93,7 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
         super(OCBlockEntityTypes.COMPUTER_CASE.get(), pos, state);
     }
 
-    ComputerCaseEntity(net.minecraft.world.level.block.entity.BlockEntity chassis) {
+    ComputerCaseEntity(BlockEntity chassis) {
         super(chassis.getType(), chassis.getBlockPos(), chassis.getBlockState());
     }
 

@@ -542,7 +542,28 @@ Only load trusted images from the same engine and compatible native build. The c
 
 ### Robot controller
 
-The [robot component](core/src/main/java/li/cil/oc/core/device/Robot.java) runs in the core with a host-provided world. The [test grid](core/src/test/java/li/cil/oc/core/device/RobotTest.java) simulates obstacles, unloaded destinations, cargo and tool actions. Minecraft and the web console do not yet spawn robots.
+The [robot component](core/src/main/java/li/cil/oc/core/device/Robot.java) runs in the core with a host-provided world. The [test grid](core/src/test/java/li/cil/oc/core/device/RobotTest.java) simulates obstacles, unloaded destinations, cargo and tool actions. Minecraft supplies the world on Fabric and NeoForge. The web console has no robot world.
+
+#### Try a robot in Minecraft
+
+1. Place a **Robot** from Creative. It faces you. Right-click the powered-off chassis and install a CPU, RAM, GPU, EEPROM and OpenOS floppy. The screen and keyboard are built in.
+2. Start it with the power button or crouch-right-click with an empty hand. Right-click the running robot to open its terminal. The terminal follows the robot while you stay in reach.
+3. Type `lua`, then try the following with air above the robot.
+
+```lua
+r = require("robot")
+r.setLightColor(0x33aaff)
+r.up()
+r.turnRight()
+r.detect()
+r.forward()
+```
+
+Use the current floppy or copy `/lib/robot.lua` from it to an older OpenOS installation. Right-click with a **Scrench** to open 27 cargo slots. Use `r.select(1)` to choose a block or tool. `r.place()` places a block, `r.swing()` mines with the selected stack and leaves drops in the world, and `r.use()` activates a block empty-handed. Append `Up` or `Down` to target those directions. Movement requires clear air in a loaded, ticking chunk. World actions use a loader-provided simulated player and skip block entities such as chests.
+
+The chassis uses tier 3 sockets and a private component network. Wireless cards follow the robot. The global unlimited power and per-tick charging settings apply. Breaking the chassis drops hardware and cargo separately. Survival assembly, charging stations, combat and tool upgrades are outside this milestone.
+
+#### Embedding a robot in a host
 
 Create a normal machine with CPU, memory and firmware. Before starting it, supply a stable controller address and a per-robot implementation of `Robot.Host`.
 

@@ -76,7 +76,6 @@ public class CaseClientTest implements FabricClientGameTest {
                 });
                 if (colors.size() != 16) throw new AssertionError("Missing cable colors");
             });
-            checkRobot(context, world);
             checkRack(context, world);
             var sounds = new java.util.concurrent.ConcurrentHashMap<String, net.minecraft.client.resources.sounds.SoundInstance>();
             net.minecraft.client.sounds.SoundEventListener listener = (sound, event, range, relative) -> {
@@ -84,6 +83,9 @@ public class CaseClientTest implements FabricClientGameTest {
                     sounds.put(sound.getIdentifier().getPath(), sound);
             };
             context.runOnClient(mc -> mc.getSoundManager().addListener(listener));
+            checkRobot(context, world);
+            if (!sounds.containsKey("tone_640")) throw new AssertionError("Missing robot beep");
+            sounds.clear();
             var external = context.computeOnClient(mc -> mc.player.blockPosition().west(2));
             world.getServer().runOnServer(server -> {
                 var level = connection.getServerLevel();
@@ -530,6 +532,7 @@ public class CaseClientTest implements FabricClientGameTest {
             try {
                 ComputerCaseGameTest.firmware(pc, """
                         component.invoke(component.list("robot")(), "setLightColor", 0x33aaff)
+                        computer.beep(880, 0.1)
                         while true do computer.pullSignal() end
                         """);
             } catch (Exception e) { throw new AssertionError(e); }

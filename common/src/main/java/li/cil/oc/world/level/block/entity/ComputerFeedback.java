@@ -1,17 +1,19 @@
 package li.cil.oc.world.level.block.entity;
 
+import net.minecraft.world.level.block.entity.BlockEntity;
+
 import java.util.function.BooleanSupplier;
 
 /** Transient state for a single speaker and its drive lights. */
 public final class ComputerFeedback {
-    public final WiredEntity block;
+    public final BlockEntity block;
     private final BooleanSupplier powered;
     private long activityUntil, nextHdd, nextFloppy;
     boolean fault;
     private BooleanSupplier humming = () -> false;
     private Runnable stopTone = () -> {};
 
-    ComputerFeedback(WiredEntity block, BooleanSupplier powered) {
+    ComputerFeedback(BlockEntity block, BooleanSupplier powered) {
         this.block = block;
         this.powered = powered;
     }

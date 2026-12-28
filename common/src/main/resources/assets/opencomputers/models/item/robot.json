@@ -1,6 +1,20 @@
 {
-  "parent": "minecraft:item/generated",
-  "textures": {
-    "layer0": "opencomputers:item/robot"
-  }
+  "parent": "minecraft:block/block",
+  "textures": { "body": "opencomputers:item/robot", "particle": "#body" },
+  "display": { "gui": { "rotation": [8, -14, 0] } },
+  "elements": [
+    {
+      "from": [3, 3, 5],
+      "to": [13, 13, 11],
+      "rotation": { "origin": [8, 8, 8], "axis": "z", "angle": 45 },
+      "faces": {
+        "north": { "uv": [0, 0, 8, 8], "texture": "#body" },
+        "south": { "uv": [0, 0, 8, 8], "texture": "#body" },
+        "up":    { "uv": [0, 0, 8, 3], "texture": "#body" },
+        "east":  { "uv": [0, 0, 8, 3], "texture": "#body" },
+        "west":  { "uv": [8, 0, 16, 3], "texture": "#body" },
+        "down":  { "uv": [8, 0, 16, 3], "texture": "#body" }
+      }
+    }
+  ]
 }

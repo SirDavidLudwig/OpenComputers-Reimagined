@@ -32,6 +32,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -64,7 +65,7 @@ public class ScreenEntity extends WiredEntity implements ExtendedMenuDataProvide
         color = ((ScreenBlock) state.getBlock()).color;
     }
 
-    ScreenEntity(net.minecraft.world.level.block.entity.BlockEntity chassis) {
+    ScreenEntity(BlockEntity chassis) {
         super(chassis.getType(), chassis.getBlockPos(), chassis.getBlockState());
         color = DyeColor.WHITE;
     }

@@ -27,6 +27,7 @@ final class RobotComputer extends ComputerCaseEntity {
     private RobotEntity chassis;
     private boolean running;
     final EmbeddedScreen terminal;
+    final RobotCargo cargo = new RobotCargo(this);
 
     RobotComputer(RobotEntity chassis) {
         super(chassis);
@@ -43,8 +44,6 @@ final class RobotComputer extends ComputerCaseEntity {
     @Override Direction front() { return Direction.valueOf(robot.facing().name()); }
     @Override EnergyBuffer power() { return robot.battery(); }
     @Override void supply(Machine machine) { machine.usePower(power(), Robot.COST_PER_TICK); }
-
-    final RobotCargo cargo = new RobotCargo(this);
 
     boolean relocate(BlockPos to, Direction direction) {
         var from = getBlockPos();
@@ -63,6 +62,7 @@ final class RobotComputer extends ComputerCaseEntity {
         next.sync(direction.getOpposite());
         if (session() != null) session().moved();
         setChanged();
+        sample();
         level.updateNeighborsAt(to, state.getBlock(), null);
         return true;
     }
@@ -75,8 +75,10 @@ final class RobotComputer extends ComputerCaseEntity {
     @Override void tick() {
         super.tick();
         if (isRemoved()) return;
-        if (chassis.getBlockState().getValue(FACING) != front())
+        if (chassis.getBlockState().getValue(FACING) != front()) {
             level.setBlockAndUpdate(getBlockPos(), chassis.getBlockState().setValue(FACING, front()));
+            sample();
+        }
         chassis.sync(null);
     }
 
@@ -90,6 +92,7 @@ final class RobotComputer extends ComputerCaseEntity {
         terminal.grid = grid;
         terminal.port = terminal.createPort();
         terminal.link();
+        sample();
         updateStandby();
     }
 

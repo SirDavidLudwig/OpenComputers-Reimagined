@@ -2,6 +2,7 @@ package li.cil.oc.world.level.block;
 
 import li.cil.oc.world.level.block.entity.RackEntity;
 import li.cil.oc.world.level.block.entity.RedstoneEntity;
+import li.cil.oc.world.level.block.entity.RobotEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.BlockGetter;
@@ -32,6 +33,7 @@ public final class RedstoneBlock extends Block implements EntityBlock {
                 ? world.getChunkAt(pos).getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK)
                 : level.getBlockEntity(pos);
         if (source instanceof RedstoneEntity rs) return rs.signal(direction.getOpposite());
+        if (source instanceof RobotEntity robot) return robot.signal(direction.getOpposite());
         int strength = 0;
         if (source instanceof RackEntity rack) {
             for (int i = 0; i < RackEntity.BAYS; i++) {
