@@ -3212,10 +3212,16 @@ public class ComputerCaseGameTest {
                 assert(r.turn(true))
                 assert(r.move(0))
                 r.setLightColor(0x33aaff)
-                while true do computer.pullSignal() end
+                while true do assert(computer.pullSignal() ~= "screen_resized", "unexpected resize") end
                 """;
         firmware(pc, code);
         pc.toggle();
+        // An old robot saved between switching on and the first tick has no guest to migrate.
+        var cold = level.getBlockEntity(origin).saveWithFullMetadata(level.registryAccess());
+        cold.getCompound("computer").orElseThrow().remove("screenTier");
+        level.removeBlockEntity(origin);
+        level.setBlockEntity(BlockEntity.loadStatic(origin, level.getBlockState(origin), cold, level.registryAccess()));
+        pc = ((RobotEntity)level.getBlockEntity(origin)).computer();
         step(pc);
         var session = pc.session();
         test.assertTrue(pc.screen() != null && pc.screen().depth() == 1 && pc.screen().width() == 50
@@ -3292,6 +3298,57 @@ public class ComputerCaseGameTest {
             player.setPos(Vec3.atCenterOf(origin).add(0, 0, 30));
             test.assertFalse(terminal.stillValid(player) || terminal.clickMenuButton(player, 0) || pc.powered(),
                     "Out-of-range player can control the robot");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotLegacyViewport(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = test.makeMockServerPlayerInLevel();
+        var start = POS.south();
+        test.setBlock(start, OCBlocks.ROBOT.get());
+        var chassis = test.getBlockEntity(start, RobotEntity.class);
+        var pos = chassis.getBlockPos();
+        try {
+            player.setPos(Vec3.atCenterOf(pos).add(0, 0, 2));
+            var pc = chassis.computer();
+            var parts = menu(pc, player);
+            equip(parts);
+            parts.getSlot(0).set(item("cpu_3"));
+            parts.getSlot(3).set(item("graphics_card_3"));
+            pc.toggle();
+            await(test, pc, "OpenOS", 600);
+            var menu = chassis.terminal().createMenu(1, player.getInventory(), player);
+            command(menu, player, "lua");
+            for (int i = 0; i < 80; i++) step(pc);
+            // A session saved before the Tier 1 change can still cache the old 160x50 viewport.
+            command(menu, player, "tty.setViewport(160,50,0,0,1,14)");
+            for (int i = 0; i < 80; i++) step(pc);
+            var saved = chassis.saveWithFullMetadata(level.registryAccess());
+            saved.getCompound("computer").orElseThrow().remove("screenTier");
+            level.removeBlockEntity(pos);
+            level.setBlockEntity(BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, level.registryAccess()));
+            chassis = (RobotEntity)level.getBlockEntity(pos);
+            pc = chassis.computer();
+            for (int i = 0; i < 40; i++) step(pc);
+            menu = chassis.terminal().createMenu(2, player.getInventory(), player);
+            level.setBlockAndUpdate(pos.north(2), Blocks.STONE.defaultBlockState());
+            command(menu, player, "robot.forward()");
+            for (int i = 0; i < 80; i++) step(pc);
+            test.assertTrue(pc.getBlockPos().equals(pos.north()) && text(pc).contains("true"), "First move " + text(pc));
+            command(menu, player, "robot.forward()");
+            for (int i = 0; i < 100; i++) step(pc);
+            command(menu, player, "6*7");
+            for (int i = 0; i < 80; i++) step(pc);
+            test.assertTrue(pc.getBlockPos().equals(pos.north()) && text(pc).endsWith("\"solid\"\nlua> 6*7\n42\nlua>"),
+                    "Stale robot viewport " + text(pc));
+            var migrated = level.getBlockEntity(pc.getBlockPos()).saveWithFullMetadata(level.registryAccess());
+            test.assertTrue(migrated.getCompound("computer").orElseThrow().getIntOr("screenTier", 0) == 1,
+                    "Migrated robot would send another resize on every reload");
+            pc.toggle();
         } finally {
             level.getServer().getPlayerList().remove(player);
         }

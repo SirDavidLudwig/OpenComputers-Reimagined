@@ -30,6 +30,7 @@ public final class RobotComputer extends ComputerCaseEntity {
     Robot robot;
     private RobotEntity chassis;
     private boolean running;
+    private boolean resizePending;
     long swingEnd;
     public final EmbeddedScreen terminal;
     final RobotCargo cargo = new RobotCargo(this);
@@ -92,6 +93,12 @@ public final class RobotComputer extends ComputerCaseEntity {
     @Override void tick() {
         super.tick();
         if (isRemoved()) return;
+        // OpenOS can retain the former 160x50 viewport even after the physical screen was replaced.
+        if (resizePending && session() != null && terminal.display() != null) {
+            var display = terminal.display();
+            resizePending = !session().machine.signal("screen_resized", terminal.address().toString(),
+                    display.viewportWidth(), display.viewportHeight());
+        }
         if (chassis.getBlockState().getValue(FACING) != front()) {
             level.setBlockAndUpdate(getBlockPos(), chassis.getBlockState().setValue(FACING, front()));
             sample();
@@ -132,7 +139,10 @@ public final class RobotComputer extends ComputerCaseEntity {
     @Override public boolean toggle() {
         if (port == null || isRemoved()) return false;
         running = !running;
-        if (!running) powerOff();
+        if (!running) {
+            resizePending = false;
+            powerOff();
+        }
         updateStandby();
         setChanged();
         chassis.sync(null);
@@ -144,6 +154,7 @@ public final class RobotComputer extends ComputerCaseEntity {
         ContainerHelper.saveAllItems(output.child("cargo"), cargo.getItems());
         terminal.saveAdditional(output.child("screen"));
         output.putBoolean("running", running);
+        if (!resizePending) output.putInt("screenTier", 1);
         try {
             output.store("controller", Codec.BYTE_BUFFER, ByteBuffer.wrap(robot.snapshot()));
         } catch (IOException e) {
@@ -154,6 +165,7 @@ public final class RobotComputer extends ComputerCaseEntity {
     @Override protected void loadAdditional(ValueInput input) {
         running = input.getBooleanOr("running", false);
         super.loadAdditional(input);
+        resizePending = running && hasCheckpoint() && input.getIntOr("screenTier", 3) != 1;
         cargo.getItems().clear();
         ContainerHelper.loadAllItems(input.childOrEmpty("cargo"), cargo.getItems());
         terminal.loadAdditional(input.childOrEmpty("screen"));
