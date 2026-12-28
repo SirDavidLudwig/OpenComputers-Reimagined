@@ -17,8 +17,9 @@ public final class Component<T> {
         void stopped(CallContext caller, String error);
     }
 
-    /** Release host registrations when the physical node leaves its graph. */
-    public interface RemovalListener {
+    /** Manage host registrations for the lifetime of a physical node. */
+    public interface NodeListener {
+        void attached();
         void removed();
     }
 

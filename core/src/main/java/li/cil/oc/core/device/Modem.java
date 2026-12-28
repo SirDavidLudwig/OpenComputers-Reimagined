@@ -16,7 +16,7 @@ import java.util.function.Consumer;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Attach on a network-reachable node with neighbor-only component visibility. */
-public sealed class Modem implements Component.Detachable, Component.RemovalListener,
+public sealed class Modem implements Component.Shared, Component.NodeListener,
         Component.DeviceInfo permits WiredModem {
     private static final int MAX_BYTES = 8192;
     private static final int MAX_PARTS = 8;
@@ -69,7 +69,6 @@ public sealed class Modem implements Component.Detachable, Component.RemovalList
     public static Modem attach(ComponentNetwork.Node node, Kind kind, WirelessNetwork air, WirelessNetwork.Position position) {
         var modem = new Modem(node, kind, air, position);
         node.attach(new Component<>(kind == Kind.WIRED ? TYPE : RADIO, modem), li.cil.oc.core.network.Visibility.NEIGHBORS);
-        if (modem.air != null) modem.air.join(modem);
         return modem;
     }
 
@@ -103,6 +102,10 @@ public sealed class Modem implements Component.Detachable, Component.RemovalList
                 }, "version", kind == Kind.WIRELESS_2 ? "2.0" : "1.0",
                 "size", Integer.toString(kind.ports), "capacity", Integer.toString(MAX_BYTES),
                 "width", Integer.toString(air == null ? MAX_PARTS : kind.range));
+    }
+
+    @Override public void attached() {
+        if (air != null) air.join(this);
     }
 
     @Override public void removed() {

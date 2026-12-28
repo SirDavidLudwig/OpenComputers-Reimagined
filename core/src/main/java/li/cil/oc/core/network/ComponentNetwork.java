@@ -202,7 +202,7 @@ public final class ComponentNetwork {
             List<Node> affected = isPassiveLeaf() ? List.of() : List.copyOf(neighbors);
             neighbors.clear();
             removed = true;
-            if (component != null && component.device() instanceof Component.RemovalListener device) device.removed();
+            if (component != null && component.device() instanceof Component.NodeListener device) device.removed();
             observers = List.of();
             publish(new View(Map.of(), Map.of()));
             refresh(affected);
@@ -260,6 +260,7 @@ public final class ComponentNetwork {
             checkVisibility(visibility);
             this.component = Objects.requireNonNull(component);
             this.visibility = visibility;
+            if (component.device() instanceof Component.NodeListener device) device.attached();
             refresh(List.of(this));
         }
 

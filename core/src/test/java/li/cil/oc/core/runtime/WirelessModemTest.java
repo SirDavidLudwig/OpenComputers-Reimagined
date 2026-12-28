@@ -130,6 +130,64 @@ class WirelessModemTest {
         assertEquals(1, host.wakes);
     }
 
+    @Test void aFailingDiscoveryListenerDoesNotLeaveTheInstalledCardOffAir() throws Exception {
+        var sender = new Station(WIRELESS_1, 1);
+        var card = graph.addNode(NETWORK);
+        var received = new ArrayList<Signal>();
+        var pc = graph.addComputer(UUID.randomUUID(), (name, args) -> {
+            if (name.equals("component_added")) throw new IllegalStateException("listener failed");
+            received.add(Signal.snapshot(name, args));
+            return true;
+        });
+        pc.connect(card);
+        assertThrows(IllegalStateException.class, () -> Modem.attach(card, WIRELESS_1, air, new Position(2, 2, -1)));
+        pc.invoke(card.address(), "open", 42);
+        sender.call("broadcast", 42);
+        assertEquals(1, received.size());
+    }
+
+    @Test void movingARadioBetweenComputersReleasesThePreviousOwnersPorts() throws Exception {
+        var sender = new Station(WIRELESS_2, 0);
+        var receiver = new Station(WIRELESS_1, 1);
+        receiver.computer.disconnect(receiver.card);
+        var next = graph.addComputer(UUID.randomUUID(), (name, args) -> {
+            if (name.equals("modem_message")) fail("Delivered on a previous owner's port");
+            return true;
+        });
+        next.connect(receiver.card);
+        sender.call("broadcast", 42);
+        assertEquals(false, next.invoke(receiver.card.address(), "isOpen", 42)[0]);
+        assertEquals(true, next.invoke(receiver.card.address(), "open", 5)[0]);
+    }
+
+    @Test void diagonalObstaclesBlockBothDirectionsAndHeightContributesToDistance() throws Exception {
+        var blocked = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var world = new WirelessNetwork((x,y,z) -> {
+            assertEquals(x, y);
+            assertEquals(y, z);
+            return blocked.get() && x == -1 ? -1 : 0;
+        });
+        var radio = graph.addNode(NETWORK);
+        var other = graph.addNode(NETWORK);
+        var messages = new ArrayList<Signal>();
+        var pc = graph.addComputer(UUID.randomUUID(), (name, args) -> {
+            if (name.equals("modem_message")) messages.add(Signal.snapshot(name, args));
+            return true;
+        });
+        Modem.attach(radio, WIRELESS_1, world, new Position(-3, -3, -3));
+        Modem.attach(other, WIRELESS_1, world, new Position(2, 2, 2));
+        pc.connect(radio);
+        pc.connect(other);
+        for (var node : java.util.List.of(radio, other)) pc.invoke(node.address(), "open", 1);
+        pc.invoke(radio.address(), "broadcast", 1);
+        pc.invoke(other.address(), "broadcast", 1);
+        assertTrue(messages.isEmpty());
+        blocked.set(false);
+        pc.invoke(radio.address(), "send", other.address().toString(), 1, "hello");
+        assertEquals(1, messages.size());
+        assertEquals(Math.sqrt(75), messages.getFirst().arguments().checkDouble(3));
+    }
+
     @Test void hybridDeliversOnceAndSurvivesRouteChanges() throws Exception {
         var a = new Station(WIRELESS_2, -200);
         var b = new Station(WIRELESS_2, 200);
