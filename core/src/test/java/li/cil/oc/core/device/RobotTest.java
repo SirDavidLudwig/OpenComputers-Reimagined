@@ -207,6 +207,21 @@ class RobotTest implements CallContext {
         }
     }
 
+    @Test void movementChecksCanDeferPermissionEventsUntilCommit() throws Exception {
+        var mobile = new Robot(new Grid() {
+            @Override public Robot.Detection detect(Robot.Direction direction) {
+                throw new AssertionError("A move should not also run the guest detect command");
+            }
+
+            @Override public Robot.Detection checkMove(Robot.Direction direction) {
+                return new Robot.Detection(false, "replaceable");
+            }
+        }, "Scout", NORTH);
+        var proxy = new Component<>(Robot.TYPE, mobile);
+        assertArrayEquals(new Object[]{true}, proxy.invoke("move", this, 3));
+        assertEquals(19985, mobile.battery().stored());
+    }
+
     @Test void obstructionsAndUnloadedDestinationsNeverConsumePowerOrMove() throws Exception {
         grid.blocks.add(new Cell(0, 0, -1));
         grid.unloaded.add(new Cell(0, 1, 0));

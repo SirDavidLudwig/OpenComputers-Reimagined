@@ -551,6 +551,50 @@ public class CaseClientTest implements FabricClientGameTest {
             }
         }
         if (blue < 40) throw new AssertionError("Missing robot light, blue pixels " + blue);
+        world.getServer().runOnServer(server -> {
+            var level = world.getConnection().getServerLevel();
+            var pc = ((RobotEntity)level.getBlockEntity(pos)).computer();
+            pc.toggle();
+            var player = world.getConnection().getServerPlayer();
+            ComputerCaseGameTest.equip(pc.createMenu(1, player.getInventory(), player));
+            ((RobotEntity)level.getBlockEntity(pos)).cargo().setItem(26, new ItemStack(Items.DIAMOND));
+            level.getBlockState(pos).useWithoutItem(level, player,
+                    new BlockHitResult(Vec3.atCenterOf(pos), Direction.NORTH, pos, false));
+        });
+        context.waitFor(mc -> mc.gui.screen() != null);
+        context.runOnClient(mc -> {
+            if (!(mc.player.containerMenu instanceof TerminalMenu menu) || menu.slots.size() != 67)
+                throw new AssertionError("Missing combined robot inventory screen");
+        });
+        clickPower(context, "gui.opencomputers.start");
+        awaitText(context, "/home #");
+        checkTextInput(context, true);
+        context.getInput().typeChars("lua");
+        context.getInput().pressKey(InputConstants.KEY_RETURN);
+        awaitText(context, "lua>");
+        context.runOnClient(mc -> {
+            var gui = mc.gui.screen();
+            var menu = (TerminalMenu)mc.player.containerMenu;
+            if (menu.display().width() != 50 || menu.display().height() != 16 || menu.display().depth() != 1)
+                throw new AssertionError("Expected Tier 1 robot screen");
+            if (menu.getSlot(26).isActive()) throw new AssertionError("Unscrolled slot visible");
+            for (int i = 0; i < 4; i++) gui.mouseScrolled(gui.width / 2.0 + 60, gui.height / 2.0 + 50, 0, -1);
+            if (!menu.getSlot(26).isActive() || menu.getSlot(0).isActive() || !menu.getSlot(26).getItem().is(Items.DIAMOND))
+                throw new AssertionError("Robot inventory did not scroll to final slot");
+        });
+        context.getInput().setCursorPos(5, 5);
+        context.waitTicks(4);
+        context.takeScreenshot("robot-inventory");
+        context.runOnClient(mc -> {
+            var gui = mc.gui.screen();
+            var button = gui.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                    .findFirst().orElseThrow();
+            if (button.getY() + 103 > gui.height) throw new AssertionError("Robot panel clipped at GUI scale");
+        });
+        clickPower(context, "gui.opencomputers.stop");
+        context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.display() == null);
+        context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+        context.waitFor(mc -> mc.gui.screen() == null);
         world.getServer().runOnServer(server -> world.getConnection().getServerLevel().removeBlock(pos, false));
     }
 
@@ -662,8 +706,10 @@ public class CaseClientTest implements FabricClientGameTest {
         var cursor = context.computeOnClient(mc -> {
             var window = mc.getWindow();
             var gui = mc.gui.screen();
-            double x = (gui.width - 176) / 2 + (((CaseMenu) mc.player.containerMenu).blade ? 57 : 79);
-            double y = (gui.height - 166) / 2 + 42;
+            boolean robot = mc.player.containerMenu instanceof TerminalMenu;
+            double x = robot ? (gui.width - 256) / 2 + 14 :
+                    (gui.width - 176) / 2 + (((CaseMenu) mc.player.containerMenu).blade ? 57 : 79);
+            double y = robot ? Math.min((gui.height - 256) / 2, gui.height - 256) + 162 : (gui.height - 166) / 2 + 42;
             if (!(gui.getChildAt(x, y).orElseThrow() instanceof Button button)
                     || !button.getMessage().getString().equals(net.minecraft.network.chat.Component.translatable(action).getString()))
                 throw new AssertionError("Expected clickable " + action);

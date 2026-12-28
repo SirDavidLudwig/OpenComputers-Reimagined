@@ -10,9 +10,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.ItemStack;
 
-public final class TerminalMenu extends AbstractContainerMenu {
+public class TerminalMenu extends AbstractContainerMenu {
     public final ScreenEntity screen;
     public final boolean remote;
     private final Player viewer;
@@ -27,7 +28,11 @@ public final class TerminalMenu extends AbstractContainerMenu {
     }
 
     public TerminalMenu(int id, EmbeddedScreen terminal, Player viewer) {
-        super(OCMenuTypes.TERMINAL.get(), id);
+        this(OCMenuTypes.TERMINAL.get(), id, terminal, viewer);
+    }
+
+    protected TerminalMenu(MenuType<?> type, int id, EmbeddedScreen terminal, Player viewer) {
+        super(type, id);
         screen = terminal;
         remote = true;
         this.viewer = viewer;

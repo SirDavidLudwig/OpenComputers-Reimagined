@@ -29,14 +29,14 @@ final class RobotCargo extends SimpleContainer implements Robot.Inventory, Robot
     private ServerPlayer actor;
 
     RobotCargo(RobotComputer owner) {
-        super(27);
+        super(RobotComputer.CARGO_SIZE + 1);
         this.owner = owner;
     }
 
     @Override public boolean stillValid(Player player) { return owner.accessible(player); }
     @Override public void setChanged() { owner.setChanged(); }
     @Override public Robot.Inventory inventory() { return this; }
-    @Override public int size() { return getContainerSize(); }
+    @Override public int size() { return RobotComputer.CARGO_SIZE; }
     @Override public int count(int slot) { return getItem(slot).getCount(); }
     @Override public int space(int slot) {
         var item = getItem(slot);
@@ -86,6 +86,14 @@ final class RobotCargo extends SimpleContainer implements Robot.Inventory, Robot
     }
 
     @Override public Robot.Detection detect(Robot.Direction direction) {
+        return inspect(direction, true);
+    }
+
+    @Override public Robot.Detection checkMove(Robot.Direction direction) {
+        return inspect(direction, false);
+    }
+
+    private Robot.Detection inspect(Robot.Direction direction, boolean checkPermission) {
         var pos = owner.getBlockPos().relative(Direction.valueOf(direction.name()));
         if (!loaded(pos)) return new Robot.Detection(true, "unloaded");
         var level = owner.getLevel();
@@ -95,7 +103,8 @@ final class RobotCargo extends SimpleContainer implements Robot.Inventory, Robot
         var state = level.getBlockState(pos);
         if (state.isAir()) return new Robot.Detection(false, "air");
         if (!state.hasBlockEntity() && (state.liquid() || state.canBeReplaced())) {
-            boolean blocked = !allowed(pos) || !canClear(actor, pos, state) || level.getBlockState(pos) != state;
+            boolean blocked = checkPermission &&
+                    (!allowed(pos) || !canClear(actor, pos, state) || level.getBlockState(pos) != state);
             return new Robot.Detection(blocked, state.liquid() ? "liquid" : "replaceable");
         }
         return new Robot.Detection(true, state.getCollisionShape(level, pos).isEmpty() ? "passable" : "solid");
@@ -117,7 +126,9 @@ final class RobotCargo extends SimpleContainer implements Robot.Inventory, Robot
         if (state.hasBlockEntity()) return new Robot.Result(false, "unsupported");
         var hand = InteractionHand.MAIN_HAND;
         boolean equipped = request.action() != Robot.Action.USE;
-        if (equipped) actor.setItemInHand(hand, getItem(request.slot()));
+        // The tool sits after the Lua-visible cargo. Keep selected-tool scripts working with an empty socket.
+        int slot = request.action() == Robot.Action.SWING && !getItem(size()).isEmpty() ? size() : request.slot();
+        if (equipped) actor.setItemInHand(hand, getItem(slot));
         actor.setShiftKeyDown(request.sneaky());
         try {
             var face = request.face() == null ? direction.getOpposite() : Direction.valueOf(request.face().name());
@@ -133,7 +144,7 @@ final class RobotCargo extends SimpleContainer implements Robot.Inventory, Robot
             };
             return new Robot.Result(success, success ? null : "no effect");
         } finally {
-            if (equipped) setItem(request.slot(), actor.getMainHandItem());
+            if (equipped) setItem(slot, actor.getMainHandItem());
             actor.setItemInHand(hand, ItemStack.EMPTY);
             actor.setShiftKeyDown(false);
         }

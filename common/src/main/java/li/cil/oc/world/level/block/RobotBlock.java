@@ -9,9 +9,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
-import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -84,10 +82,8 @@ public final class RobotBlock extends HorizontalDirectionalBlock implements Enti
             var computer = chassis.computer();
             if (player.isShiftKeyDown()) computer.toggle();
             else if (player.getMainHandItem().getItem() instanceof WrenchItem)
-                server.openMenu(new SimpleMenuProvider((id, inventory, viewer) ->
-                        ChestMenu.threeRows(id, inventory, chassis.cargo()), getName()));
-            else if (computer.powered()) MenuRegistry.openExtendedMenu(server, chassis.terminal());
-            else MenuRegistry.openExtendedMenu(server, computer);
+                MenuRegistry.openExtendedMenu(server, computer);
+            else MenuRegistry.openExtendedMenu(server, chassis.terminal());
         }
         return InteractionResult.SUCCESS;
     }

@@ -3175,12 +3175,15 @@ public class ComputerCaseGameTest {
         var player = test.makeMockServerPlayerInLevel();
         try {
             player.setPos(Vec3.atCenterOf(pos).add(0,0,2));
+            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, item("wrench"));
             block.defaultBlockState().useWithoutItem(level, player, new BlockHitResult(
                     Vec3.atCenterOf(pos),Direction.SOUTH,pos,false));
             test.assertTrue(player.containerMenu instanceof CaseMenu, "Robot has no hardware menu");
             var menu = player.containerMenu;
             menu.getSlot(0).set(item("cpu_3"));
             test.assertTrue(menu.stillValid(player), "Cannot edit the robot");
+            test.assertTrue(((RobotEntity)level.getBlockEntity(pos)).terminal().tier()
+                    == li.cil.oc.core.device.DisplayTier.ONE, "Robot needs a Tier 1 display");
             player.closeContainer();
             var saved = level.getBlockEntity(pos).saveWithFullMetadata(level.registryAccess());
             level.removeBlockEntity(pos);
@@ -3215,6 +3218,8 @@ public class ComputerCaseGameTest {
         pc.toggle();
         step(pc);
         var session = pc.session();
+        test.assertTrue(pc.screen() != null && pc.screen().depth() == 1 && pc.screen().width() == 50
+                && pc.screen().height() == 16, "Expected a 50x16 monochrome screen at boot");
         test.assertTrue(session != null && session.machine.node().components().containsValue("robot"),
                 "Robot controller unavailable " + pc.error());
         var id = pc.address();
@@ -3250,20 +3255,27 @@ public class ComputerCaseGameTest {
         try {
             player.setPos(Vec3.atCenterOf(origin).add(0, 0, 2));
             equip(menu(pc, player));
-            pc.toggle();
             level.getBlockState(origin).useWithoutItem(level, player,
                     new BlockHitResult(Vec3.atCenterOf(origin), Direction.SOUTH, origin, false));
             var terminal = player.containerMenu;
             test.assertTrue(terminal instanceof li.cil.oc.world.inventory.TerminalMenu, "Missing robot terminal");
+            test.assertTrue(terminal.slots.size() == 67 && terminal.getSlot(30).getItem().is(item("openos_disk").getItem()),
+                    "Missing combined cargo, equipment and player inventory");
+            test.assertTrue(terminal.clickMenuButton(player, 0) && pc.powered(), "Robot start button failed");
             await(test, pc, "OpenOS", 600);
+            test.assertTrue(pc.screen().width() == 50 && pc.screen().height() == 16 && pc.screen().depth() == 1,
+                    "Built-in screen exceeded Tier 1");
             command(terminal, player, "lua");
             for (int i = 0; i < 80; i++) step(pc);
             command(terminal, player, "require('robot').up()");
             for (int i = 0; i < 120 && pc.getBlockPos().equals(origin); i++) step(pc);
             test.assertTrue(pc.getBlockPos().equals(origin.above()) && terminal.stillValid(player),
                     "OpenOS robot command failed " + text(pc));
-            pc.toggle();
-            test.assertFalse(terminal.stillValid(player), "Terminal stayed open after shutdown");
+            test.assertTrue(terminal.clickMenuButton(player, 0) && !pc.powered() && terminal.stillValid(player),
+                    "Robot controls unavailable after shutdown");
+            player.setPos(Vec3.atCenterOf(origin).add(0, 0, 30));
+            test.assertFalse(terminal.stillValid(player) || terminal.clickMenuButton(player, 0) || pc.powered(),
+                    "Out-of-range player can control the robot");
         } finally {
             level.getServer().getPlayerList().remove(player);
         }
@@ -3291,13 +3303,12 @@ public class ComputerCaseGameTest {
         var player = test.makeMockServerPlayerInLevel();
         try {
             player.setPos(Vec3.atCenterOf(pos).add(0, 0, 2));
-            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, item("wrench"));
             level.getBlockState(pos).useWithoutItem(level, player,
                     new BlockHitResult(Vec3.atCenterOf(pos), Direction.SOUTH, pos, false));
             var cargo = player.containerMenu;
-            test.assertTrue(cargo instanceof net.minecraft.world.inventory.ChestMenu, "No robot cargo");
+            test.assertTrue(cargo instanceof li.cil.oc.world.inventory.TerminalMenu && cargo.slots.size() == 67, "No robot cargo");
             cargo.getSlot(0).set(new ItemStack(Items.STONE, 3));
-            cargo.getSlot(1).set(new ItemStack(Items.IRON_PICKAXE));
+            cargo.getSlot(27).set(new ItemStack(Items.IRON_PICKAXE));
             equip(menu(pc, player));
             firmware(pc, """
                     local r = component.proxy(component.list("robot")())
@@ -3306,9 +3317,7 @@ public class ComputerCaseGameTest {
                     assert(r.place(1))
                     assert(not r.move(1))
                     assert(not r.place(1))
-                    assert(not r.swing(1))
-                    r.select(2)
-                    assert(r.swing(1))
+                    assert(r.inventorySize() == 27 and r.swing(1))
                     assert(r.move(1))
                     while true do computer.pullSignal() end
                     """);
@@ -3319,7 +3328,7 @@ public class ComputerCaseGameTest {
                 placed |= level.getBlockState(pos.above()).is(Blocks.STONE);
             }
             test.assertTrue(placed && pc.getBlockPos().equals(pos.above()) && cargo.stillValid(player)
-                    && cargo.getSlot(0).getItem().getCount() == 1 && cargo.getSlot(1).getItem().isDamaged()
+                    && cargo.getSlot(0).getItem().getCount() == 1 && cargo.getSlot(27).getItem().isDamaged()
                     && cargo.getSlot(2).getItem().is(Items.STONE), "Failed robot work " + pc.error());
             pc.toggle();
             var dest = pc.getBlockPos();
@@ -3330,7 +3339,7 @@ public class ComputerCaseGameTest {
             player.closeContainer();
             level.getBlockState(dest).useWithoutItem(level, player,
                     new BlockHitResult(Vec3.atCenterOf(dest), Direction.SOUTH, dest, false));
-            test.assertTrue(player.containerMenu.getSlot(1).getItem().isDamaged(), "Lost cargo on reload");
+            test.assertTrue(player.containerMenu.getSlot(27).getItem().isDamaged(), "Lost cargo on reload");
         } finally {
             level.getServer().getPlayerList().remove(player);
         }
@@ -3371,6 +3380,7 @@ public class ComputerCaseGameTest {
         test.setBlock(POS.south(2), OCBlocks.ROBOT.get());
         var pc = test.getBlockEntity(POS.south(2), RobotEntity.class).computer();
         var pos = pc.getBlockPos();
+        level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
         level.setBlockAndUpdate(pos.above(), Blocks.CHEST.defaultBlockState());
         var chest = (net.minecraft.world.Container) level.getBlockEntity(pos.above());
         chest.setItem(0, new ItemStack(Items.DIAMOND));
@@ -3383,6 +3393,7 @@ public class ComputerCaseGameTest {
                 assert(r.detect(1))
                 assert(not r.move(1))
                 assert(not r.use(1))
+                assert(not r.swing(0))
                 assert(not r.swing(1))
                 assert(r.use(3))
                 while true do computer.pullSignal() end
@@ -3397,7 +3408,7 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
-    public void testRobotTerrain(GameTestHelper test) {
+    public void testRobotTerrain(GameTestHelper test) throws Exception {
         var level = test.getLevel();
         test.setBlock(POS, OCBlocks.ROBOT.get());
         var chassis = test.getBlockEntity(POS, RobotEntity.class);
@@ -3421,11 +3432,17 @@ public class ComputerCaseGameTest {
         test.assertTrue(host.move(east) && host.move(west), "Layered snow stopped the robot");
         level.setBlockAndUpdate(target, Blocks.SNOW.defaultBlockState());
         var protectedPos = new java.util.concurrent.atomic.AtomicReference<>(target);
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
         net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.BEFORE.register(
-                (world, player, location, state, entity) -> !location.equals(protectedPos.get()));
+                (world, player, location, state, entity) -> !location.equals(protectedPos.get()) || attempts.incrementAndGet() > 2);
         try {
             test.assertTrue(host.detect(east).blocked() && !host.move(east) && level.getBlockState(target).is(Blocks.SNOW),
                     "Robot cleared protected snow");
+            var controller = new li.cil.oc.core.device.Robot(host, "Test", east);
+            var component = new Component<>(li.cil.oc.core.device.Robot.TYPE, controller);
+            test.assertTrue(Boolean.TRUE.equals(component.invoke("move", (n, a) -> true, 3)[0])
+                    && host.move(west), "Allowed snow move failed");
+            test.assertTrue(attempts.get() == 3, "Expected one permission event per action, got " + attempts.get());
         } finally {
             protectedPos.set(null);
         }

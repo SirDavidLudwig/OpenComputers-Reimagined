@@ -5,6 +5,7 @@ import li.cil.oc.client.gui.screens.inventory.DiskDriveScreen;
 import li.cil.oc.client.gui.screens.inventory.RackScreen;
 import li.cil.oc.client.gui.screens.inventory.RaidScreen;
 import li.cil.oc.client.gui.screens.inventory.RelayScreen;
+import li.cil.oc.client.gui.screens.inventory.RobotScreen;
 import li.cil.oc.client.gui.screens.inventory.TerminalScreen;
 import li.cil.oc.client.renderer.blockentity.CaseRenderer;
 import li.cil.oc.client.renderer.blockentity.DiskDriveRenderer;
@@ -30,6 +31,7 @@ public final class OpenComputersClient {
 
         OCMenuTypes.COMPUTER_CASE.listen(CaseScreen::register);
         OCMenuTypes.TERMINAL.listen(TerminalScreen::register);
+        OCMenuTypes.ROBOT.listen(RobotScreen::register);
         OCMenuTypes.DISK_DRIVE.listen(DiskDriveScreen::register);
         OCMenuTypes.RACK.listen(RackScreen::register);
         OCMenuTypes.RAID.listen(RaidScreen::register);

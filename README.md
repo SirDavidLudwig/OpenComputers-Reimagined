@@ -546,8 +546,8 @@ The [robot component](core/src/main/java/li/cil/oc/core/device/Robot.java) runs 
 
 #### Try a robot in Minecraft
 
-1. Place a **Robot** from Creative. It faces you. Right-click the powered-off chassis and install a CPU, RAM, GPU, EEPROM and OpenOS floppy. The screen and keyboard are built in.
-2. Start it with the power button or crouch-right-click with an empty hand. Right-click the running robot to open its terminal. The terminal follows the robot while you stay in reach.
+1. Place a **Robot** from Creative. It faces you. Right-click with a **Scrench** to install a CPU, RAM, GPU, EEPROM and OpenOS floppy.
+2. Right-click normally for the built-in Tier 1 terminal (50×16, monochrome), power button, battery gauge, equipment and cargo. The same window stays open when the robot shuts down or moves within reach. Crouch-right-click with an empty hand to toggle power directly.
 3. Type `lua`, then try the following with air above the robot.
 
 ```lua
@@ -559,7 +559,9 @@ r.detect()
 r.forward()
 ```
 
-Use the current floppy or copy `/lib/robot.lua` from it to an older OpenOS installation. Right-click with a **Scrench** to open 27 cargo slots. Use `r.select(1)` to choose a block or tool. `r.place()` places a block, `r.swing()` mines with the selected stack and leaves drops in the world, and `r.use()` activates a block empty-handed. Append `Up` or `Down` to target those directions. Movement requires clear air in a loaded, ticking chunk. World actions use a loader-provided simulated player and skip block entities such as chests.
+Use the current floppy or copy `/lib/robot.lua` from it to an older OpenOS installation. Scroll the four-column cargo grid to access all 27 slots. The highlighted slot is selected with `r.select(1)` through `r.select(27)`. The row beneath holds a tool, two cards and a floppy. `r.place()` uses the selected block. `r.swing()` mines with the equipped tool, falling back to the selected stack when the tool slot is empty. Drops stay in the world. `r.use()` activates a block empty-handed. Append `Up` or `Down` to target those directions.
+
+Robots can move into air and clear liquids and replaceable blocks such as snow layers and short grass in loaded, ticking chunks. Clearing checks the loader's block break permissions. Solid snow blocks, non-replaceable decorations such as torches, and block entities such as chests stop the robot. World actions use a loader-provided simulated player.
 
 The chassis uses tier 3 sockets and a private component network. Wireless cards follow the robot. The global unlimited power and per-tick charging settings apply. Breaking the chassis drops hardware and cargo separately. Survival assembly, charging stations, combat and tool upgrades are outside this milestone.
 

@@ -43,9 +43,9 @@ public final class CaseScreen extends AbstractContainerScreen<CaseMenu> {
     private static Component label(String name) { return Component.translatable("gui.opencomputers." + name); }
     private void send(int id) { minecraft.gameMode.handleInventoryButtonClick(menu.containerId, id); }
 
-    private static final class IconButton extends Button {
+    static final class IconButton extends Button {
         private final Identifier sheet;
-        private boolean toggled;
+        boolean toggled;
 
         IconButton(int x, int y, Component name, Identifier sheet, OnPress action) {
             super(x, y, 18, 18, name, action, DEFAULT_NARRATION);

@@ -48,6 +48,8 @@ public final class Robot {
         /** Absent when the chassis has no cargo slots. */
         default Inventory inventory() { return null; }
         Detection detect(Direction direction);
+        /** A host can defer permission events until move commits, avoiding duplicate notifications. */
+        default Detection checkMove(Direction direction) { return detect(direction); }
         /** Recheck the destination and move atomically. Leave the world unchanged on rejection. */
         boolean move(Direction direction);
         default Result interact(Interaction request) { return new Result(false, "unsupported"); }
@@ -190,7 +192,7 @@ public final class Robot {
 
     private Object[] move(CallContext caller, Arguments args) {
         var direction = side(args, true);
-        var target = host.detect(direction);
+        var target = host.checkMove(direction);
         if (target.blocked()) {
             caller.pause(ACTION_TICKS);
             return new Object[]{null, target.kind()};

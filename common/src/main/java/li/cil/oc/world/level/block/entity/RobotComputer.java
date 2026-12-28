@@ -1,7 +1,9 @@
 package li.cil.oc.world.level.block.entity;
 
 import com.mojang.serialization.Codec;
+import li.cil.oc.core.device.DisplayTier;
 import li.cil.oc.core.device.Robot;
+import li.cil.oc.world.inventory.RobotMenu;
 import li.cil.oc.core.runtime.EnergyBuffer;
 import li.cil.oc.core.runtime.Machine;
 import net.minecraft.core.BlockPos;
@@ -10,6 +12,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.Containers;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -22,11 +25,12 @@ import java.nio.ByteBuffer;
 
 import static net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING;
 
-final class RobotComputer extends ComputerCaseEntity {
+public final class RobotComputer extends ComputerCaseEntity {
+    public static final int CARGO_SIZE = 27;
     Robot robot;
     private RobotEntity chassis;
     private boolean running;
-    final EmbeddedScreen terminal;
+    public final EmbeddedScreen terminal;
     final RobotCargo cargo = new RobotCargo(this);
 
     RobotComputer(RobotEntity chassis) {
@@ -35,14 +39,20 @@ final class RobotComputer extends ComputerCaseEntity {
         terminal = new EmbeddedScreen(chassis) {
             @Override void link() { port.connect(RobotComputer.this.port); }
             @Override public boolean accessible(Player player) {
-                return running && RobotComputer.this.accessible(player);
+                return RobotComputer.this.accessible(player);
+            }
+            @Override public DisplayTier tier() { return DisplayTier.ONE; }
+            @Override public RobotMenu createMenu(int id, Inventory inventory, Player player) {
+                return new RobotMenu(id, inventory, RobotComputer.this);
             }
         };
         robot = new Robot(cargo, "Robot", Robot.Direction.valueOf(chassis.getBlockState().getValue(FACING).name()));
     }
 
     @Override Direction front() { return Direction.valueOf(robot.facing().name()); }
-    @Override EnergyBuffer power() { return robot.battery(); }
+    public int selectedSlot() { return robot.selectedSlot(); }
+    public Container cargo() { return cargo; }
+    @Override public EnergyBuffer power() { return robot.battery(); }
     @Override void supply(Machine machine) { machine.usePower(power(), Robot.COST_PER_TICK); }
 
     boolean relocate(BlockPos to, Direction direction) {
