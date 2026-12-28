@@ -27,7 +27,8 @@ public final class Machine implements CallContext, AutoCloseable {
 
     private static final double RUN_COST = 0.5 * PowerConsumer.INTERVAL_TICKS;
     private static final double SLEEP_COST = RUN_COST * 0.1;
-    private final EnergyBuffer power = new EnergyBuffer();
+    private EnergyBuffer power = new EnergyBuffer();
+    private boolean hostPower;
 
     private final RuntimeHost host;
     private final String name;
@@ -119,9 +120,16 @@ public final class Machine implements CallContext, AutoCloseable {
         var current = context;
         return state == State.RUNNING && current != null && current.pauseTicks() > 0 ? State.SLEEPING : state;
     }
+    /** A host-owned battery outlives this session and is restored by its owner. */
+    public void usePower(EnergyBuffer buffer) {
+        if (state != State.STOPPED) throw new IllegalStateException("Machine is running");
+        power = java.util.Objects.requireNonNull(buffer);
+        hostPower = true;
+    }
+
     public EnergyBuffer power() { return power; }
-    @Override public double energy() { return power.unlimited() ? Double.POSITIVE_INFINITY : power.stored(); }
-    @Override public double maxEnergy() { return power.capacity(); }
+    @Override public double energy() { return power.unlimited() ? Double.POSITIVE_INFINITY : power.totalStored(); }
+    @Override public double maxEnergy() { return power.unlimited() ? power.capacity() : power.totalCapacity(); }
     @Override public boolean consumeEnergy(double amount) { return power.consume(amount); }
 
     public Exception lastError() { return lastError; }
@@ -471,7 +479,7 @@ public final class Machine implements CallContext, AutoCloseable {
         for (int i = 0; i < count; i++) signals.add(Signal.read(in, hardware.memoryBytes()));
         double oldCapacity = power.capacity(), oldCharge = power.stored();
         boolean oldMode = power.unlimited();
-        if (savedPower != null) power.configure(savedPower.capacity(), savedPower.stored(), savedPower.unlimited());
+        if (!hostPower && savedPower != null) power.configure(savedPower.capacity(), savedPower.stored(), savedPower.unlimited());
         try {
             if (!start(true)) throw new IOException("Cannot start machine", lastError);
             context.restore(uptime, signals);
@@ -484,7 +492,7 @@ public final class Machine implements CallContext, AutoCloseable {
             gameTick = clock;
         } catch (Exception error) {
             if (engine != null) finish(error);
-            power.configure(oldCapacity, oldCharge, oldMode);
+            if (!hostPower) power.configure(oldCapacity, oldCharge, oldMode);
             throw new IOException("Cannot resume machine", error);
         }
     }

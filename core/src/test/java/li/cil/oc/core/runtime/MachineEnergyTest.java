@@ -384,4 +384,52 @@ class MachineEnergyTest {
             assertEquals(15, pc.energy());
         }
     }
+
+    @Test void linkedReservesSplitAndBalanceWithoutCreatingEnergy() {
+        var graph = new ComponentNetwork();
+        var left = graph.addNode(Visibility.NONE);
+        var right = graph.addNode(Visibility.NONE);
+        var a = left.addBuffer();
+        var b = right.addBuffer();
+        a.configure(10, 2, false);
+        b.configure(30, 8, false);
+        left.connect(right);
+        assertEquals(10, a.totalStored());
+        assertEquals(40, b.totalCapacity());
+        assertFalse(a.consume(11));
+        assertEquals(2, a.stored());
+        assertTrue(a.consume(7.5));
+        assertEquals(2.5, b.stored());
+        assertEquals(37.5, b.charge(50));
+        left.disconnect(right);
+        assertEquals(10, a.totalStored());
+        assertTrue(b.consume(30));
+        EnergyBuffer.balance(java.util.List.of(a, b, a));
+        assertEquals(2.5, a.stored());
+        assertEquals(7.5, b.stored());
+        left.connect(right);
+        right.remove();
+        assertEquals(2.5, a.totalStored());
+        assertEquals(7.5, b.totalStored());
+    }
+
+    @Test void machineCanRunOffAConnectedBufferWithoutRestoringOverTheHost() throws Exception {
+        var runtime = runtime(ctx -> () -> new Sleep(20));
+        var plug = runtime.network().addNode(Visibility.NONE);
+        var supply = runtime.network().addNode(Visibility.NONE);
+        var power = plug.addBuffer();
+        power.configure(10, 0, false);
+        supply.addBuffer().configure(100, 25, false);
+        plug.connect(supply);
+        try (var pc = runtime.createMachine("test", id)) {
+            pc.usePower(power);
+            assertEquals(25, pc.energy());
+            assertEquals(110, pc.maxEnergy());
+            assertTrue(pc.start());
+            assertTrue(pc.consumeEnergy(8));
+            assertEquals(17, power.totalStored());
+            plug.disconnect(supply);
+            assertFalse(pc.consumeEnergy(1));
+        }
+    }
 }

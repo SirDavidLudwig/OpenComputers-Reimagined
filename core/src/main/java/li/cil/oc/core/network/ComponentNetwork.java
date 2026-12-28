@@ -17,6 +17,7 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import li.cil.oc.core.runtime.EnergyBuffer;
 import java.util.function.Predicate;
 
 /** Topology changes run on one host thread. Workers read published discovery snapshots. */
@@ -75,6 +76,9 @@ public final class ComponentNetwork {
         while (!pending.isEmpty()) {
             var group = pending.getFirst().connected();
             pending.removeAll(group);
+            var batteries = group.stream().map(n -> n.buffer).filter(Objects::nonNull).toList();
+            EnergyBuffer.link(batteries);
+            for (var node : group) node.networkPower = batteries.isEmpty() ? null : batteries.getFirst();
             var computers = group.stream().filter(n -> n.caller != null).toList();
             var ports = new HashMap<Object, Component.Port>();
             for (var node : group) {
@@ -133,6 +137,19 @@ public final class ComponentNetwork {
             this.caller = caller;
         }
 
+        private EnergyBuffer buffer, networkPower;
+
+        public EnergyBuffer addBuffer() {
+            checkActive();
+            if (buffer != null) throw new IllegalStateException("Already has a buffer");
+            buffer = new EnergyBuffer(ComponentNetwork.this);
+            refresh(List.of(this));
+            return buffer;
+        }
+
+        public EnergyBuffer buffer() { return buffer; }
+        public EnergyBuffer networkPower() { return networkPower; }
+
         public UUID address() {
             return address;
         }
@@ -190,7 +207,7 @@ public final class ComponentNetwork {
 
         // During a batch even a hidden leaf may still be visible in the published view.
         private boolean isPassiveLeaf() {
-            return deferred == null && caller == null && visibility == Visibility.NONE && neighbors.size() == 1;
+            return deferred == null && buffer == null && caller == null && visibility == Visibility.NONE && neighbors.size() == 1;
         }
 
         public boolean disconnect(Node other) {
@@ -209,6 +226,8 @@ public final class ComponentNetwork {
             List<Node> affected = isPassiveLeaf() ? List.of() : List.copyOf(neighbors);
             neighbors.clear();
             removed = true;
+            if (buffer != null) EnergyBuffer.link(List.of(buffer));
+            networkPower = null;
             if (component != null && component.device() instanceof Component.NodeListener device) device.removed();
             observers = List.of();
             publish(new View(Map.of(), Map.of()));
