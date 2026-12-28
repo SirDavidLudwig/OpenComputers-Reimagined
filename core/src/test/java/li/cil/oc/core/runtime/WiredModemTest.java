@@ -51,6 +51,30 @@ class WiredModemTest {
         }
     }
 
+    @Test
+    void wakeMatchesClosedPortsAndHonorsDestinationAndFuzzyFlag() throws Exception {
+        var sender = new Station();
+        var receiver = new Station();
+        sender.card.connect(receiver.card);
+        assertArrayEquals(new Object[]{null, false}, receiver.call("setWakeMessage", "rise"));
+        assertArrayEquals(new Object[]{"rise", false}, receiver.call("getWakeMessage"));
+        receiver.machine.stop();
+        sender.call("send", UUID.randomUUID().toString(), 1, "rise");
+        sender.call("broadcast", 1, "rise", "extra");
+        sender.call("broadcast", 1, 123);
+        assertEquals(Machine.State.STOPPED, receiver.machine.state());
+        sender.call("broadcast", 1, "rise".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(Machine.State.RUNNING, receiver.machine.state());
+        assertArrayEquals(new Object[]{"rise", false}, receiver.call("setWakeMessage", "new", true));
+        receiver.machine.stop();
+        sender.call("send", receiver.card.address().toString(), 65535, "new", true);
+        assertEquals(Machine.State.RUNNING, receiver.machine.state());
+        assertArrayEquals(new Object[]{"new", true}, receiver.call("setWakeMessage", null, false));
+        receiver.machine.stop();
+        sender.call("broadcast", 1, "new");
+        assertEquals(Machine.State.STOPPED, receiver.machine.state());
+    }
+
     private final class Station {
         final Machine machine = runtime.createMachine("test", UUID.randomUUID());
         final ComponentNetwork.Node card = runtime.network().addNode(NETWORK);

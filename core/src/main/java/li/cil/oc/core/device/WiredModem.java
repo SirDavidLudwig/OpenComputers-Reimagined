@@ -23,6 +23,8 @@ public final class WiredModem implements Component.Detachable {
     public static final ComponentType<WiredModem> TYPE = new ComponentType<>("modem", Map.of(
             "isWired", new Callback<>("Wired transport", (d,c,a) -> new Object[]{true}),
             "isWireless", new Callback<>("Wireless transport", (d,c,a) -> new Object[]{false}),
+            "getWakeMessage", new Callback<>("Wake message and fuzzy matching", (d,c,a) -> d.wakeSettings()),
+            "setWakeMessage", new Callback<>("Replace or clear the wake message", (d,c,a) -> d.setWake(a)),
             "maxPacketSize", new Callback<>("Payload byte limit", (d,c,a) -> new Object[]{MAX_BYTES}),
             "open", new Callback<>("Listen on a port", (d,c,a) -> d.open(c, port(a, 0))),
             "isOpen", new Callback<>("Check listener", (d,c,a) -> new Object[]{d.ports.containsKey(port(a, 0))}),
@@ -48,6 +50,27 @@ public final class WiredModem implements Component.Detachable {
 
     public WiredModem(ComponentNetwork.Node node) {
         this.node = Objects.requireNonNull(node);
+    }
+
+    private String wakeMessage;
+    private boolean fuzzy;
+
+    private Object[] wakeSettings() { return new Object[]{wakeMessage, fuzzy}; }
+
+    private Object[] setWake(Arguments args) {
+        var old = wakeSettings();
+        String message = args.isDefined(0) ? args.checkString(0) : null;
+        if (message != null && message.getBytes(UTF_8).length > MAX_BYTES)
+            throw new IllegalArgumentException("wake message too large");
+        fuzzy = args.isDefined(1) ? args.checkBoolean(1) : fuzzy;
+        wakeMessage = message;
+        return old;
+    }
+
+    private void wake(Object[] message) {
+        if (wakeMessage == null || message.length < 4 || (!fuzzy && message.length != 4)) return;
+        var first = message[3] instanceof byte[] bytes ? new String(bytes, UTF_8) : message[3];
+        if (wakeMessage.equals(first)) node.observers().forEach(CallContext::start);
     }
 
     private static int port(Arguments args, int index) {
@@ -85,8 +108,11 @@ public final class WiredModem implements Component.Detachable {
             if (remaining < 0) throw new IllegalArgumentException("packet too large");
             message[3 + i] = value;
         }
-        node.emitAtPeers(WiredModem.class, peer -> peer.ports.containsKey(port) &&
-                (destination == null || destination.equals(peer.node.address())), "modem_message", message);
+        node.emitAtPeers(WiredModem.class, peer -> {
+            if (destination != null && !destination.equals(peer.node.address())) return false;
+            peer.wake(message);
+            return peer.ports.containsKey(port);
+        }, "modem_message", message);
         return new Object[]{true};
     }
 

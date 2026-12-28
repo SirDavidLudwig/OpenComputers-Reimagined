@@ -3,6 +3,9 @@ package li.cil.oc.core.component;
 /** Services provided by the computer making this call, not by the device. */
 @FunctionalInterface
 public interface CallContext {
+    /** Request a cold start, for example after a modem receives its wake message. */
+    default boolean start() { return false; }
+
     default double energy() { return Double.POSITIVE_INFINITY; }
     default double maxEnergy() { return 500; }
 

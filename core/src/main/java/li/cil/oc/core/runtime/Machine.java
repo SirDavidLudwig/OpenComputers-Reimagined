@@ -169,7 +169,7 @@ public final class Machine implements CallContext, AutoCloseable {
         }
     }
 
-    public boolean start() { return start(false); }
+    @Override public boolean start() { return start(false); }
 
     private boolean start(boolean restoring) {
         if (busy || engine != null || state == State.CLOSED) return false;
