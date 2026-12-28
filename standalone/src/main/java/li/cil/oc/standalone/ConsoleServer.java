@@ -44,12 +44,18 @@ final class ConsoleServer implements AutoCloseable {
     }
 
     static ConsoleServer start(Path folder, boolean openOS, Integer distance) throws Exception {
+        return start(folder, openOS, distance, false);
+    }
+
+    static ConsoleServer start(Path folder, boolean openOS, Integer distance, boolean relay) throws Exception {
+        if (relay && !Integer.valueOf(0).equals(distance)) throw new IllegalArgumentException("Relay needs two wired computers");
         if (distance != null && distance < 0) throw new IllegalArgumentException("Negative distance");
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         Computer pc = null, peer = null;
         try {
             pc = Computer.open(folder, openOS);
             if (distance != null) peer = Computer.open(folder.resolve("peer"), openOS, pc, distance);
+            if (relay) peer.insertRelay(pc);
             return new ConsoleServer(server, pc, peer);
         } catch (Exception failure) {
             server.stop(0);

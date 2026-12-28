@@ -170,7 +170,7 @@ socket("memory2","Memory 2",memory);
 socket("caseGpu","Graphics",["Empty","Tier 1","Tier 2","Tier 3"]);
 socket("modems","Network",["Empty","1 wired card",["radio1","Wireless T1"],["radio2","Wireless T2"],
   [2,"2 wired cards"],["wired+radio1","Wired + wireless T1"],["wired+radio2","Wired + wireless T2"],
-  ["radio1+radio1","2 wireless T1"],["radio1+radio2","Wireless T1 + T2"],["radio2+radio2","2 wireless T2"]]);
+  ["radio1+radio1","2 wireless T1"],["radio1+radio2","Wireless T1 + T2"],["radio2+radio2","2 wireless T2"],["linked","Linked card"]]);
 socket("chip","EEPROM",["Empty","Chip A","Chip B"]);
 socket("bay1","Drive 1",disks);
 socket("bay2","Drive 2",disks);
@@ -191,7 +191,7 @@ function assembly(view) {
   el("floppy").hidden = el("floppy").labels[0].hidden = level < 3;
   if (el("gpuTier")) for (const o of el("gpuTier").options) o.disabled = Number(o.value) > level;
   const tier = Number(el("caseTier").value);
-  const max = [3,tier,2*tier,2*tier,tier,tier < 3 ? 2 : 9,2,tier,tier-1];
+  const max = [3,tier,2*tier,2*tier,tier,tier < 3 ? 2 : tier === 3 && el("caseGpu").value === "3" ? 9 : 10,2,tier,tier-1];
   let error = "";
   sockets.forEach((s,i) => {
     s.parentElement.hidden = i >= 7 && !view.openOS;

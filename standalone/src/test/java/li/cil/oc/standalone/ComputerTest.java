@@ -57,6 +57,31 @@ class ComputerTest {
         }
     }
 
+    @Test void twoWebMachinesUseAnIsolatedRelayAndCanSwitchToLinkedCards() throws Exception {
+        try (var a=Computer.open(folder);
+             var b=Computer.open(folder.resolve("peer"),false,a,0)) {
+            b.insertRelay(a);
+            settle(a);
+            settle(b);
+            assertTrue(a.devices().containsValue("relay"));
+            assertTrue(b.devices().containsValue("relay"));
+            String modem = "m=component.proxy(next(component.list('modem'))); ";
+            enter(b, modem + "m.setWakeMessage('boot')");
+            b.power("stop");
+            enter(a, modem + "m.broadcast(1,'boot')");
+            assertFalse(b.running());
+            for (int i=0;i<5;i++) b.tick();
+            assertTrue(b.running());
+            settle(b);
+            for (var pc : java.util.List.of(a,b)) pc.configure("3 TWO K512 K512 2 linked 1 1 0");
+            String tunnel = "t=component.proxy(next(component.list('tunnel'))); ";
+            enter(b,tunnel + "t.setWakeMessage('link')");
+            b.power("stop");
+            enter(a,tunnel + "t.send('link')");
+            assertTrue(b.running());
+        }
+    }
+
     @Test void radioSettingsAndOpenPortsFollowTheCardThroughResumeAndHotSwap() throws Exception {
         String radio = "3 TWO K512 K512 2 radio2 1 1 0";
         try (var pc = Computer.open(folder)) {

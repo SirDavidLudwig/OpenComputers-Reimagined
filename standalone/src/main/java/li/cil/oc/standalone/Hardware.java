@@ -21,7 +21,7 @@ record Hardware(int tier, Cpu cpu, Ram first, Ram second, int gpu, String networ
             case "0" -> List.of();
             case "1" -> List.of("modem");
             case "2" -> List.of("modem", "modem-2");
-            case "radio1", "radio2" -> List.of(network);
+            case "radio1", "radio2", "linked" -> List.of(network);
             case "wired+radio1" -> List.of("modem", "radio1");
             case "wired+radio2" -> List.of("modem", "radio2");
             case "radio1+radio1" -> List.of("radio1", "radio1-2");

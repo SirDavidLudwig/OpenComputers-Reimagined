@@ -286,7 +286,7 @@ class ConsoleServerTest {
             var home = server.url();
             var token = "Bearer " + home.getFragment();
             var script = request(client, home.resolve("/app.js"), null, null).body();
-            for (String cards : java.util.List.of("radio1", "radio2", "wired+radio2", "radio1+radio2")) {
+            for (String cards : java.util.List.of("radio1", "radio2", "linked", "wired+radio2", "radio1+radio2")) {
                 assertTrue(script.contains("\"" + cards + "\""), cards);
                 var selection = "3 TWO K512 K512 2 " + cards + " 1 1 0";
                 assertEquals(204, request(client, home.resolve("/hardware"), token, selection).statusCode());

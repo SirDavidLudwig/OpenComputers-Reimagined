@@ -7,15 +7,17 @@ public final class Main {
         boolean openOS = args.length > 0 && args[0].equals("--openos");
         int index = openOS ? 1 : 0;
         Integer distance = null;
+        boolean relay = false;
         if (args.length > index && args[index].startsWith("--peer=")) {
             String value = args[index++].substring("--peer=".length());
-            distance = value.equals("wire") ? 0 : Integer.parseInt(value);
-            if (distance < 1 && !value.equals("wire")) throw new IllegalArgumentException("Expected a positive distance or wire");
+            relay = value.equals("relay");
+            distance = relay || value.equals("wire") ? 0 : Integer.parseInt(value);
+            if (distance < 1 && !relay && !value.equals("wire")) throw new IllegalArgumentException("Expected a positive distance, wire or relay");
         }
-        if (args.length > index + 1) throw new IllegalArgumentException("Usage: [--openos] [--peer=wire|distance] [directory]");
+        if (args.length > index + 1) throw new IllegalArgumentException("Usage: [--openos] [--peer=wire|relay|distance] [directory]");
         String defaultFolder = openOS ? "run/openos" : "run";
         var folder = Path.of(args.length == index ? defaultFolder : args[index]).toAbsolutePath().normalize();
-        var server = ConsoleServer.start(folder, openOS, distance);
+        var server = ConsoleServer.start(folder, openOS, distance, relay);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
                 server.close();

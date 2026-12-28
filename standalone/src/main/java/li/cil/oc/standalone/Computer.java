@@ -22,6 +22,8 @@ import li.cil.oc.core.device.Keyboard;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.device.Modem;
+import li.cil.oc.core.device.Relay;
+import li.cil.oc.core.device.TunnelNetwork;
 import li.cil.oc.core.device.WirelessNetwork;
 import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.lua.OpenOS;
@@ -143,11 +145,14 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     private final ComponentNetwork network;
     private final WirelessNetwork air;
+    private final TunnelNetwork links;
+    private Relay relay;
 
     @Override public ComponentNetwork componentNetwork() { return network; }
 
     private Computer(Path file, FileChannel lock, boolean openOS, Computer primary, int distance) throws Exception {
         network = primary != null && distance == 0 ? primary.network : new ComponentNetwork();
+        links = primary == null ? new TunnelNetwork() : primary.links;
         air = primary == null ? new WirelessNetwork() : primary.air;
         this.file = file;
         this.openOS = openOS;
@@ -310,13 +315,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
                     } + suffix;
                     var node = runtime.network().addNode(address(key), NETWORK);
                     var modem = Modem.attach(node, kind, air, position);
-                    modems.put(key, new Card(node, modem, kind == Modem.Kind.WIRELESS_2 ? 2 : 1));
-                    modem.configure(radioSettings.getOrDefault(key, modem.settings()), new Modem.Host() {
-                        @Override public boolean active() { return machine.device(node.address()) == modem; }
-                        @Override public void wake() { if (!running()) power("start"); }
-                    });
+                    addCard(key, node, modem, kind == Modem.Kind.WIRELESS_2 ? 2 : 1, radioSettings);
                 }
             }
+            var linked = runtime.network().addNode(address("linked"),NETWORK);
+            addCard("linked", linked, links.attach(linked, (primary == null ? this : primary).address("pair")), 3, radioSettings);
             if (!modems.keySet().containsAll(radioSettings.keySet())) throw new IOException("Unknown modem");
             floppy = insert(selection, floppyCrc, floppyHead, false);
             if (!externalSelection.equals("disconnected"))
@@ -544,11 +547,19 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     String hardware() { return hardware.encode(); }
 
+    private void addCard(String key, ComponentNetwork.Node node, Modem modem, int tier, Map<String,Modem.Settings> settings) {
+        modems.put(key, new Card(node, modem, tier));
+        modem.configure(settings.getOrDefault(key, modem.settings()), new Modem.Host() {
+            @Override public boolean active() { return machine.device(node.address()) == modem; }
+            @Override public void wake() { if (!running()) power("start"); }
+        });
+    }
+
     Map<UUID, String> modemNames() {
         var names = new HashMap<UUID, String>();
         for (String key : hardware.cards()) {
             var card = modems.get(key);
-            names.put(card.node().address(), key.startsWith("modem") ? "Wired modem" : "Wireless modem T" + card.tier());
+            names.put(card.node().address(), key.equals("linked") ? "Linked card" : key.startsWith("modem") ? "Wired modem" : "Wireless modem T" + card.tier());
         }
         return names;
     }
@@ -578,8 +589,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private ComputerCase inventory(Hardware parts) {
         var slots = new EnumMap<Slot, Part>(Slot.class);
         if (parts.chip() != 0) slots.put(Slot.EEPROM, new Part(Kind.EEPROM, 1, chips[parts.chip() - 1]));
-        if (parts.gpu() != 0) slots.put(Slot.CARD1, new Part(Kind.CARD, parts.gpu(), gpuNode));
-        var socket = Slot.CARD2;
+        boolean linked = parts.network().equals("linked");
+        if (parts.gpu() != 0) slots.put(linked ? Slot.CARD2 : Slot.CARD1, new Part(Kind.CARD, parts.gpu(), gpuNode));
+        var socket = linked ? Slot.CARD1 : Slot.CARD2;
         for (String key : parts.cards()) {
             var card = modems.get(key);
             slots.put(socket, new Part(Kind.CARD, card.tier(), card.node()));
@@ -784,10 +796,25 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     void awaitExecution() { machine.awaitExecution(); }
 
+    void insertRelay(Computer primary) throws IOException {
+        relay = new Relay(network, address("relay"), air, new WirelessNetwork.Position(1,0,0));
+        var image = file.resolveSibling("relay.bin");
+        if (Files.exists(image)) {
+            if (Files.size(image) > 1024 * 1024) throw new IOException("Oversized relay image");
+            relay.restore(Files.readAllBytes(image));
+        }
+        network.batch(() -> {
+            machine.node().disconnect(primary.machine.node());
+            machine.node().connect(relay.side(0));
+            primary.machine.node().connect(relay.side(1));
+        });
+    }
+
     void tick() {
         if (!machine.executing()) awaitExecution();
         ticks++;
         machine.power().charge(supply);
+        if (relay != null) relay.tick();
         boolean wasRunning = running();
         checkpointDue |= ticks % 100 == 0;
         machine.tick();
@@ -1013,8 +1040,17 @@ final class Computer implements RuntimeHost, AutoCloseable {
     @Override
     public void close() throws IOException {
         try (lock; var media = floppy) {
-            try { saveDevices(); }
-            finally {
+            try {
+                saveDevices();
+                if (relay != null) {
+                    var temp = Files.createTempFile(file.getParent(), "relay", ".tmp");
+                    try {
+                        Files.write(temp, relay.save());
+                        Files.move(temp, file.resolveSibling("relay.bin"), ATOMIC_MOVE, REPLACE_EXISTING);
+                    } finally { Files.deleteIfExists(temp); }
+                }
+            } finally {
+                if (relay != null) relay.close();
                 machine.close();
                 modems.values().forEach(card -> card.node().remove());
                 closeExternal();
