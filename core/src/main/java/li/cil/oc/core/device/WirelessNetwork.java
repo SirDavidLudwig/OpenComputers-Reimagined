@@ -18,15 +18,22 @@ public final class WirelessNetwork {
         private Cell cell() { return new Cell(x >> 7, z >> 7); }
     }
 
-    private record Cell(int x, int z) {}
-    private final Map<Cell, Set<Modem>> cells = new HashMap<>();
-
-    void join(Modem modem) {
-        cells.computeIfAbsent(modem.position.cell(), key -> new LinkedHashSet<>()).add(modem);
+    interface Radio {
+        Position position();
+        int range();
+        boolean accepts(UUID destination, int port);
+        void receive(Packet packet, double distance);
     }
 
-    void leave(Modem modem) {
-        var key = modem.position.cell();
+    private record Cell(int x, int z) {}
+    private final Map<Cell, Set<Radio>> cells = new HashMap<>();
+
+    void join(Radio modem) {
+        cells.computeIfAbsent(modem.position().cell(), key -> new LinkedHashSet<>()).add(modem);
+    }
+
+    void leave(Radio modem) {
+        var key = modem.position().cell();
         var radios = cells.get(key);
         if (radios != null && radios.remove(modem) && radios.isEmpty()) cells.remove(key);
     }
@@ -50,8 +57,9 @@ public final class WirelessNetwork {
         }
     }
 
-    void route(Modem sender, double strength, UUID destination, int port, Map<Modem, Double> routes) {
-        var from = sender.position;
+    void send(Radio sender, double strength, Packet packet) {
+        var routes = new java.util.LinkedHashMap<Radio, Double>();
+        var from = sender.position();
         var center = from.cell();
         int radius = (int) Math.ceil(strength / 128);
         for (int x = center.x - radius; x <= center.x + radius; x++) {
@@ -59,15 +67,16 @@ public final class WirelessNetwork {
                 var radios = cells.get(new Cell(x, z));
                 if (radios == null) continue;
                 for (var peer : radios) {
-                    if (peer == sender || routes.containsKey(peer) || !peer.accepts(destination, port)) continue;
-                    var to = peer.position;
+                    if (peer == sender || !peer.accepts(packet.destination(), packet.port())) continue;
+                    var to = peer.position();
                     double dx = (double) to.x - from.x, dy = (double) to.y - from.y, dz = (double) to.z - from.z;
                     double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                    if (distance > 0 && distance <= peer.kind.range && distance - 1 < strength
+                    if (distance > 0 && distance <= peer.range() && distance - 1 < strength
                             && clear(from, to, strength - (distance - 1)))
                         routes.put(peer, distance);
                 }
             }
         }
+        routes.forEach((peer, distance) -> peer.receive(packet, distance));
     }
 }

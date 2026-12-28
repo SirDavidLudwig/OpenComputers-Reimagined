@@ -63,7 +63,7 @@ public record Signal(String name, Arguments arguments) {
         };
     }
 
-    void write(DataOutputStream out) throws IOException {
+    public void write(DataOutputStream out) throws IOException {
         writeValue(out, name);
         out.writeInt(arguments.count());
         for (int i = 0; i < arguments.count(); i++) writeValue(out, arguments.checkAny(i));
@@ -95,7 +95,7 @@ public record Signal(String name, Arguments arguments) {
         }
     }
 
-    static Signal read(DataInputStream in, int limit) throws IOException {
+    public static Signal read(DataInputStream in, int limit) throws IOException {
         if (!(readValue(in, limit, false) instanceof String name)) throw new IOException("Invalid event name");
         int count = in.readInt();
         if (count < 0 || count > limit / 8 || count > in.available()) throw new IOException("Invalid event size");

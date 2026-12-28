@@ -1,0 +1,163 @@
+package li.cil.oc.core.device;
+
+import li.cil.oc.core.component.Callback;
+import li.cil.oc.core.component.Component;
+import li.cil.oc.core.runtime.EnergyBuffer;
+import java.io.*;
+import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.network.ComponentNetwork;
+import li.cil.oc.core.network.ComponentNetwork.Node;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.Map;
+import java.util.UUID;
+
+import static li.cil.oc.core.network.Visibility.NETWORK;
+
+public final class Relay implements AutoCloseable, WirelessNetwork.Radio {
+    private static final ComponentType<Plug> TYPE = new ComponentType<>("relay", Map.of(
+            "getStrength", new Callback<>("Radio transmit range", (p,c,a) -> new Object[]{p.relay.strength}),
+            "setStrength", new Callback<>("Set radio range", (p,c,a) -> new Object[]{p.relay.strength(a.checkDouble(0))}),
+            "isRepeater", new Callback<>("Repeat incoming radio traffic", (p,c,a) -> new Object[]{p.relay.repeater}),
+            "setRepeater", new Callback<>("Toggle radio repeating", (p,c,a) -> new Object[]{p.relay.repeater = a.checkBoolean(0)})
+    ));
+
+    private record Plug(Relay relay, int side) implements Packet.Receiver {
+        @Override public void receive(Packet packet, double distance) { relay.enqueue(side, packet); }
+    }
+
+    private final WirelessNetwork air;
+    private final WirelessNetwork.Position position;
+    private int range;
+    private double strength;
+    private boolean repeater = true;
+    private EnergyBuffer power = new EnergyBuffer();
+    private record Pending(int source, Packet packet) {}
+    private final ArrayDeque<Pending> queue = new ArrayDeque<>();
+    private final Node[] sides = new Node[6];
+    private final UUID id;
+    private int delay = 5, batch = 1, capacity = 20, cooldown;
+    private boolean closed;
+
+    public Relay(ComponentNetwork graph, UUID id, WirelessNetwork air, WirelessNetwork.Position position) {
+        this.id = id;
+        this.air = air;
+        this.position = position;
+        power.configure(600, 600, true);
+        for (int i = 0; i < sides.length; i++) {
+            var address = UUID.nameUUIDFromBytes((id + "/" + i).getBytes(StandardCharsets.UTF_8));
+            var node = sides[i] = graph.addNode(address, NETWORK);
+            node.attach(new Component<>(TYPE, new Plug(this,i)), NETWORK);
+        }
+    }
+
+    public Node side(int i) { return sides[i]; }
+
+    public EnergyBuffer power() { return power; }
+
+    public void radio(int tier) {
+        int next = switch (tier) {
+            case 0 -> 0;
+            case 1 -> Modem.Kind.WIRELESS_1.range;
+            case 2 -> Modem.Kind.WIRELESS_2.range;
+            default -> throw new IllegalArgumentException("Invalid radio tier");
+        };
+        if (next == range) return;
+        if (range != 0) air.leave(this);
+        strength = range = next;
+        if (range != 0 && !closed) air.join(this);
+    }
+
+    private double strength(double value) {
+        if (Double.isNaN(value)) throw new IllegalArgumentException("Invalid strength");
+        return strength = Math.clamp(value, 0, range);
+    }
+
+    @Override public int range() { return range; }
+    @Override public WirelessNetwork.Position position() { return position; }
+    @Override public boolean accepts(UUID destination, int port) { return !closed && queued() < capacity; }
+    @Override public void receive(Packet packet, double distance) { enqueue(-1, packet); }
+
+    public byte[] save() {
+        var bytes = new ByteArrayOutputStream();
+        try (var out = new DataOutputStream(bytes)) {
+            out.writeByte(1);
+            out.writeDouble(strength);
+            out.writeBoolean(repeater);
+            power.write(out);
+            out.writeByte(cooldown);
+            out.writeByte(queued());
+            for (var entry : queue) {
+                out.writeByte(entry.source);
+                entry.packet.write(out);
+            }
+        } catch (IOException impossible) { throw new UncheckedIOException(impossible); }
+        return bytes.toByteArray();
+    }
+
+    public void restore(byte[] state) throws IOException {
+        try (var in = new DataInputStream(new ByteArrayInputStream(state))) {
+            if (in.readUnsignedByte() != 1) throw new IOException("Unknown relay format");
+            double range = in.readDouble();
+            boolean repeat = in.readBoolean();
+            var energy = EnergyBuffer.read(in);
+            int ticks = in.readUnsignedByte(), count = in.readUnsignedByte();
+            if (!Double.isFinite(range) || range < 0 || ticks > 5 || count > 50)
+                throw new IOException("Invalid relay state");
+            var pending = new ArrayDeque<Pending>();
+            for (int i = 0; i < count; i++) {
+                int side = in.readByte();
+                if (side < -1 || side >= sides.length) throw new IOException("Invalid relay side");
+                pending.add(new Pending(side, Packet.read(in)));
+            }
+            if (in.available() != 0) throw new IOException("Trailing relay data");
+            queue.clear();
+            queue.addAll(pending);
+            cooldown = ticks;
+            power = energy;
+            strength(range);
+            repeater = repeat;
+        } catch (IllegalArgumentException invalid) { throw new IOException("Invalid relay packet", invalid); }
+    }
+
+    public void upgrades(int cpu, int ram, int disk) {
+        if (cpu < 0 || cpu > 3 || ram < 0 || ram > 6 || disk < 0 || disk > 3)
+            throw new IllegalArgumentException("Invalid relay hardware");
+        delay = 5 - cpu * 3 / 2;
+        batch = 1 + ram;
+        capacity = 20 + disk * 10;
+        cooldown = Math.min(cooldown, delay);
+    }
+
+    public int queued() { return queue.size(); }
+    public int delay() { return delay; }
+    public int batch() { return batch; }
+    public int capacity() { return capacity; }
+
+    private void enqueue(int side, Packet packet) {
+        if (closed || packet.hops() == 0 || queued() >= capacity || !packet.visit(id)) return;
+        if (queue.isEmpty()) cooldown = delay;
+        queue.add(new Pending(side, packet.hop()));
+    }
+
+    public void tick() {
+        if (queue.isEmpty() || --cooldown > 0) return;
+        cooldown = delay;
+        int count = Math.min(batch, queued());
+        for (int i = 0; i < count && !closed; i++) {
+            var entry = queue.remove();
+            for (int j = 0; j < sides.length && !closed; j++)
+                if (j != entry.source) entry.packet.wire(sides[j]);
+            if (!closed && strength > 0 && (entry.source >= 0 || repeater) && power.consume(strength * 0.05))
+                air.send(this, strength, entry.packet);
+        }
+    }
+
+    @Override public void close() {
+        if (closed) return;
+        closed = true;
+        if (range != 0) air.leave(this);
+        for (var side : sides) side.remove();
+    }
+}

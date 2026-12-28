@@ -13,13 +13,12 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+import static li.cil.oc.core.device.Packet.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Attach on a network-reachable node with neighbor-only component visibility. */
-public sealed class Modem implements Component.Shared, Component.NodeListener,
+public sealed class Modem implements WirelessNetwork.Radio, Packet.Receiver, Component.Shared, Component.NodeListener,
         Component.DeviceInfo permits WiredModem {
-    private static final int MAX_BYTES = 8192;
-    private static final int MAX_PARTS = 8;
 
     public static final ComponentType<Modem> TYPE = new ComponentType<>("modem", Map.of(
             "isWired", new Callback<>("Wired transport", (d,c,a) -> new Object[]{d.kind != Kind.WIRELESS_1}),
@@ -178,47 +177,27 @@ public sealed class Modem implements Component.Shared, Component.NodeListener,
     }
 
     private Object[] send(CallContext caller, UUID destination, int port, Arguments args, int offset) {
-        int count = args.count() - offset;
-        if (count > MAX_PARTS) throw new IllegalArgumentException("too many packet parts");
-        Object[] message = new Object[3 + count];
-        message[0] = node.address().toString();
-        message[1] = port;
-        int remaining = MAX_BYTES;
-        for (int i = 0; i < count; i++) {
-            Object value = args.checkAny(i + offset);
-            remaining -= switch (value) {
-                case null -> 1;
-                case Boolean _ -> 1;
-                case Byte _, Short _, Integer _, Long _, Float _, Double _ -> 8;
-                case String s -> s.getBytes(UTF_8).length;
-                case byte[] b -> b.length;
-                default -> throw new IllegalArgumentException("unsupported packet value");
-            };
-            if (remaining < 0) throw new IllegalArgumentException("packet too large");
-            message[3 + i] = value;
-        }
+        var packet = Packet.create(node.address(), destination, port, args, offset);
         if (strength > 0 && !caller.consumeEnergy(strength * 0.05))
             return new Object[]{null, "not enough energy"};
 
-        // Prefer a cable when both transports reach the same card.
-        var routes = new java.util.LinkedHashMap<Modem, Double>();
-        if (kind != Kind.WIRELESS_1) {
-            for (var peer : node.peers(Modem.class)) {
-                if (peer.kind != Kind.WIRELESS_1 && peer.accepts(destination, port)) routes.put(peer, 0.0);
-            }
-        }
-        if (strength > 0) air.route(this, strength, destination, port, routes);
-        for (var route : routes.entrySet()) {
-            var peer = route.getKey();
-            if (peer.removed) continue;
-            message[2] = route.getValue();
-            if (peer.ports.containsKey(port)) peer.node.emit("modem_message", message);
-            if (!peer.removed) peer.wake(message);
-        }
+        if (kind != Kind.WIRELESS_1) packet.wire(node);
+        if (strength > 0 && !removed) air.send(this, strength, packet);
         return new Object[]{true};
     }
 
-    boolean accepts(UUID destination, int port) {
+    @Override public void receive(Packet packet, double distance) {
+        if (removed || distance == 0 && kind == Kind.WIRELESS_1 || !accepts(packet.destination(), packet.port())
+                || !packet.visit(node.address())) return;
+        var message = packet.message(distance);
+        if (ports.containsKey(packet.port())) node.emit("modem_message", message);
+        if (!removed) wake(message);
+    }
+
+    @Override public WirelessNetwork.Position position() { return position; }
+    @Override public int range() { return kind.range; }
+
+    @Override public boolean accepts(UUID destination, int port) {
         return (destination == null || destination.equals(node.address()))
                 && (ports.containsKey(port) || wakeMessage != null) && (host == null || host.active());
     }
