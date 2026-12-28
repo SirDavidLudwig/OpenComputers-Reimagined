@@ -5,7 +5,7 @@ These instructions apply to all modules, resources, tests, and build scripts in 
 ## Architecture
 
 - Keep `core` a pure Java library. Its code, tests, and build must work without Minecraft, Architectury, Loom, Fabric, NeoForge, or any host. Keep dependencies pointing from hosts to `core`.
-- Put reusable machine behavior, component contracts, and execution logic in `core`. Keep Minecraft adapters, rendering, game data, and TOML loading in `common`. Keep loader-specific wiring in `fabric` and `neoforge`.
+- Put reusable machine behavior, component contracts, and execution logic in `core`. Keep Minecraft-specific devices and their guest callbacks (including redstone) in `common`, alongside Minecraft adapters, rendering, game data, and TOML loading. Keep loader-specific wiring in `fabric` and `neoforge`.
 - Let each host supply configuration values, time, persistence, and external I/O through plain values or narrow interfaces. Never expose Minecraft types in core APIs. Use deterministic substitutes in core tests.
 - Let each runtime select its execution architectures and component factories at construction. Hosts can replace, emulate, or omit devices. Keep supported components separate from installed hardware and network discovery.
 - Aim for feature parity with the original OpenComputers. Use its behavior as a reference when writing tests. Improve inconsistent names where useful and document guest-facing differences. When two names should behave identically, map both to the same callback.

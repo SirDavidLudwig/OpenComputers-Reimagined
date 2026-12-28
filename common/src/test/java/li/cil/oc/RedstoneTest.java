@@ -1,8 +1,7 @@
-package li.cil.oc.core.runtime;
+package li.cil.oc;
 
 import li.cil.oc.core.component.CallContext;
 import li.cil.oc.core.component.Component;
-import li.cil.oc.core.device.Redstone;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

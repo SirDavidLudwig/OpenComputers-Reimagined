@@ -1,7 +1,6 @@
 package li.cil.oc;
 
 import li.cil.oc.core.component.Component;
-import li.cil.oc.core.device.Redstone;
 import li.cil.oc.core.network.ComponentNetwork.Node;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;

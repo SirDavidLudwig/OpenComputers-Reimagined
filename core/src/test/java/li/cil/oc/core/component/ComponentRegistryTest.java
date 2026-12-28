@@ -10,27 +10,27 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ComponentRegistryTest {
-    private interface Redstone {
-        int getInput(int side);
+    private interface InputPort {
+        int getInput(int channel);
     }
 
-    private static final ComponentType<Redstone> REDSTONE = new ComponentType<>("redstone", Map.of(
-            "getInput", new Callback<>("function(side:number):number",
+    private static final ComponentType<InputPort> INPUT = new ComponentType<>("input", Map.of(
+            "getInput", new Callback<>("function(channel:number):number",
                     (port, caller, args) -> new Object[]{port.getInput(args.checkInteger(0))})));
     private static final CallContext CALLER = (name, args) -> false;
 
     @Test
     void hostsCanReplaceOrOmitAnImplementationWithoutChangingTheContract() throws Exception {
-        var first = ComponentRegistry.builder().register(REDSTONE, () -> side -> side + 1).build();
-        var second = ComponentRegistry.builder().register(REDSTONE, () -> side -> 15).build();
+        var first = ComponentRegistry.builder().register(INPUT, () -> channel -> channel + 1).build();
+        var second = ComponentRegistry.builder().register(INPUT, () -> channel -> 15).build();
         var empty = ComponentRegistry.builder().build();
 
-        assertEquals(Set.of("redstone"), first.ids());
-        var port = first.create("redstone");
-        assertSame(REDSTONE, port.type());
+        assertEquals(Set.of("input"), first.ids());
+        var port = first.create("input");
+        assertSame(INPUT, port.type());
         assertArrayEquals(new Object[]{4}, port.invoke("getInput", CALLER, 3.0));
-        assertArrayEquals(new Object[]{15}, second.create("redstone").invoke("getInput", CALLER, 3));
-        assertThrows(NoSuchElementException.class, () -> empty.create("redstone"));
+        assertArrayEquals(new Object[]{15}, second.create("input").invoke("getInput", CALLER, 3));
+        assertThrows(NoSuchElementException.class, () -> empty.create("input"));
     }
 
     @Test
@@ -77,13 +77,13 @@ class ComponentRegistryTest {
 
     @Test
     void rejectsDuplicateNamesAndKeepsPublishedRegistriesStable() {
-        var builder = ComponentRegistry.builder().register(REDSTONE, () -> side -> 0);
-        var conflicting = new ComponentType<String>("redstone", Map.of());
+        var builder = ComponentRegistry.builder().register(INPUT, () -> channel -> 0);
+        var conflicting = new ComponentType<String>("input", Map.of());
         assertThrows(IllegalArgumentException.class, () -> builder.register(conflicting, () -> "wrong type"));
         var registry = builder.build();
         builder.register(new ComponentType<String>("other", Map.of()), () -> "other");
-        assertSame(REDSTONE, registry.create("redstone").type());
-        assertEquals(Set.of("redstone"), registry.ids());
+        assertSame(INPUT, registry.create("input").type());
+        assertEquals(Set.of("input"), registry.ids());
         assertThrows(UnsupportedOperationException.class, () -> registry.ids().clear());
         assertThrows(NoSuchElementException.class, () -> registry.create("other"));
     }
@@ -91,9 +91,9 @@ class ComponentRegistryTest {
     @Test
     void rejectsMissingFactoriesAndDevices() {
         var builder = ComponentRegistry.builder();
-        assertThrows(IllegalArgumentException.class, () -> builder.register(" ", REDSTONE, () -> side -> 0));
-        assertThrows(NullPointerException.class, () -> builder.register(REDSTONE, null));
-        var registry = builder.register(REDSTONE, () -> null).build();
-        assertThrows(NullPointerException.class, () -> registry.create("redstone"));
+        assertThrows(IllegalArgumentException.class, () -> builder.register(" ", INPUT, () -> channel -> 0));
+        assertThrows(NullPointerException.class, () -> builder.register(INPUT, null));
+        var registry = builder.register(INPUT, () -> null).build();
+        assertThrows(NullPointerException.class, () -> registry.create("input"));
     }
 }

@@ -1,4 +1,4 @@
-package li.cil.oc.core.device;
+package li.cil.oc;
 
 import li.cil.oc.core.component.Arguments;
 import li.cil.oc.core.component.CallContext;
@@ -9,8 +9,8 @@ import li.cil.oc.core.component.ComponentType;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-public final class Redstone implements Component.DeviceInfo {
-    public interface Host {
+final class Redstone implements Component.DeviceInfo {
+    interface Host {
         int input(int side);
         int comparator(int side);
         void event(int side, int old, int value);
@@ -18,7 +18,7 @@ public final class Redstone implements Component.DeviceInfo {
         void wake();
     }
 
-    public static final ComponentType<Redstone> TYPE = new ComponentType<>("redstone", Map.of(
+    static final ComponentType<Redstone> TYPE = new ComponentType<>("redstone", Map.of(
             "getInput", new Callback<>("Read one side or all inputs", (d,c,a) -> read(d.inputs, a)),
             "getOutput", new Callback<>("Read one side or all outputs", (d,c,a) -> read(d.outputs, a)),
             "setOutput", new Callback<>("Write one side or a table of outputs", Redstone::set),
@@ -37,9 +37,9 @@ public final class Redstone implements Component.DeviceInfo {
     private int inputs, outputs, threshold;
     private boolean sampled;
 
-    public Redstone(Host host) { this.host = host; }
+    Redstone(Host host) { this.host = host; }
 
-    public void sample() {
+    void sample() {
         int next = 0;
         for (int i = 0; i < 6; i++) next = put(next,i,host.input(i));
         int old = inputs;
@@ -55,15 +55,15 @@ public final class Redstone implements Component.DeviceInfo {
         if (wake) host.wake();
     }
 
-    public int outputs() { return outputs; }
-    public int output(int side) { return level(outputs,side); }
-    public int threshold() { return threshold; }
-    public void restore(int values, int threshold) {
+    int outputs() { return outputs; }
+    int output(int side) { return level(outputs,side); }
+    int threshold() { return threshold; }
+    void restore(int values, int threshold) {
         outputs = values & 0xffffff;
         this.threshold = threshold;
         sampled = false;
     }
-    public void clear() {
+    void clear() {
         if (outputs == 0) return;
         outputs = 0;
         host.changed();

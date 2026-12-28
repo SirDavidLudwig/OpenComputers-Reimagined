@@ -427,21 +427,21 @@ Only load trusted images from the same engine and compatible native build. The c
 
 ## Component framework
 
-Define the device interface and its guest-visible methods in [core](core/src/main/java/li/cil/oc/core/component/). A host supplies a factory for each hardware ID it supports. This example exposes one input method on a simulated device.
+Use the [core component API](core/src/main/java/li/cil/oc/core/component/) to define devices and their guest-visible methods. Keep reusable devices in `core` and Minecraft-specific devices such as [redstone](common/src/main/java/li/cil/oc/Redstone.java) in `common`. A host supplies a factory for each hardware ID it supports. This example exposes one input method on a simulated device.
 
 ```java
 interface InputPort {
-    int read(int side);
+    int read(int channel);
 }
 
-var port = new ComponentType<InputPort>("redstone", Map.of(
-        "getInput", new Callback<>("function(side:number):number", (device, caller, args) -> {
-            int side = args.checkInteger(0);
-            if (side < 0 || side > 5) throw new IllegalArgumentException("invalid side");
-            return new Object[]{device.read(side)};
+var port = new ComponentType<InputPort>("input", Map.of(
+        "getInput", new Callback<>("function(channel:number):number", (device, caller, args) -> {
+            int channel = args.checkInteger(0);
+            if (channel < 0 || channel >= 8) throw new IllegalArgumentException("invalid channel");
+            return new Object[]{device.read(channel)};
         })));
 var registry = ComponentRegistry.builder()
-        .register("simulated_input", port, () -> side -> side == 2 ? 15 : 0)
+        .register("simulated_input", port, () -> channel -> channel == 2 ? 15 : 0)
         .build();
 
 var card = registry.create("simulated_input");
