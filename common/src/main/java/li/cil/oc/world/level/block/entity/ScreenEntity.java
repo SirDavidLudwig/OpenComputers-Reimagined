@@ -225,7 +225,9 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
             for (int y = 0; y < assembly.height(); y++) {
                 var pos = origin.relative(right(), x).relative(up(), y);
                 var member = grid.blocks.get(pos);
-                if (member == null ? !level.isLoaded(pos) : !member.active) return true;
+                if (member == null) {
+                    if (!level.isLoaded(pos) || level.getBlockState(pos) == getBlockState()) return true;
+                } else if (!member.active) return true;
             }
         }
         return false;

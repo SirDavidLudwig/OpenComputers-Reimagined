@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "i i",
+    " C ",
+    " i "
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "C": "opencomputers:microchip_2"
+  },
+  "result": {
+    "id": "opencomputers:wrench"
+  }
+}

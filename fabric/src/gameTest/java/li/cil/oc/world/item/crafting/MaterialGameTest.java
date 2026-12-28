@@ -92,6 +92,8 @@ public class MaterialGameTest {
                 GLASS, GOLD_INGOT, DYE.blue(), GOLD_INGOT);
         craft(test, "screen_3", 1, 3, OBSIDIAN, GLOWSTONE_DUST, OBSIDIAN, GLOWSTONE_DUST, item("microchip_3"),
                 GLASS, OBSIDIAN, GLOWSTONE_DUST, OBSIDIAN);
+        craft(test, "wrench", 1, 3, IRON_INGOT, AIR, IRON_INGOT,
+                AIR, item("microchip_2"), AIR, AIR, IRON_INGOT, AIR);
         var buttons = item("button_group");
         craft(test, "keyboard", 1, 3, buttons, buttons, buttons, buttons, item("arrow_keys"), item("numeric_keypad"));
         test.succeed();

@@ -528,8 +528,12 @@ public class ComputerCaseGameTest {
                     panel.saveWithFullMetadata(level.registryAccess()), level.registryAccess()));
             level.removeBlockEntity(pos);
         }
-        copies.forEach(level::setBlockEntity);
         var restored = (ScreenEntity) copies.get(1);
+        level.setBlockEntity(copies.get(0));
+        level.setBlockEntity(restored);
+        restored.grid.flush();
+        test.assertTrue(restored.tile.height() == 2, "Missing panel reserved a phantom display");
+        level.setBlockEntity(copies.get(2));
         restored.grid.flush();
         test.assertTrue(restored.tile.width() == 2, "Reload order changed the display");
         test.destroyBlock(POS.east());
@@ -2374,6 +2378,51 @@ public class ComputerCaseGameTest {
             OCConfig.READ_WEAR_CHANCE.set(previous.readChance());
             OCConfig.WRITE_WEAR_CHANCE.set(previous.writeChance());
             OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void screnchRegroupsScreens(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = test.makeMockServerPlayerInLevel();
+        try {
+            var corner = ((TerminalMenu) terminal(test, POS, player, 2)).screen;
+            var panel = ((TerminalMenu) terminal(test, POS.east(), player, 2)).screen;
+            terminal(test, POS.above(), player, 2);
+            panel.grid.flush();
+            var pos = panel.getBlockPos();
+            var address = panel.address();
+            var hand = InteractionHand.MAIN_HAND;
+            var tool = item("wrench");
+            test.assertTrue(!tool.isEmpty() && tool.getMaxStackSize() == 1, "Missing Scrench");
+            player.setItemInHand(hand, tool);
+            java.util.function.Consumer<Direction> rotate = face -> {
+                var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(face.getUnitVec3().scale(.5)), face, pos, false);
+                player.gameMode.useItemOn(player, level, tool, hand, hit);
+                panel.grid.flush();
+            };
+            player.getAbilities().mayBuild = false;
+            rotate.accept(Direction.UP);
+            test.assertTrue(panel.tile.width() == 2 && ScreenBlock.front(panel.getBlockState()) == Direction.NORTH,
+                    "Scrench bypassed build permissions");
+            player.getAbilities().mayBuild = true;
+            rotate.accept(Direction.UP);
+            test.assertTrue(ScreenBlock.front(panel.getBlockState()) == Direction.EAST && corner.tile.height() == 2
+                    && player.containerMenu == player.inventoryMenu, "Scrench did not rotate and release the corner");
+            player.setShiftKeyDown(true);
+            rotate.accept(Direction.DOWN);
+            test.assertTrue(ScreenBlock.front(panel.getBlockState()) == Direction.NORTH && panel.tile.width() == 1
+                    && corner.tile.height() == 2, "Restoring orientation stole the new pair");
+            rotate.accept(Direction.EAST);
+            test.assertTrue(ScreenBlock.front(panel.getBlockState()) == Direction.DOWN, "Side rotation failed");
+            rotate.accept(Direction.UP);
+            test.assertTrue(ScreenBlock.front(panel.getBlockState()) == Direction.DOWN
+                    && panel.getBlockState().getValue(FACING) == Direction.EAST, "Ceiling yaw did not rotate");
+            test.assertTrue(panel.address().equals(address) && level.getBlockEntity(pos) == panel
+                    && player.getMainHandItem().getCount() == 1, "Scrench replaced the panel or consumed the tool");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
         }
         test.succeed();
     }

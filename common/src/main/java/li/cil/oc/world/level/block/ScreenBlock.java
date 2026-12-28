@@ -2,6 +2,7 @@ package li.cil.oc.world.level.block;
 
 import dev.architectury.registry.menu.MenuRegistry;
 import li.cil.oc.core.device.DisplayTier;
+import li.cil.oc.world.item.WrenchItem;
 import li.cil.oc.world.level.block.entity.ScreenEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -59,12 +60,29 @@ public final class ScreenBlock extends HorizontalDirectionalBlock implements Ent
         return pitch == Direction.NORTH ? state.getValue(FACING) : pitch;
     }
 
+    public static boolean canRotate(BlockState state, Direction face) {
+        return state.getValue(PITCH) != Direction.NORTH || state.getValue(FACING).getAxis() != face.getAxis();
+    }
+
+    public static BlockState rotatePanel(BlockState state, Direction face) {
+        // Turning a floor or ceiling screen around its normal changes only its yaw.
+        var front = front(state);
+        boolean spin = front.getAxis() == face.getAxis();
+        var direction = spin ? state.getValue(FACING) : front;
+        var turned = face.getAxisDirection() == Direction.AxisDirection.POSITIVE
+                ? direction.getClockWise(face.getAxis()) : direction.getCounterClockWise(face.getAxis());
+        if (spin) return state.setValue(FACING, turned);
+        if (turned.getAxis().isVertical()) return state.setValue(PITCH, turned);
+        return state.setValue(PITCH, Direction.NORTH).setValue(FACING, turned);
+    }
+
     @Override public ScreenEntity newBlockEntity(BlockPos pos, BlockState state) {
         return new ScreenEntity(pos, state);
     }
 
     @Override protected InteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
                                                     Player player, InteractionHand hand, BlockHitResult hit) {
+        if (stack.getItem() instanceof WrenchItem && canRotate(state, hit.getDirection())) return InteractionResult.PASS;
         var dye = stack.get(DataComponents.DYE);
         if (dye == null || !player.mayBuild() || player.isSpectator())
             return super.useItemOn(stack, state, level, pos, player, hand, hit);
