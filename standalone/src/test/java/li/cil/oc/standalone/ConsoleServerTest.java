@@ -122,6 +122,23 @@ class ConsoleServerTest {
     }
 
     @Test
+    void managesRaidBaysOnlyWithAuthorization() throws Exception {
+        try (var server = ConsoleServer.start(folder, true); var client = HttpClient.newHttpClient()) {
+            var home = server.url();
+            var token = "Bearer " + home.getFragment();
+            var path = home.resolve("/raid");
+            assertEquals(403, request(client, path, null, "connect").statusCode());
+            assertEquals(204, request(client, path, token, "connect").statusCode());
+            assertEquals(400, request(client, path, token, "new 7 1").statusCode());
+            assertEquals(204, request(client, path, token, "new 1 2").statusCode());
+            var rack = JsonParser.parseString(request(client, home.resolve("/state"), token, null).body())
+                    .getAsJsonObject().getAsJsonObject("raid");
+            assertEquals(2097152, rack.getAsJsonArray("disks").get(0).getAsJsonObject().get("capacity").getAsInt());
+            assertEquals(204, request(client, path, token, "eject 1").statusCode());
+        }
+    }
+
+    @Test
     void swapsFloppiesOnAnAuthorizedOpenOSMachine() throws Exception {
         try (var server = ConsoleServer.start(folder, true); var client = HttpClient.newHttpClient()) {
             var home = server.url();

@@ -6,7 +6,7 @@ const commands = document.querySelectorAll("#commands button");
 const token = location.hash.slice(1);
 const names = {
   screen:"Screen", gpu:"Graphics card", keyboard:"Keyboard",
-  drive:"Hard drive", disk_drive:"Disk drive", storage:"Storage", filesystem:"Filesystem", eeprom:"EEPROM", modem:"Modem"
+  raid:"RAID controller", drive:"Hard drive", disk_drive:"Disk drive", storage:"Storage", filesystem:"Filesystem", eeprom:"EEPROM", modem:"Modem"
 };
 let openOS = false, active = false, clipboardTimer, inventory = "", previousFrame = "";
 let pending = Promise.resolve();
@@ -50,6 +50,7 @@ function enable(connected, running) {
   el("caseFields").disabled = !connected || savingParts;
   el("caseTier").disabled = running;
   if (!connected) el("applyParts").disabled = true;
+  el("raidFields").disabled = !connected;
   el("energyFields").disabled = !connected || savingEnergy;
   el("power").lastElementChild.textContent = running ? "Power off" : "Power on";
   input.disabled = !connected || !running;
@@ -321,6 +322,49 @@ function color(rgb) { return "#" + rgb.toString(16).padStart(6,"0"); }
 
 const energyFormat = new Intl.NumberFormat(undefined, {maximumFractionDigits:6});
 
+let lastBays;
+function renderRaid({openOS, raid}) {
+  el("raid").hidden = !openOS;
+  el("connectRaid").hidden = !!raid;
+  el("raidControls").hidden = !raid;
+  el("raidHealth").textContent = raid ? (raid.level + " " + raid.status).trim() : "Off";
+  if (!raid) return;
+  const working = ["rebuilding","scrubbing"].includes(raid.status);
+  el("raidProgress").textContent = working ? Math.floor(raid.progress * 100) + "% complete" :
+    raid.errors ? raid.errors + " mismatched stripes" : raid.drive ? "Drive " + raid.drive.slice(0,8) : "";
+  el("raidCreate").hidden = !!raid.level;
+  el("scrubRaid").hidden = !["online","inconsistent"].includes(raid.status) || ["0","jbod"].includes(raid.level);
+  const key = JSON.stringify([raid.disks, raid.spares, raid.status]);
+  if (lastBays === key) return;
+  lastBays = key;
+  el("raidBays").replaceChildren();
+  for (let slot = 1; slot <= 6; slot++) {
+    const disk = raid.disks.find(d => d.slot === slot);
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    select.add(new Option(disk ? disk.id.slice(0,8) + " · " + disk.status : "Empty", ""));
+    if (disk) {
+      select.add(new Option("Eject", "eject " + slot));
+      if (raid.status === "degraded" && ["unused","stale"].includes(disk.status))
+        select.add(new Option("Rebuild here", "rebuild " + slot));
+    } else {
+      for (let tier = 1; tier <= 3; tier++)
+        select.add(new Option("New T" + tier + " HDD", "new " + slot + " " + tier));
+      for (const [id,tier] of Object.entries(raid.spares))
+        select.add(new Option("T" + tier + " · " + id.slice(0,8), "insert " + slot + " " + id));
+    }
+    select.onchange = () => {
+      if (select.value) send("raid", select.value);
+      select.selectedIndex = 0;
+    };
+    label.append("Bay " + slot, select);
+    el("raidBays").append(label);
+  }
+}
+el("connectRaid").onclick = () => send("raid", "connect");
+el("createRaid").onclick = () => send("raid", "create " + el("raidLevel").value);
+el("scrubRaid").onclick = () => send("raid", "scrub");
+
 function energy(view) {
   const percent = Math.round(view.energy / view.capacity * 100);
   el("powerMode").textContent = view.unlimited ? "Unlimited" : (view.supply ? "" : "Battery · ") + percent + "%";
@@ -474,6 +518,7 @@ function render(view) {
   const running = ["SLEEPING","RUNNING"].includes(view.state);
   enable(true, running);
   feedback(view, running);
+  renderRaid(view);
   energy(view);
   hardware(view);
   assembly(view);

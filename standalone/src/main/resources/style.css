@@ -103,16 +103,22 @@ select {
 select:focus-visible { outline:2px solid #31966d; outline-offset:2px }
 select:disabled { cursor:default; opacity:1 }
 li select { grid-column:2 / -1; margin-top:-6px }
-#assembly,#energy,#floppySlot {
+#assembly,#energy,#raid,#floppySlot {
   margin-top:13px; border-top:1px solid #e7ebe6; padding-top:12px;
 }
 #assembly,#energy { font-size:13px }
 details summary { font-size:14px; font-weight:600; cursor:pointer }
-#caseSummary,#powerMode { float:right; font:12px var(--mono); color:#24503f }
+#raid { font-size:13px }
+#raid p { margin:9px 0; overflow-wrap:anywhere }
+#raidBays label { display:flex; align-items:center; margin-top:6px; gap:6px }
+#raidBays select { flex:1; min-width:0 }
+#raid button { padding:5px 8px; font-size:12px }
+#raidCreate,#raidFields > button,#raidControls > button,#createRaid { margin-top:9px }
+#raidHealth,#caseSummary,#powerMode { float:right; font:12px var(--mono); color:#24503f }
 #energy label { display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin-top:10px }
 #charge { margin-left:auto; font:12px var(--mono) }
 #stored { width:100% }
-#caseFields,#energyFields { margin:0; border:none; padding:0; min-width:0 }
+#caseFields,#energyFields,#raidFields { margin:0; border:none; padding:0; min-width:0 }
 #unlimited { margin:0; accent-color:#24503f }
 #energy input[type=number] {
   margin-left:auto; width:50%; border:1px solid var(--border); border-radius:6px;

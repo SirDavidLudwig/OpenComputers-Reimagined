@@ -123,7 +123,7 @@ final class ConsoleServer implements AutoCloseable {
             }
             String method = switch (path) {
                 case "/state" -> "GET";
-                case "/hardware", "/screens", "/display", "/floppy", "/external", "/power", "/energy", "/paste", "/down", "/up" -> "POST";
+                case "/raid", "/hardware", "/screens", "/display", "/floppy", "/external", "/power", "/energy", "/paste", "/down", "/up" -> "POST";
                 default -> null;
             };
             if (method == null) {
@@ -182,7 +182,7 @@ final class ConsoleServer implements AutoCloseable {
                         int depth, boolean on, List<List<Run>> rows, boolean openOS, UUID diskAddress,
                         String hardware, Map<UUID, String> modems, Map<Integer, UUID> drives, String floppy, UUID floppyAddress,
                         String external, UUID externalAddress, UUID temporaryAddress,
-                        double energy, double capacity, double supply, boolean unlimited, Computer.Activity activity) {}
+                        double energy, double capacity, double supply, boolean unlimited, Computer.Activity activity, RaidRack.View raid) {}
 
     private static double energyValue(String text) {
         if (!text.matches("\\d{1,7}(\\.\\d{1,6})?")) throw new IllegalArgumentException();
@@ -193,6 +193,7 @@ final class ConsoleServer implements AutoCloseable {
         if (!path.equals("/down") && !path.equals("/up") && !path.equals("/paste")) pc.awaitExecution();
         switch (path) {
             case "/power" -> pc.power(text);
+            case "/raid" -> pc.raid(text);
             case "/hardware" -> pc.configure(text);
             case "/energy" -> {
                 String[] parts = text.split(" ", -1);
@@ -245,7 +246,7 @@ final class ConsoleServer implements AutoCloseable {
                         screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.viewportWidth(), screen.viewportHeight(), screen.depth(), on, on ? rows(screen) : List.of(),
                         pc.openOS, pc.diskAddress, pc.hardware(), pc.modemNames(), pc.driveAddresses(), pc.openOS ? pc.floppy() : null,
                         pc.floppyAddress(), pc.openOS ? pc.external() : null, pc.externalAddress(),
-                        pc.temporaryAddress(), pc.energy(), pc.capacity(), pc.supply(), pc.unlimited(), pc.activity());
+                        pc.temporaryAddress(), pc.energy(), pc.capacity(), pc.supply(), pc.unlimited(), pc.activity(), pc.raidView());
             }
             default -> throw new IllegalArgumentException();
         }

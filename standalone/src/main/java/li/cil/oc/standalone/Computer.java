@@ -23,6 +23,7 @@ import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.device.Modem;
 import li.cil.oc.core.device.Relay;
+import li.cil.oc.core.device.RaidController;
 import li.cil.oc.core.device.TunnelNetwork;
 import li.cil.oc.core.device.WirelessNetwork;
 import li.cil.oc.core.lua.LuaArchitecture;
@@ -77,6 +78,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int LIVE_DRIVE_HEAD_OS = 0x4f43530b;
     private static final int OPEN_OS_MEDIA = 0x4f43530c;
     private static final int LIVE_MEDIA_OS = 0x4f43530d;
+    private static final int RAID = 0x8000;
+    private RaidRack raid;
     private static final int POWER = 0x80;
     private static final int MAX_IMAGE = 24 * CAPACITY;
     private MemoryFileSystem temporary;
@@ -159,6 +162,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         this.lock = lock;
         var radioSettings = new HashMap<String, Modem.Settings>();
         byte[] live = null;
+        byte[] rack = null;
         EnergyBuffer coldPower = null;
         boolean hasPages = false;
         Integer driveCrc = null;
@@ -197,7 +201,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 boolean assembled = (version & ASSEMBLED) != 0;
                 boolean external = (version & EXTERNAL) != 0;
                 boolean hasModems = (version & MODEMS) != 0;
-                version &= ~(POWER | ASSEMBLED | EXTERNAL | MODEMS);
+                boolean hasRaid = (version & RAID) != 0;
+                version &= ~(RAID | POWER | ASSEMBLED | EXTERNAL | MODEMS);
                 if (hasModems && !assembled) throw new IOException("Invalid modem image");
                 if (external && (!openOS || !assembled)) throw new IOException("Invalid external drive image");
                 if (assembled && !hasPower) throw new IOException("Invalid case image");
@@ -275,6 +280,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
                         if (running) heads.put(number, in.readInt());
                     }
                 } else if (driveCrc != null) checksums.put(1, driveCrc);
+                if (hasRaid) rack = DeviceImage.read(in, in.readInt(), MAX_IMAGE);
                 int length = in.readInt();
                 if (length < 0 || length > 8192) throw new IOException("Invalid EEPROM size");
                 chip = Eeprom.restore(in.readNBytes(length));
@@ -327,6 +333,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
             if (openOS) for (int number : hardware.disks())
                 openDrive(number, checksums.get(number), heads.getOrDefault(number, 0));
             install(hardware);
+            if (rack != null) {
+                connectRaid();
+                raid.restore(rack);
+            }
             if (primary != null && distance == 0) machine.node().connect(primary.machine.node());
             if (saved == null) saveDevices();
             if (live == null) power("start");
@@ -339,6 +349,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
             if (floppy != null) floppy.close();
             closeExternal();
             drives.values().forEach(HardDisk::close);
+            if (raid != null) raid.controller.close();
             if (live != null) throw new IOException("Cannot restore live computer", e);
             if (e instanceof IllegalArgumentException) throw new IOException("Invalid hardware", e);
             throw e;
@@ -742,7 +753,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
     Activity activity() {
         var fault = state() == Machine.State.CRASHED && machine.lastError() != null
                 ? Beep.fault(machine.lastError().getMessage()) : null;
-        return new Activity(machine.driveAccesses(), machine.floppyAccesses() + (externalDrive == null ? 0 : externalDrive.accesses()), sequence, List.copyOf(tones), fault);
+        return new Activity(machine.driveAccesses() + (raid == null ? 0 : raid.controller.accesses()), machine.floppyAccesses() + (externalDrive == null ? 0 : externalDrive.accesses()), sequence, List.copyOf(tones), fault);
     }
 
     Machine.State state() { return machine.state(); }
@@ -816,11 +827,28 @@ final class Computer implements RuntimeHost, AutoCloseable {
         });
     }
 
+    private void connectRaid() {
+        raid = new RaidRack(file.getParent(), new RaidController(runtime.network(), address("raid")));
+        machine.node().connect(raid.controller.port());
+    }
+
+    RaidRack.View raidView() { return raid == null ? null : raid.view(); }
+
+    void raid(String command) throws IOException {
+        if (!openOS) throw new IllegalArgumentException("OpenOS required");
+        awaitExecution();
+        if (raid != null) raid.change(command);
+        else if (command.equals("connect")) connectRaid();
+        else throw new IllegalArgumentException("No controller");
+        saveDevices();
+    }
+
     void tick() {
         if (!machine.executing()) awaitExecution();
         ticks++;
         machine.power().charge(supply);
         if (relay != null) relay.tick();
+        if (raid != null) raid.controller.tick(machine.power());
         boolean wasRunning = running();
         checkpointDue |= ticks % 100 == 0;
         machine.tick();
@@ -880,6 +908,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var image = machine.snapshot();
         out.writeInt(image.length);
         out.write(image);
+        if (raid != null) raid.controller.writeHandles(machine, out);
         if (disk != null) disk.writeHandles(machine, out);
         if (floppy != null) floppy.files.writeHandles(machine, out);
         if (externalDisk != null) externalDisk.files.writeHandles(machine, out);
@@ -911,6 +940,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         try { machine.restore(DeviceImage.read(in, in.readInt(), MAX_IMAGE)); }
         finally { restoring = false; }
         started = ticks - elapsed;
+        if (raid != null) raid.controller.readHandles(machine, in);
         if (disk != null) disk.readHandles(machine, in);
         if (floppy != null) floppy.files.readHandles(machine, in);
         if (externalDisk != null) externalDisk.files.readHandles(machine, in);
@@ -938,7 +968,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var crc = new CRC32();
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
         boolean live = running();
-        out.writeInt(MODEMS | ASSEMBLED | POWER | (externalDrive == null ? 0 : EXTERNAL) | (openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT)));
+        out.writeInt((raid == null ? 0 : RAID) | MODEMS | ASSEMBLED | POWER | (externalDrive == null ? 0 : EXTERNAL) | (openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT)));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
         DiskStore data = floppy == null ? null : floppy.store;
@@ -992,6 +1022,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
         if (data != null) media.add(data);
         var external = ejected == null ? externalDisk : ejected;
         if (external != null && external.store != null) media.add(external.store);
+        if (raid != null) {
+            var image = raid.snapshot();
+            out.writeInt(image.length);
+            out.write(image);
+        }
         byte[] firmware = chip.snapshot();
         out.writeInt(firmware.length);
         out.write(firmware);
@@ -1045,7 +1080,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     @Override
     public void close() throws IOException {
-        try (lock; var media = floppy) {
+        try (lock; var media = floppy; var controller = raid == null ? null : raid.controller) {
             try {
                 saveDevices();
                 if (relay != null) {

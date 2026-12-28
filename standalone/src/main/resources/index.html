@@ -69,6 +69,25 @@
               <button id="applyParts" disabled>Apply parts</button>
             </form>
           </details>
+          <details id="raid" hidden>
+            <summary>RAID controller <span id="raidHealth"></span></summary>
+            <fieldset id="raidFields" disabled>
+              <button id="connectRaid">Connect controller</button>
+              <div id="raidControls" hidden>
+                <p id="raidProgress" role="status"></p>
+                <div id="raidBays"></div>
+                <div id="raidCreate">
+                  <label>Layout <select id="raidLevel">
+                    <option>jbod</option><option>0</option><option>1</option>
+                    <option selected>5</option><option>6</option><option>10</option>
+                  </select></label>
+                  <button id="createRaid">Create on all blank disks</button>
+                </div>
+                <button id="scrubRaid">Check array</button>
+                <p>Run <code>raid status</code> in OpenOS for disk details.</p>
+              </div>
+            </fieldset>
+          </details>
           <details id="energy">
             <summary>Power supply <span id="powerMode"></span></summary>
             <label for="stored">Stored energy <span id="charge"></span></label>
