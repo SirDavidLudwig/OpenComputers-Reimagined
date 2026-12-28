@@ -83,9 +83,9 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
     public String address() { return raw == null ? null : raw.address().toString(); }
     public int errors() { return array == null ? 0 : array.errors(); }
     public double progress() { return array == null || array.target() == -1 ? 0 : (double) array.cursor() / array.rows(); }
-    public long accesses() { return priorAccesses + (array == null ? 0 : array.accesses()); }
+    public synchronized long accesses() { return priorAccesses + (array == null ? 0 : array.accesses()); }
 
-    public List<Map<String,Object>> disks() {
+    public synchronized List<Map<String,Object>> disks() {
         var result = new ArrayList<Map<String,Object>>();
         files.forEach((slot,file) -> {
             int index = array == null ? -1 : array.index(file.id);
@@ -200,8 +200,8 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
     }
 
     private DrivePerformance speed() {
-        int size = files.values().stream().filter(f -> array.index(f.id) >= 0)
-                .mapToInt(f -> f.bytes.capacity()).min().orElseThrow();
+        // A mirror can come online before all disks are inserted. Keep the same head geometry.
+        int size = array.smallestMemberBytes();
         var base = size >= 4194304 ? DrivePerformance.HDD_THREE :
                 size >= 2097152 ? DrivePerformance.HDD_TWO : DrivePerformance.HDD_ONE;
         int lanes = array.columns();
@@ -211,7 +211,9 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
                 Math.max(1,base.fileWrites()*lanes/penalty), base.platters()*lanes, 0, base.seekTicks());
     }
 
-    int cost(boolean write) {
+    synchronized int cost(boolean write) {
+        // The worker prices a direct callback before the network rechecks its target.
+        if (array == null) return 1;
         if (!write) return array.status().equals("degraded") || array.target() >= 0 ? array.columns() : 1;
         return switch (array.level()) {
             case "1", "5", "6" -> array.width();
@@ -234,8 +236,8 @@ public final class RaidController implements BlockDevice, Component.Shared, Auto
     }
 
     @Override public int capacity() { return array == null ? 0 : array.capacity(); }
-    @Override public void read(int offset, ByteBuffer target) { configured().read(offset,target); }
-    @Override public void write(int offset, ByteBuffer source) { configured().write(offset,source); }
+    @Override public synchronized void read(int offset, ByteBuffer target) { configured().read(offset,target); }
+    @Override public synchronized void write(int offset, ByteBuffer source) { configured().write(offset,source); }
 
     public synchronized void save() throws IOException {
         if (array == null) return;

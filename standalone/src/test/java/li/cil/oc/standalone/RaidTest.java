@@ -7,6 +7,25 @@ import static li.cil.oc.standalone.OpenOSTest.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RaidTest {
+    @Test void bootDegradedMirrorWithoutInstaller(@TempDir Path folder) throws Exception {
+        try (var pc = Computer.open(folder, true)) {
+            awaitBoot(pc);
+            pc.raid("connect");
+            pc.raid("new 1 1");
+            pc.raid("new 2 1");
+            pc.raid("create 1");
+            expect(pc, "install --drive=" + pc.raidView().drive().substring(0, 8), "Installation complete!");
+            pc.power("stop");
+            pc.floppy("empty");
+            pc.raid("eject 1");
+            pc.power("start");
+            assertFalse(awaitBoot(pc).contains("/home is temporary"));
+            expect(pc, "raid status", "degraded");
+            pc.raid("insert 3 " + pc.raidView().spares().keySet().iterator().next());
+            assertEquals(2, pc.raidView().disks().size());
+        }
+    }
+
     @Test void manageArrayFromOpenOS(@TempDir Path folder) throws Exception {
         try (var pc = Computer.open(folder, true)) {
             awaitBoot(pc);

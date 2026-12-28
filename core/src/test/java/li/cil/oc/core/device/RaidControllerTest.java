@@ -25,6 +25,38 @@ class RaidControllerTest {
         return pc.components().entrySet().stream().filter(e -> name.equals(e.getValue())).findFirst().orElseThrow().getKey();
     }
 
+    @Test void mixedTierMirrorKeepsTimingAndHeadGeometryAfterReorderedLoad() throws Exception {
+        var small = UUID.randomUUID();
+        var large = UUID.randomUUID();
+        byte[] saved;
+        try (var raid = connect()) {
+            raid.insert(1, new DiskFile(folder, small, 1048576, true));
+            raid.insert(2, new DiskFile(folder, large, 4194304, true));
+            raid.create("1", List.of(1, 2));
+            pc.invoke(find("drive"), "readSector", 801);
+            saved = raid.snapshot();
+        }
+        try (var raid = connect()) {
+            raid.insert(1, new DiskFile(folder, large, 4194304, false));
+            raid.insert(2, new DiskFile(folder, small, 1048576, false));
+            raid.restore(saved);
+            var drive = (Drive)pc.device(find("drive"));
+            assertEquals(800, drive.headPosition());
+            assertEquals(DrivePerformance.HDD_ONE.sectorReads(), drive.performance().sectorReads());
+        }
+    }
+
+    @Test void directBudgetLookupCanRacePhysicalRemoval() throws Exception {
+        try (var raid = connect()) {
+            for (int i = 1; i <= 2; i++) raid.insert(i, new DiskFile(folder, UUID.randomUUID(), 65536, true));
+            raid.create("0", List.of(1, 2));
+            var drive = (Drive)pc.device(find("drive"));
+            raid.eject(1);
+            raid.eject(2);
+            assertTrue(drive.directCost("readByte", null, 0.1) > 0);
+        }
+    }
+
     @Test void insertingNewerMirrorInvalidatesObsoleteMounts() throws Exception {
         byte[] saved;
         var old = UUID.randomUUID();

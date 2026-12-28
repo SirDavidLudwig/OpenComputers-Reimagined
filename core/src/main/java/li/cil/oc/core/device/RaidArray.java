@@ -177,6 +177,10 @@ public final class RaidArray implements BlockDevice {
         return new RaidArray(new Header(id, level, members, minimumGeneration, null, -1, 0, 0));
     }
 
+    int smallestMemberBytes() {
+        return (members.stream().mapToInt(Member::rows).min().orElseThrow() + 1) * SECTOR;
+    }
+
     long generation() { return generation; }
     public UUID id() { return id; }
     public String level() { return level; }
