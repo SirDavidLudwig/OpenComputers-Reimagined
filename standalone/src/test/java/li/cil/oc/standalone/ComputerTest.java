@@ -32,6 +32,52 @@ class ComputerTest {
         settle(pc);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 12, 17})
+    void pairedConsolesUseTheSelectedTransportAndWakeOnlyInRange(int distance) throws Exception {
+        try (var first = Computer.open(folder);
+             var second = Computer.open(folder.resolve("peer"), false, first, distance)) {
+            settle(first);
+            settle(second);
+            if (distance != 0) {
+                first.configure("3 TWO K512 K512 2 radio2 1 1 0");
+                second.configure("3 TWO K512 K512 2 radio1 1 1 0");
+            }
+            String modem = "m=component.proxy(next(component.list('modem'))); ";
+            enter(second, modem + "m.open(42); m.setWakeMessage('boot')");
+            second.paste("repeat e,a,b,p,d,v=computer.pullSignal(1) until not e or e=='modem_message';print('got',d,v)");
+            second.key(true, 13, 28);
+            for (int i = 0; i < 10; i++) second.tick();
+            enter(first, modem + "m.broadcast(42,'ping')");
+            settle(second);
+            assertEquals(distance <= 16, text(second).contains("got " + distance + ".0 ping"), text(second));
+            second.power("stop");
+            enter(first, "m.broadcast(1,'boot')");
+            assertEquals(distance <= 16, second.running());
+        }
+    }
+
+    @Test void radioSettingsAndOpenPortsFollowTheCardThroughResumeAndHotSwap() throws Exception {
+        String radio = "3 TWO K512 K512 2 radio2 1 1 0";
+        try (var pc = Computer.open(folder)) {
+            settle(pc);
+            pc.configure(radio);
+            enter(pc, "m=component.proxy(next(component.list('modem'))); m.setStrength(5.5); m.setWakeMessage('hi',true); m.open(123)");
+        }
+        try (var pc = Computer.open(folder)) {
+            settle(pc);
+            enter(pc, "print(m.isWireless(),m.getStrength(),m.isOpen(123),m.getWakeMessage())");
+            assertTrue(text(pc).contains("true 5.5 true hi true"), text(pc));
+            pc.configure("3 TWO K512 K512 2 1 1 1 0");
+            pc.configure(radio);
+            enter(pc, "print(m.getStrength(),m.isOpen(123),m.getWakeMessage())");
+            assertTrue(text(pc).contains("5.5 false hi true"), text(pc));
+            pc.power("stop");
+            assertThrows(IllegalArgumentException.class, () -> pc.configure("2 TWO K512 K512 2 radio2 1 1 0"));
+            assertEquals(radio, pc.hardware());
+        }
+    }
+
     @Test
     void bootsAndRunsRealLuaWithKeyboardEditingHistoryAndRecovery() throws Exception {
         try (var pc = Computer.open(folder)) {

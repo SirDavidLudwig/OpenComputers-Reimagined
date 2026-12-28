@@ -264,6 +264,38 @@ class ConsoleServerTest {
         }
     }
 
+    @Test void pairUsesSeparatePrivateLinksAndSaves() throws Exception {
+        try (var server = ConsoleServer.start(folder, false, 12); var client = HttpClient.newHttpClient()) {
+            var home = server.url();
+            var peer = server.peerUrl();
+            assertNotNull(peer);
+            assertNotEquals(home.getFragment(), peer.getFragment());
+            String local = "Bearer " + home.getFragment(), remote = "Bearer " + peer.getFragment();
+            assertEquals(204, request(client, peer.resolve("/power"), remote, "stop").statusCode());
+            var a = JsonParser.parseString(request(client, home.resolve("/state"), local, null).body()).getAsJsonObject();
+            var b = JsonParser.parseString(request(client, peer.resolve("/state"), remote, null).body()).getAsJsonObject();
+            assertNotEquals(a.get("address"), b.get("address"));
+            assertNotEquals("STOPPED", a.get("state").getAsString());
+            assertEquals("STOPPED", b.get("state").getAsString());
+        }
+        assertTrue(java.nio.file.Files.isRegularFile(folder.resolve("peer/computer.bin")));
+    }
+
+    @Test void browserOffersBothRadioTiersAndMixedCards() throws Exception {
+        try (var server = ConsoleServer.start(folder); var client = HttpClient.newHttpClient()) {
+            var home = server.url();
+            var token = "Bearer " + home.getFragment();
+            var script = request(client, home.resolve("/app.js"), null, null).body();
+            for (String cards : java.util.List.of("radio1", "radio2", "wired+radio2", "radio1+radio2")) {
+                assertTrue(script.contains("\"" + cards + "\""), cards);
+                var selection = "3 TWO K512 K512 2 " + cards + " 1 1 0";
+                assertEquals(204, request(client, home.resolve("/hardware"), token, selection).statusCode());
+                var state = JsonParser.parseString(request(client, home.resolve("/state"), token, null).body()).getAsJsonObject();
+                assertEquals(selection, state.get("hardware").getAsString());
+            }
+        }
+    }
+
     @Test
     void hardwareEditsAreAuthorizedAndOnlyCaseChangesRequireShutdown() throws Exception {
         try (var server = ConsoleServer.start(folder, true); var client = HttpClient.newHttpClient()) {

@@ -21,7 +21,8 @@ import li.cil.oc.core.device.GraphicsCard;
 import li.cil.oc.core.device.Keyboard;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.device.TextScreen;
-import li.cil.oc.core.device.WiredModem;
+import li.cil.oc.core.device.Modem;
+import li.cil.oc.core.device.WirelessNetwork;
 import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.lua.OpenOS;
 import li.cil.oc.core.network.ComponentNetwork;
@@ -81,7 +82,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
     private static final int ASSEMBLED = 0x40;
     private boolean restoring;
     private Hardware hardware;
-    private final ComponentNetwork.Node[] modems = new ComponentNetwork.Node[2];
+    private static final int MODEMS = 0x10;
+    private record Card(ComponentNetwork.Node node, Modem device, int tier) {}
+    private final Map<String, Card> modems = new TreeMap<>();
     private final ComponentNetwork.Node[] chips = new ComponentNetwork.Node[2];
     private final TreeMap<Integer, HardDisk> drives = new TreeMap<>();
     static final int MAX_SCREENS = 8;
@@ -118,6 +121,10 @@ final class Computer implements RuntimeHost, AutoCloseable {
     }
 
     static Computer open(Path folder, boolean openOS) throws Exception {
+        return open(folder, openOS, null, 0);
+    }
+
+    static Computer open(Path folder, boolean openOS, Computer primary, int distance) throws Exception {
         LuaArchitecture.requireNative();
         Files.createDirectories(folder);
         var lock = FileChannel.open(folder.resolve("computer.lock"), CREATE, WRITE);
@@ -127,17 +134,25 @@ final class Computer implements RuntimeHost, AutoCloseable {
             } catch (OverlappingFileLockException e) {
                 throw new IOException("Computer is already open", e);
             }
-            return new Computer(folder.resolve("computer.bin"), lock, openOS);
+            return new Computer(folder.resolve("computer.bin"), lock, openOS, primary, distance);
         } catch (Exception | Error e) {
             lock.close();
             throw e;
         }
     }
 
-    private Computer(Path file, FileChannel lock, boolean openOS) throws Exception {
+    private final ComponentNetwork network;
+    private final WirelessNetwork air;
+
+    @Override public ComponentNetwork componentNetwork() { return network; }
+
+    private Computer(Path file, FileChannel lock, boolean openOS, Computer primary, int distance) throws Exception {
+        network = primary != null && distance == 0 ? primary.network : new ComponentNetwork();
+        air = primary == null ? new WirelessNetwork() : primary.air;
         this.file = file;
         this.openOS = openOS;
         this.lock = lock;
+        var radioSettings = new HashMap<String, Modem.Settings>();
         byte[] live = null;
         EnergyBuffer coldPower = null;
         boolean hasPages = false;
@@ -176,7 +191,9 @@ final class Computer implements RuntimeHost, AutoCloseable {
                 boolean hasPower = (version & POWER) != 0;
                 boolean assembled = (version & ASSEMBLED) != 0;
                 boolean external = (version & EXTERNAL) != 0;
-                version &= ~(POWER | ASSEMBLED | EXTERNAL);
+                boolean hasModems = (version & MODEMS) != 0;
+                version &= ~(POWER | ASSEMBLED | EXTERNAL | MODEMS);
+                if (hasModems && !assembled) throw new IOException("Invalid modem image");
                 if (external && (!openOS || !assembled)) throw new IOException("Invalid external drive image");
                 if (assembled && !hasPower) throw new IOException("Invalid case image");
                 if (hasPower && version != FORMAT && version != LIVE_GPU && version != OPEN_OS_MEDIA && version != LIVE_MEDIA_OS)
@@ -235,6 +252,14 @@ final class Computer implements RuntimeHost, AutoCloseable {
                     int graphics = hardware.gpu();
                     try {
                         hardware = Hardware.parse(in.readUTF());
+                        if (hasModems) {
+                            int count = in.readUnsignedByte();
+                            for (int i = 0; i < count; i++) {
+                                String key = in.readUTF();
+                                var settings = new Modem.Settings(in.readDouble(), in.readBoolean() ? in.readUTF() : null, in.readBoolean());
+                                if (radioSettings.putIfAbsent(key, settings) != null) throw new IOException("Duplicate modem");
+                            }
+                        }
                     } catch (IllegalArgumentException invalid) {
                         throw new IOException("Invalid hardware", invalid);
                     }
@@ -274,18 +299,32 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var keys = node("keyboard");
         keyboard = new Keyboard(keys, machine);
         keys.attach(new Component<>(Keyboard.TYPE, keyboard), NEIGHBORS);
-        for (int i = 0; i < modems.length; i++) {
-            var modem = runtime.network().addNode(address(i == 0 ? "modem" : "modem-2"), NETWORK);
-            modem.attach(new Component<>(WiredModem.TYPE, new WiredModem(modem)), NEIGHBORS);
-            modems[i] = modem;
-        }
         try {
+            var position = new WirelessNetwork.Position(distance, 0, 0);
+            for (String suffix : List.of("", "-2")) {
+                for (var kind : Modem.Kind.values()) {
+                    String key = switch (kind) {
+                        case WIRED -> "modem";
+                        case WIRELESS_1 -> "radio1";
+                        case WIRELESS_2 -> "radio2";
+                    } + suffix;
+                    var node = runtime.network().addNode(address(key), NETWORK);
+                    var modem = Modem.attach(node, kind, air, position);
+                    modems.put(key, new Card(node, modem, kind == Modem.Kind.WIRELESS_2 ? 2 : 1));
+                    modem.configure(radioSettings.getOrDefault(key, modem.settings()), new Modem.Host() {
+                        @Override public boolean active() { return machine.device(node.address()) == modem; }
+                        @Override public void wake() { if (!running()) power("start"); }
+                    });
+                }
+            }
+            if (!modems.keySet().containsAll(radioSettings.keySet())) throw new IOException("Unknown modem");
             floppy = insert(selection, floppyCrc, floppyHead, false);
             if (!externalSelection.equals("disconnected"))
                 externalDisk = insert(externalSelection, externalCrc, externalHead, true);
             if (openOS) for (int number : hardware.disks())
                 openDrive(number, checksums.get(number), heads.getOrDefault(number, 0));
             install(hardware);
+            if (primary != null && distance == 0) machine.node().connect(primary.machine.node());
             if (saved == null) saveDevices();
             if (live == null) power("start");
             else {
@@ -293,6 +332,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
             }
         } catch (Exception | Error e) {
             machine.close();
+            modems.values().forEach(card -> card.node().remove());
             if (floppy != null) floppy.close();
             closeExternal();
             drives.values().forEach(HardDisk::close);
@@ -504,6 +544,15 @@ final class Computer implements RuntimeHost, AutoCloseable {
 
     String hardware() { return hardware.encode(); }
 
+    Map<UUID, String> modemNames() {
+        var names = new HashMap<UUID, String>();
+        for (String key : hardware.cards()) {
+            var card = modems.get(key);
+            names.put(card.node().address(), key.startsWith("modem") ? "Wired modem" : "Wireless modem T" + card.tier());
+        }
+        return names;
+    }
+
     Map<Integer, UUID> driveAddresses() {
         var addresses = new TreeMap<Integer, UUID>();
         drives.forEach((number, disk) -> addresses.put(number, disk.raw().address()));
@@ -530,8 +579,12 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var slots = new EnumMap<Slot, Part>(Slot.class);
         if (parts.chip() != 0) slots.put(Slot.EEPROM, new Part(Kind.EEPROM, 1, chips[parts.chip() - 1]));
         if (parts.gpu() != 0) slots.put(Slot.CARD1, new Part(Kind.CARD, parts.gpu(), gpuNode));
-        if (parts.modems() > 0) slots.put(Slot.CARD2, new Part(Kind.CARD, 1, modems[0]));
-        if (parts.modems() > 1) slots.put(Slot.CARD3, new Part(Kind.CARD, 1, modems[1]));
+        var socket = Slot.CARD2;
+        for (String key : parts.cards()) {
+            var card = modems.get(key);
+            slots.put(socket, new Part(Kind.CARD, card.tier(), card.node()));
+            socket = Slot.CARD3;
+        }
         if (floppy != null) slots.put(Slot.FLOPPY, new Part(Kind.FLOPPY, 1, floppy.node));
         if (openOS) {
             for (int number : parts.disks()) {
@@ -808,8 +861,8 @@ final class Computer implements RuntimeHost, AutoCloseable {
         } catch (Exception e) {
             throw new IOException("Cannot read GPU binding", e);
         }
-        for (int i = 0; i < hardware.modems(); i++) {
-            var ports = ((WiredModem) machine.device(modems[i].address())).openPorts(machine);
+        for (String key : hardware.cards()) {
+            var ports = modems.get(key).device().openPorts(machine);
             out.writeInt(ports.length);
             for (int port : ports) out.writeInt(port);
         }
@@ -834,11 +887,11 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var screen = in.readUTF();
         if (!screen.isEmpty() && !Boolean.TRUE.equals(machine.node().invoke(gpuNode.address(), "bind", screen, false)[0]))
             throw new IOException("Invalid GPU binding");
-        for (int slot = 0; slot < hardware.modems(); slot++) {
+        for (String key : hardware.cards()) {
             int ports = in.readInt();
             if (ports < 0 || ports > 16) throw new IOException("Invalid port count");
             for (int i = 0; i < ports; i++) {
-                if (!Boolean.TRUE.equals(machine.node().invoke(modems[slot].address(), "open", in.readInt())[0]))
+                if (!Boolean.TRUE.equals(machine.node().invoke(modems.get(key).node().address(), "open", in.readInt())[0]))
                     throw new IOException("Invalid modem port");
             }
         }
@@ -852,7 +905,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
         var crc = new CRC32();
         var out = new DataOutputStream(new java.util.zip.CheckedOutputStream(bytes, crc));
         boolean live = running();
-        out.writeInt(ASSEMBLED | POWER | (externalDrive == null ? 0 : EXTERNAL) | (openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT)));
+        out.writeInt(MODEMS | ASSEMBLED | POWER | (externalDrive == null ? 0 : EXTERNAL) | (openOS ? (live ? LIVE_MEDIA_OS : OPEN_OS_MEDIA) : (live ? LIVE_GPU : FORMAT)));
         out.writeLong(id.getMostSignificantBits());
         out.writeLong(id.getLeastSignificantBits());
         DiskStore data = floppy == null ? null : floppy.store;
@@ -883,6 +936,15 @@ final class Computer implements RuntimeHost, AutoCloseable {
         out.writeDouble(supply);
         if (!live) machine.power().write(out);
         out.writeUTF(hardware.encode());
+        out.writeByte(modems.size());
+        for (var entry : modems.entrySet()) {
+            var settings = entry.getValue().device().settings();
+            out.writeUTF(entry.getKey());
+            out.writeDouble(settings.strength());
+            out.writeBoolean(settings.wakeMessage() != null);
+            if (settings.wakeMessage() != null) out.writeUTF(settings.wakeMessage());
+            out.writeBoolean(settings.fuzzy());
+        }
         byte[] extra = spare.snapshot();
         out.writeInt(extra.length);
         out.write(extra);
@@ -954,6 +1016,7 @@ final class Computer implements RuntimeHost, AutoCloseable {
             try { saveDevices(); }
             finally {
                 machine.close();
+                modems.values().forEach(card -> card.node().remove());
                 closeExternal();
                 drives.values().forEach(HardDisk::close);
             }

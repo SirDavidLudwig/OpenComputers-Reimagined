@@ -6,7 +6,7 @@ const commands = document.querySelectorAll("#commands button");
 const token = location.hash.slice(1);
 const names = {
   screen:"Screen", gpu:"Graphics card", keyboard:"Keyboard",
-  drive:"Hard drive", disk_drive:"Disk drive", storage:"Storage", filesystem:"Filesystem", eeprom:"EEPROM", modem:"Wired modem"
+  drive:"Hard drive", disk_drive:"Disk drive", storage:"Storage", filesystem:"Filesystem", eeprom:"EEPROM", modem:"Modem"
 };
 let openOS = false, active = false, clipboardTimer, inventory = "", previousFrame = "";
 let pending = Promise.resolve();
@@ -168,7 +168,9 @@ socket("cpu","Processor",["NONE","ONE","TWO","THREE","CREATIVE"].map((v,i) =>
 socket("memory1","Memory 1",memory);
 socket("memory2","Memory 2",memory);
 socket("caseGpu","Graphics",["Empty","Tier 1","Tier 2","Tier 3"]);
-socket("modems","Network",["Empty","1 wired card","2 wired cards"]);
+socket("modems","Network",["Empty","1 wired card",["radio1","Wireless T1"],["radio2","Wireless T2"],
+  [2,"2 wired cards"],["wired+radio1","Wired + wireless T1"],["wired+radio2","Wired + wireless T2"],
+  ["radio1+radio1","2 wireless T1"],["radio1+radio2","Wireless T1 + T2"],["radio2+radio2","2 wireless T2"]]);
 socket("chip","EEPROM",["Empty","Chip A","Chip B"]);
 socket("bay1","Drive 1",disks);
 socket("bay2","Drive 2",disks);
@@ -189,7 +191,7 @@ function assembly(view) {
   el("floppy").hidden = el("floppy").labels[0].hidden = level < 3;
   if (el("gpuTier")) for (const o of el("gpuTier").options) o.disabled = Number(o.value) > level;
   const tier = Number(el("caseTier").value);
-  const max = [3,tier,2*tier,2*tier,tier,tier < 3 ? 1 : 2,2,tier,tier-1];
+  const max = [3,tier,2*tier,2*tier,tier,tier < 3 ? 2 : 9,2,tier,tier-1];
   let error = "";
   sockets.forEach((s,i) => {
     s.parentElement.hidden = i >= 7 && !view.openOS;
@@ -295,7 +297,7 @@ function hardware(view) {
   for (const [address, type] of addresses) {
     if (type === "screen" && address !== view.screens[selected]) continue;
     const floppy = address === view.floppyAddress || address === view.externalAddress;
-    let name = names[type] || type;
+    let name = view.modems[address] || names[type] || type;
     if (type === "drive") {
       const number = media.find(([,id]) => address === id)?.[0];
       if (number) name = "Drive " + disks[number];

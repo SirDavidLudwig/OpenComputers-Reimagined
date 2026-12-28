@@ -40,28 +40,48 @@ final class ConsoleServer implements AutoCloseable {
     }
 
     static ConsoleServer start(Path folder, boolean openOS) throws Exception {
+        return start(folder, openOS, null);
+    }
+
+    static ConsoleServer start(Path folder, boolean openOS, Integer distance) throws Exception {
+        if (distance != null && distance < 0) throw new IllegalArgumentException("Negative distance");
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        Computer pc = null, peer = null;
         try {
-            return new ConsoleServer(server, Computer.open(folder, openOS));
+            pc = Computer.open(folder, openOS);
+            if (distance != null) peer = Computer.open(folder.resolve("peer"), openOS, pc, distance);
+            return new ConsoleServer(server, pc, peer);
         } catch (Exception failure) {
             server.stop(0);
-            throw failure;
+            try (var first = pc; var second = peer) { throw failure; }
         }
     }
 
-    private ConsoleServer(HttpServer server, Computer pc) {
+    private final Computer peer;
+    private final URI peerUrl;
+
+    private ConsoleServer(HttpServer server, Computer pc, Computer peer) {
         this.server = server;
         this.pc = pc;
-        url = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/#" + UUID.randomUUID());
-        pc.runAsync(worker, task -> {
-            if (!clock.isShutdown()) clock.execute(task);
-        });
+        this.peer = peer;
+        String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/#";
+        url = URI.create(base + UUID.randomUUID());
+        peerUrl = peer == null ? null : URI.create(base + UUID.randomUUID());
+        schedule(pc);
+        if (peer != null) schedule(peer);
         server.createContext("/", this::serve);
         server.start();
-        clock.scheduleWithFixedDelay(pc::tick, 0, 50, TimeUnit.MILLISECONDS);
+    }
+
+    private void schedule(Computer computer) {
+        computer.runAsync(worker, task -> {
+            if (!clock.isShutdown()) clock.execute(task);
+        });
+        clock.scheduleWithFixedDelay(computer::tick, 0, 50, TimeUnit.MILLISECONDS);
     }
 
     URI url() { return url; }
+    URI peerUrl() { return peerUrl; }
 
     private void serve(HttpExchange exchange) throws IOException {
         try (exchange) {
@@ -104,7 +124,11 @@ final class ConsoleServer implements AutoCloseable {
                 exchange.sendResponseHeaders(404, -1);
                 return;
             }
-            if (!("Bearer " + url.getFragment()).equals(request.getFirst("Authorization"))) {
+            String auth = request.getFirst("Authorization");
+            Computer target;
+            if (("Bearer " + url.getFragment()).equals(auth)) target = pc;
+            else if (peerUrl != null && ("Bearer " + peerUrl.getFragment()).equals(auth)) target = peer;
+            else {
                 exchange.sendResponseHeaders(403, -1);
                 return;
             }
@@ -120,7 +144,7 @@ final class ConsoleServer implements AutoCloseable {
             try {
                 String text = UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString();
                 String query = exchange.getRequestURI().getRawQuery();
-                var view = clock.submit(() -> handle(path, query, text)).get();
+                var view = clock.submit(() -> handle(target, path, query, text)).get();
                 if (view == null) exchange.sendResponseHeaders(204, -1);
                 else reply(exchange, "application/json", json.toJson(view).getBytes(UTF_8));
             } catch (CharacterCodingException e) {
@@ -150,7 +174,7 @@ final class ConsoleServer implements AutoCloseable {
                         Map<UUID, String> devices, Map<Integer, UUID> screens, int selected, int maxScreens,
                         int screenTier, int gpuTier, int width, int height,
                         int depth, boolean on, List<List<Run>> rows, boolean openOS, UUID diskAddress,
-                        String hardware, Map<Integer, UUID> drives, String floppy, UUID floppyAddress,
+                        String hardware, Map<UUID, String> modems, Map<Integer, UUID> drives, String floppy, UUID floppyAddress,
                         String external, UUID externalAddress, UUID temporaryAddress,
                         double energy, double capacity, double supply, boolean unlimited, Computer.Activity activity) {}
 
@@ -159,7 +183,7 @@ final class ConsoleServer implements AutoCloseable {
         return Double.parseDouble(text);
     }
 
-    private View handle(String path, String query, String text) throws IOException {
+    private View handle(Computer pc, String path, String query, String text) throws IOException {
         if (!path.equals("/down") && !path.equals("/up") && !path.equals("/paste")) pc.awaitExecution();
         switch (path) {
             case "/power" -> pc.power(text);
@@ -213,7 +237,7 @@ final class ConsoleServer implements AutoCloseable {
                         pc.state() == Machine.State.CRASHED && screen.showingError());
                 return new View(pc.address(), pc.state(), pc.uptime(), pc.error(), pc.devices(),
                         screens, slot, Computer.MAX_SCREENS, pc.screenTier(slot), pc.gpuTier(), screen.viewportWidth(), screen.viewportHeight(), screen.depth(), on, on ? rows(screen) : List.of(),
-                        pc.openOS, pc.diskAddress, pc.hardware(), pc.driveAddresses(), pc.openOS ? pc.floppy() : null,
+                        pc.openOS, pc.diskAddress, pc.hardware(), pc.modemNames(), pc.driveAddresses(), pc.openOS ? pc.floppy() : null,
                         pc.floppyAddress(), pc.openOS ? pc.external() : null, pc.externalAddress(),
                         pc.temporaryAddress(), pc.energy(), pc.capacity(), pc.supply(), pc.unlimited(), pc.activity());
             }
@@ -247,6 +271,6 @@ final class ConsoleServer implements AutoCloseable {
         server.stop(0);
         clock.shutdown();
         clock.close();
-        try (worker) { pc.close(); }
+        try (worker; pc; peer) {}
     }
 }
