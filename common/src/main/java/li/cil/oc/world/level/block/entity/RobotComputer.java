@@ -30,6 +30,7 @@ public final class RobotComputer extends ComputerCaseEntity {
     Robot robot;
     private RobotEntity chassis;
     private boolean running;
+    long swingEnd;
     public final EmbeddedScreen terminal;
     final RobotCargo cargo = new RobotCargo(this);
 

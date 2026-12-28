@@ -55,6 +55,16 @@ public final class OCBlocks {
         BLOCKS.register();
     }
 
+    public static DyeColor tierColor(int tier) {
+        return switch (tier) {
+            case 1 -> DyeColor.LIGHT_GRAY;
+            case 2 -> DyeColor.YELLOW;
+            case 3 -> DyeColor.CYAN;
+            case 4 -> DyeColor.MAGENTA;
+            default -> throw new IllegalArgumentException("Invalid tier " + tier);
+        };
+    }
+
     private static RegistrySupplier<ComputerCaseBlock> computerCase(String name, int tier) {
         return metal(name, properties -> new ComputerCaseBlock(properties
                 .lightLevel(state -> state.getValue(BlockStateProperties.LIT) ? 5 : 0), tier));

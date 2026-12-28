@@ -3254,7 +3254,10 @@ public class ComputerCaseGameTest {
         var player = test.makeMockServerPlayerInLevel();
         try {
             player.setPos(Vec3.atCenterOf(origin).add(0, 0, 2));
-            equip(menu(pc, player));
+            var hardware = menu(pc, player);
+            equip(hardware);
+            hardware.getSlot(0).set(item("cpu_3"));
+            hardware.getSlot(3).set(item("graphics_card_3"));
             level.getBlockState(origin).useWithoutItem(level, player,
                     new BlockHitResult(Vec3.atCenterOf(origin), Direction.SOUTH, origin, false));
             var terminal = player.containerMenu;
@@ -3267,6 +3270,19 @@ public class ComputerCaseGameTest {
                     "Built-in screen exceeded Tier 1");
             command(terminal, player, "lua");
             for (int i = 0; i < 80; i++) step(pc);
+            level.setBlockAndUpdate(origin.north(), Blocks.STONE.defaultBlockState());
+            command(terminal, player, "robot.forward()");
+            for (int i = 0; i < 120; i++) step(pc);
+            String blocked = text(pc);
+            test.assertTrue(pc.getBlockPos().equals(origin) && blocked.contains("nil") && blocked.contains("\"solid\"")
+                    && blocked.indexOf("solid") == blocked.lastIndexOf("solid") && blocked.endsWith("lua>"),
+                    "Blocked move failed to return once to Lua " + blocked);
+            // Recall the blocked move and type the next command before the pause expires.
+            terminal.clickMenuButton(player, 200);
+            command(terminal, player, "");
+            command(terminal, player, "6*7");
+            for (int i = 0; i < 80; i++) step(pc);
+            test.assertTrue(text(pc).endsWith("\"solid\"\nlua> 6*7\n42\nlua>"), "Lua lost keyboard input " + text(pc));
             command(terminal, player, "require('robot').up()");
             for (int i = 0; i < 120 && pc.getBlockPos().equals(origin); i++) step(pc);
             test.assertTrue(pc.getBlockPos().equals(origin.above()) && terminal.stillValid(player),
@@ -3322,11 +3338,19 @@ public class ComputerCaseGameTest {
                     while true do computer.pullSignal() end
                     """);
             pc.toggle();
-            boolean placed = false;
+            boolean placed = false, swung = false;
             for (int i = 0; i < 150 && pc.getBlockPos().equals(pos); i++) {
                 step(pc);
                 placed |= level.getBlockState(pos.above()).is(Blocks.STONE);
+                if (cargo.getSlot(27).getItem().isDamaged() && pc.getBlockPos().equals(pos)) {
+                    var chassis = (RobotEntity)level.getBlockEntity(pos);
+                    var update = chassis.getUpdateTag(level.registryAccess());
+                    swung |= update.getLongOr("swing", 0) > level.getGameTime()
+                            && update.getStringOr("tool", "").equals("minecraft:iron_pickaxe")
+                            && chassis.swing(4) == 45 && chassis.swing(8) == 0;
+                }
             }
+            test.assertTrue(swung, "Mining did not animate the equipped tool");
             test.assertTrue(placed && pc.getBlockPos().equals(pos.above()) && cargo.stillValid(player)
                     && cargo.getSlot(0).getItem().getCount() == 1 && cargo.getSlot(27).getItem().isDamaged()
                     && cargo.getSlot(2).getItem().is(Items.STONE), "Failed robot work " + pc.error());
@@ -3340,6 +3364,12 @@ public class ComputerCaseGameTest {
             level.getBlockState(dest).useWithoutItem(level, player,
                     new BlockHitResult(Vec3.atCenterOf(dest), Direction.SOUTH, dest, false));
             test.assertTrue(player.containerMenu.getSlot(27).getItem().isDamaged(), "Lost cargo on reload");
+            var chassis = (RobotEntity)level.getBlockEntity(dest);
+            step(chassis.computer());
+            test.assertTrue(chassis.tool() == Items.IRON_PICKAXE && chassis.swing(0) == 0, "Wrong tool after reload");
+            player.containerMenu.getSlot(27).set(ItemStack.EMPTY);
+            step(chassis.computer());
+            test.assertFalse(chassis.getUpdateTag(level.registryAccess()).contains("tool"), "Removed tool still visible");
         } finally {
             level.getServer().getPlayerList().remove(player);
         }

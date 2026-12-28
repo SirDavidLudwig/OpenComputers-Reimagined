@@ -8,7 +8,7 @@
   "environment": "*",
   "mixins": ["opencomputers.mixins.json"],
   "entrypoints": {
-    "client": ["li.cil.oc.fabric.client.color.block.CableColors"],
+    "client": ["li.cil.oc.fabric.client.color.block.BlockColors"],
     "main": ["li.cil.oc.fabric.OpenComputersFabric"]
   },
   "depends": {

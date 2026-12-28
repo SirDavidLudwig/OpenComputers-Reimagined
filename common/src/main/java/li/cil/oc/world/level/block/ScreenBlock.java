@@ -37,11 +37,7 @@ public final class ScreenBlock extends HorizontalDirectionalBlock implements Ent
     public ScreenBlock(Properties properties, int tier) {
         super(properties);
         this.tier = DisplayTier.values()[tier - 1];
-        color = switch (this.tier) {
-            case ONE -> DyeColor.LIGHT_GRAY;
-            case TWO -> DyeColor.YELLOW;
-            case THREE -> DyeColor.CYAN;
-        };
+        color = OCBlocks.tierColor(tier);
         registerDefaultState(defaultBlockState().setValue(FACING, Direction.NORTH).setValue(PITCH, Direction.NORTH));
     }
 

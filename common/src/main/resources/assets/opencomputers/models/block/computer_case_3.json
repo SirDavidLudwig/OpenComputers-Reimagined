@@ -1,6 +1,3 @@
 {
-  "parent": "opencomputers:block/computer_case",
-  "textures": {
-    "trim": "minecraft:block/diamond_block"
-  }
+  "parent": "opencomputers:block/computer_case"
 }

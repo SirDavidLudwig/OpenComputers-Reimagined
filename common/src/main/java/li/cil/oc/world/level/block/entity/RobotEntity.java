@@ -3,9 +3,12 @@ package li.cil.oc.world.level.block.entity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.world.Container;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -14,7 +17,10 @@ import net.minecraft.world.level.storage.ValueOutput;
 
 /** The world owns this chassis. The computer survives a change of chassis during a step. */
 public final class RobotEntity extends BlockEntity {
+    static final int ANIMATION_TICKS = 8;
     RobotComputer computer;
+    private Item tool = Items.AIR;
+    private long swingEnd;
     private int light = -1;
     public final ComputerFeedback feedback = new ComputerFeedback(this, () -> light >= 0);
     private Direction previous;
@@ -27,17 +33,27 @@ public final class RobotEntity extends BlockEntity {
     public int signal(Direction side) { return computer == null ? 0 : computer.signal(side); }
 
     public int light() { return light; }
+    public Item tool() { return tool; }
+    public float swing(float partialTick) {
+        float remaining = Math.clamp((swingEnd - level.getGameTime() - partialTick) / ANIMATION_TICKS, 0f, 1f);
+        return (float)Math.sin(remaining * Math.PI) * 45;
+    }
     public Direction previous() { return previous; }
     public float remaining(float partialTick) {
-        return Math.clamp((animationEnd - level.getGameTime() - partialTick) / 8f, 0f, 1f);
+        return Math.clamp((animationEnd - level.getGameTime() - partialTick) / ANIMATION_TICKS, 0f, 1f);
     }
 
     void sync(Direction from) {
         int next = computer.powered() ? computer.robot.lightColor() : -1;
-        if (light == next && from == null) return;
+        var equipped = computer.cargo.getItem(RobotComputer.CARGO_SIZE).getItem();
+        if (light == next && tool == equipped && swingEnd == computer.swingEnd && from == null) return;
         light = next;
-        previous = from;
-        animationEnd = level.getGameTime() + 8;
+        tool = equipped;
+        swingEnd = computer.swingEnd;
+        if (from != null) {
+            previous = from;
+            animationEnd = level.getGameTime() + ANIMATION_TICKS;
+        }
         var state = getBlockState();
         level.sendBlockUpdated(worldPosition, state, state, Block.UPDATE_CLIENTS);
     }
@@ -49,6 +65,9 @@ public final class RobotEntity extends BlockEntity {
     @Override public CompoundTag getUpdateTag(HolderGetter.Provider registries) {
         var tag = new CompoundTag();
         tag.putInt("light", light);
+        // Observers only need the model, never the tool's custom data or the cargo.
+        if (tool != Items.AIR) tag.putString("tool", BuiltInRegistries.ITEM.getKey(tool).toString());
+        if (swingEnd > level.getGameTime()) tag.putLong("swing", swingEnd);
         if (previous != null && animationEnd > level.getGameTime()) {
             tag.putString("from", previous.getName());
             tag.putLong("until", animationEnd);
@@ -89,6 +108,8 @@ public final class RobotEntity extends BlockEntity {
         super.loadAdditional(input);
         if (level != null && level.isClientSide()) {
             light = input.getIntOr("light", -1);
+            tool = input.read("tool", BuiltInRegistries.ITEM.byNameCodec()).orElse(Items.AIR);
+            swingEnd = input.getLongOr("swing", 0);
             previous = Direction.byName(input.getStringOr("from", ""));
             animationEnd = input.getLongOr("until", 0);
             return;

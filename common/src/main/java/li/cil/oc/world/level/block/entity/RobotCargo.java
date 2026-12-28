@@ -142,6 +142,7 @@ final class RobotCargo extends SimpleContainer implements Robot.Inventory, Robot
                 case USE -> !state.isAir()
                         && actor.gameMode.useItemOn(actor, level, ItemStack.EMPTY, hand, hit).consumesAction();
             };
+            if (success && !getItem(size()).isEmpty()) owner.swingEnd = level.getGameTime() + RobotEntity.ANIMATION_TICKS;
             return new Robot.Result(success, success ? null : "no effect");
         } finally {
             if (equipped) setItem(slot, actor.getMainHandItem());

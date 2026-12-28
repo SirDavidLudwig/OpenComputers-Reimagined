@@ -74,7 +74,8 @@ abstract class TerminalInputScreen<M extends TerminalMenu> extends AbstractConta
             if (!event.repeat() || event.key() != KEY_D) send(65 + event.key() - KEY_A);
         } else {
             int id = switch (event.key()) {
-                case KEY_RETURN, KEY_NUMPADENTER -> 256 + 13;
+                // A held Enter can queue more submissions while a component call is paused.
+                case KEY_RETURN, KEY_NUMPADENTER -> event.repeat() ? -1 : 256 + 13;
                 case KEY_BACKSPACE -> 256 + 8;
                 case KEY_TAB -> 256 + 9;
                 case KEY_HOME -> 199;

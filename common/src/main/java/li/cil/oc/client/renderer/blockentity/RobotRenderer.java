@@ -9,26 +9,34 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
+import net.minecraft.client.renderer.item.ItemModelResolver;
+import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.phys.Vec3;
 
 import static net.minecraft.util.LightCoordsUtil.FULL_BRIGHT;
 
-public final class RobotRenderer implements BlockEntityRenderer<RobotEntity, RobotRenderer.State> {
+public record RobotRenderer(ItemModelResolver models) implements BlockEntityRenderer<RobotEntity, RobotRenderer.State> {
     private static final Identifier TEXTURE = OpenComputers.id("textures/item/robot.png");
 
     static final class State extends BlockEntityRenderState {
         float x, y, z, angle, scan;
         int light;
+        final ItemStackRenderState tool = new ItemStackRenderState();
+        boolean block, bow;
+        float swing;
     }
 
     public static void register(BlockEntityType<RobotEntity> type) {
-        BlockEntityRendererRegistry.register(type, context -> new RobotRenderer());
+        BlockEntityRendererRegistry.register(type, context -> new RobotRenderer(context.itemModelResolver()));
     }
 
     @Override public State createRenderState() { return new State(); }
@@ -37,6 +45,15 @@ public final class RobotRenderer implements BlockEntityRenderer<RobotEntity, Rob
                                              ModelFeatureRenderer.CrumblingOverlay overlay) {
         BlockEntityRenderer.super.extractRenderState(entity, state, partialTick, camera, overlay);
         state.light = entity.light();
+        var item = entity.tool();
+        state.tool.clear();
+        if (item != Items.AIR && camera.distanceToSqr(Vec3.atCenterOf(entity.getBlockPos())) < 24 * 24) {
+            models.updateForTopItem(state.tool, item.getDefaultInstance(), ItemDisplayContext.THIRD_PERSON_RIGHT_HAND,
+                    entity.getLevel(), null, 0);
+            state.block = item instanceof BlockItem;
+            state.bow = item == Items.BOW;
+            state.swing = entity.swing(partialTick);
+        }
         state.angle = -entity.getBlockState().getValue(HorizontalDirectionalBlock.FACING).toYRot();
         var time = entity.getLevel().getGameTime();
         state.scan = (16 + time % 16) / 32f;
@@ -58,6 +75,22 @@ public final class RobotRenderer implements BlockEntityRenderer<RobotEntity, Rob
         for (int side = 0; side < 4; side++) {
             face(state, pose, collector, side);
             pose.rotateDegrees(Axis.YP, 90);
+        }
+        if (!state.tool.isEmpty()) {
+            pose.translate(-0.5f, 1f / 128, 0);
+            pose.rotateDegrees(Axis.XP, state.swing);
+            if (state.block) {
+                pose.rotateDegrees(Axis.YP, 90);
+            } else if (state.bow) {
+                pose.translate(0, 3f / 16, 2f / 16);
+                pose.rotateDegrees(Axis.YP, 180);
+                pose.rotateDegrees(Axis.ZP, -10);
+            } else {
+                pose.translate(0, -1f / 16, 2f / 16);
+                pose.rotateDegrees(Axis.YP, 165);
+            }
+            pose.scale(0.625f, 0.625f, 0.625f);
+            state.tool.submit(pose, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, 0);
         }
         pose.popPose();
     }

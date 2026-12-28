@@ -28,6 +28,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.sdl.SDLKeyboard;
@@ -37,6 +38,17 @@ import java.io.IOException;
 import javax.imageio.ImageIO;
 
 public class CaseClientTest implements FabricClientGameTest {
+    private static void checkTierTint(Minecraft mc, BlockState state, int expected) {
+        var tint = mc.getBlockColors().getTintSource(state, 0);
+        if (tint == null || tint.color(state) != expected) throw new AssertionError("Wrong tier tint " + state);
+        var parts = new java.util.ArrayList<BlockStateModelPart>();
+        mc.getModelManager().getBlockStateModelSet().get(state).collectParts(mc.level.getRandom(), parts);
+        for (var side : Direction.values()) {
+            if (parts.stream().noneMatch(part -> part.getQuads(side).stream().anyMatch(q -> q.materialInfo().isTinted())))
+                throw new AssertionError("Missing tint on " + side + " of " + state);
+        }
+    }
+
     private static void checkCableEnds(Minecraft mc, BlockState state, int expected) {
         var parts = new java.util.ArrayList<BlockStateModelPart>();
         mc.getModelManager().getBlockStateModelSet().get(state).collectParts(mc.level.getRandom(), parts);
@@ -56,6 +68,14 @@ public class CaseClientTest implements FabricClientGameTest {
             var connection = world.getConnection();
             connection.waitForChunksDownload();
             context.runOnClient(mc -> {
+                int[] palette = {0xffababab, 0xffffff66, 0xff66ffff, 0xffc354cd};
+                for (var block : OCBlocks.CASES) {
+                    var state = block.get().defaultBlockState();
+                    checkTierTint(mc, state, palette[block.get().tier - 1]);
+                    checkTierTint(mc, state.setValue(BlockStateProperties.LIT, true), palette[block.get().tier - 1]);
+                }
+                for (var block : OCBlocks.SCREENS)
+                    checkTierTint(mc, block.get().defaultBlockState(), palette[block.get().tier.ordinal()]);
                 var colors = new java.util.HashSet<Integer>();
                 OCBlocks.CABLES.forEach(cable -> {
                     var state = cable.get().defaultBlockState();
@@ -526,7 +546,9 @@ public class CaseClientTest implements FabricClientGameTest {
             var level = world.getConnection().getServerLevel();
             level.setBlockAndUpdate(pos.north(), net.minecraft.world.level.block.Blocks.LIGHT.defaultBlockState());
             level.setBlockAndUpdate(pos, OCBlocks.ROBOT.get().defaultBlockState());
-            var pc = ((RobotEntity)level.getBlockEntity(pos)).computer();
+            var chassis = (RobotEntity)level.getBlockEntity(pos);
+            var pc = chassis.computer();
+            chassis.cargo().setItem(RobotComputer.CARGO_SIZE, new ItemStack(Items.DIAMOND_PICKAXE));
             var player = world.getConnection().getServerPlayer();
             ComputerCaseGameTest.equip(pc.createMenu(1, player.getInventory(), player));
             try {
@@ -542,15 +564,19 @@ public class CaseClientTest implements FabricClientGameTest {
         context.waitFor(mc -> mc.level.getBlockEntity(pos) instanceof RobotEntity);
         context.waitTicks(30);
         var image = screenshot(context, "robot");
-        int blue = 0;
-        for (int y = image.getHeight()/2 - 40; y < image.getHeight()/2 + 40; y++) {
-            for (int x = image.getWidth()/2 - 65; x < image.getWidth()/2 + 65; x++) {
+        int blue = 0, cyan = 0;
+        int center = image.getWidth() / 2;
+        for (int y = image.getHeight()/2 - 105; y < image.getHeight()/2 + 105; y++) {
+            for (int x = center - 170; x < center + 65; x++) {
                 int rgb = image.getRGB(x, y);
                 int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
-                if (b > 110 && b > g + 25 && g > r + 40) blue++;
+                if (x < center - 65) {
+                    if (g > r + 50 && b > r + 50 && Math.abs(g - b) < 30) cyan++;
+                } else if (Math.abs(y - image.getHeight()/2) < 40 && b > 110 && b > g + 25 && g > r + 40) blue++;
             }
         }
         if (blue < 40) throw new AssertionError("Missing robot light, blue pixels " + blue);
+        if (cyan < 30) throw new AssertionError("Missing equipped diamond pickaxe, cyan pixels " + cyan);
         world.getServer().runOnServer(server -> {
             var level = world.getConnection().getServerLevel();
             var pc = ((RobotEntity)level.getBlockEntity(pos)).computer();
@@ -572,6 +598,18 @@ public class CaseClientTest implements FabricClientGameTest {
         context.getInput().typeChars("lua");
         context.getInput().pressKey(InputConstants.KEY_RETURN);
         awaitText(context, "lua>");
+        world.getServer().runOnServer(server -> world.getConnection().getServerLevel()
+                .setBlockAndUpdate(pos.north(), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState()));
+        context.getInput().typeChars("robot.forward()");
+        context.getInput().holdKey(InputConstants.KEY_RETURN);
+        context.runOnClient(mc -> {
+            var repeat = new net.minecraft.client.input.KeyEvent(InputConstants.KEY_RETURN, 0, 0, true);
+            for (int i = 0; i < 6; i++) mc.gui.screen().keyPressed(repeat);
+        });
+        context.getInput().releaseKey(InputConstants.KEY_RETURN);
+        context.getInput().typeChars("6*7");
+        context.getInput().pressKey(InputConstants.KEY_RETURN);
+        awaitText(context, "\"solid\"\nlua> 6*7\n42\nlua>");
         context.runOnClient(mc -> {
             var gui = mc.gui.screen();
             var menu = (TerminalMenu)mc.player.containerMenu;
@@ -595,7 +633,11 @@ public class CaseClientTest implements FabricClientGameTest {
         context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.display() == null);
         context.getInput().pressKey(InputConstants.KEY_ESCAPE);
         context.waitFor(mc -> mc.gui.screen() == null);
-        world.getServer().runOnServer(server -> world.getConnection().getServerLevel().removeBlock(pos, false));
+        world.getServer().runOnServer(server -> {
+            var level = world.getConnection().getServerLevel();
+            level.removeBlock(pos.north(), false);
+            level.removeBlock(pos, false);
+        });
     }
 
     private static void checkRack(ClientGameTestContext context, TestSingleplayerContext world) {

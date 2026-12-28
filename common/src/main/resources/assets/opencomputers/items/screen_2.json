@@ -1,3 +1,12 @@
 {
-  "model": { "type": "minecraft:model", "model": "opencomputers:block/screen_2" }
+  "model": {
+    "type": "minecraft:model",
+    "model": "opencomputers:block/screen_2",
+    "tints": [
+      {
+        "type": "minecraft:constant",
+        "value": 16777062
+      }
+    ]
+  }
 }

@@ -5,8 +5,7 @@
     "top": "opencomputers:block/case_top",
     "front": "opencomputers:block/case_front",
     "side": "opencomputers:block/case_side",
-    "back": "opencomputers:block/case_back",
-    "trim": "minecraft:block/iron_block"
+    "back": "opencomputers:block/case_back"
   },
   "elements": [
     {
@@ -23,45 +22,33 @@
       "faces": {
         "down": {
           "texture": "#top",
+          "tintindex": 0,
           "cullface": "down"
         },
         "up": {
           "texture": "#top",
+          "tintindex": 0,
           "cullface": "up"
         },
         "north": {
           "texture": "#front",
+          "tintindex": 0,
           "cullface": "north"
         },
         "south": {
           "texture": "#back",
+          "tintindex": 0,
           "cullface": "south"
         },
         "west": {
           "texture": "#side",
+          "tintindex": 0,
           "cullface": "west"
         },
         "east": {
           "texture": "#side",
+          "tintindex": 0,
           "cullface": "east"
-        }
-      }
-    },
-    {
-      "from": [
-        0,
-        0,
-        -0.01
-      ],
-      "to": [
-        16,
-        1,
-        0
-      ],
-      "faces": {
-        "north": {
-          "texture": "#trim",
-          "cullface": "north"
         }
       }
     }

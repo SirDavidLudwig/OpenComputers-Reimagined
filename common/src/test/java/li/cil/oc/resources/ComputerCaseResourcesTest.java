@@ -116,13 +116,49 @@ class ComputerCaseResourcesTest {
                     yaw += 90;
                 }
             }
-            assertTrue(json(assets + "models/block/" + name).has("textures"));
+            var model = json(assets + "models/block/" + name);
+            if (name.equals("screen_2") || name.equals("screen_3")) {
+                assertEquals("opencomputers:block/screen_1", model.get("parent").getAsString());
+                model = json(assets + "models/block/screen_1");
+            }
+            assertTrue(model.has("textures"));
             assertEquals("opencomputers:block/" + name,
                     json(assets + "items/" + name).getAsJsonObject("model").get("model").getAsString());
             assertTrue(json(assets + "lang/en_us").has("block.opencomputers." + name));
             var pool = json("data/opencomputers/loot_table/blocks/" + name).getAsJsonArray("pools").get(0);
             assertEquals("opencomputers:" + name, pool.getAsJsonObject().getAsJsonArray("entries")
                     .get(0).getAsJsonObject().get("name").getAsString());
+        }
+    }
+
+    @Test
+    void caseAndScreenFacesUseTierTintExceptLamps() throws IOException {
+        for (var name : new String[]{"computer_case", "computer_case_on"}) {
+            var model = json("assets/opencomputers/models/block/" + name);
+            for (var element : model.getAsJsonArray("elements")) {
+                var faces = element.getAsJsonObject().getAsJsonObject("faces");
+                for (var face : faces.asMap().values()) {
+                    var quad = face.getAsJsonObject();
+                    if (quad.get("texture").getAsString().equals("#light")) assertFalse(quad.has("tintindex"));
+                    else assertTrue(quad.has("tintindex") && quad.get("tintindex").getAsInt() == 0, quad.toString());
+                }
+            }
+        }
+    }
+
+    @Test
+    void caseAndScreenItemsMatchTierColors() throws IOException {
+        int[] colors = {0xababab, 0xffff66, 0x66ffff, 0xc354cd};
+        for (String prefix : new String[]{"computer_case", "screen"}) {
+            boolean screen = prefix.equals("screen");
+            for (int tier = 1; tier <= (screen ? 3 : 4); tier++) {
+                String name = prefix + (tier == 4 ? "_creative" : tier == 1 && !screen ? "" : "_" + tier);
+                var model = json("assets/opencomputers/items/" + name).getAsJsonObject("model");
+                assertTrue(model.has("tints"), name);
+                var tint = model.getAsJsonArray("tints").get(0).getAsJsonObject();
+                assertEquals("minecraft:constant", tint.get("type").getAsString());
+                assertEquals(colors[tier - 1], tint.get("value").getAsInt(), name);
+            }
         }
     }
 

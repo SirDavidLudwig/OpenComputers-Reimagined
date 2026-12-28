@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import dev.architectury.registry.client.rendering.BlockEntityRendererRegistry;
 import li.cil.oc.OpenComputers;
+import li.cil.oc.client.color.block.OCBlockColors;
 import li.cil.oc.client.gui.screens.inventory.TerminalScreen;
 import li.cil.oc.core.device.ScreenLayout;
 import li.cil.oc.core.device.TextScreen;
@@ -59,24 +60,7 @@ public final class ScreenRenderer implements BlockEntityRenderer<ScreenEntity, S
             if (range.distanceToSqr(camera) <= 20 * 20 * Math.min(w, h)) state.display = entity.display();
         }
         state.tint = entity.tile().equals(ScreenLayout.SINGLE) && entity.color() == ((ScreenBlock) entity.getBlockState().getBlock()).color
-                ? 0 : 0xff000000 | switch (entity.color()) {
-                    case BLACK -> 0x444444;
-                    case RED -> 0xb3312c;
-                    case GREEN -> 0x339911;
-                    case BROWN -> 0x51301a;
-                    case BLUE -> 0x6666ff;
-                    case PURPLE -> 0x7b2fbe;
-                    case CYAN -> 0x66ffff;
-                    case LIGHT_GRAY -> 0xababab;
-                    case GRAY -> 0x666666;
-                    case PINK -> 0xd88198;
-                    case LIME -> 0x66ff66;
-                    case YELLOW -> 0xffff66;
-                    case LIGHT_BLUE -> 0xaaaaff;
-                    case MAGENTA -> 0xc354cd;
-                    case ORANGE -> 0xeb8844;
-                    case WHITE -> 0xf0f0f0;
-                };
+                ? 0 : OCBlockColors.tint(entity.color());
         state.yaw = entity.getBlockState().getValue(ScreenBlock.FACING);
         state.pitch = entity.getBlockState().getValue(ScreenBlock.PITCH);
     }
