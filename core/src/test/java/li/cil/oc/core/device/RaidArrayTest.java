@@ -121,7 +121,9 @@ class RaidArrayTest {
         assertThrows(IllegalArgumentException.class, () -> a.rebuild(occupied,1));
         assertThrows(IllegalArgumentException.class, () -> a.rebuild(disk(4),1));
         assertEquals(4,occupied.data().get(600));
-        disks.getFirst().data().put(25,(byte)77);
+        // This byte belongs to the random array UUID. A constant can leave it unchanged.
+        var header = disks.getFirst().data();
+        header.put(25, (byte) ~header.get(25));
         assertThrows(IllegalArgumentException.class, () -> RaidArray.assemble(disks));
     }
 }
