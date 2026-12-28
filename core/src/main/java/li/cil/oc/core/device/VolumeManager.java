@@ -6,6 +6,7 @@ import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 import li.cil.oc.core.network.ComponentNetwork;
+import li.cil.oc.core.network.Visibility;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -36,19 +37,34 @@ public final class VolumeManager implements AutoCloseable {
     private final ComponentNetwork network;
     private final ComponentNetwork.Node computer;
     private final UUID address;
+    private final Drive shared;
+    private final Visibility visibility;
 
     public VolumeManager(ComponentNetwork network, ComponentNetwork.Node computer, UUID address) {
+        this(network, computer, address, null);
+    }
+
+    VolumeManager(ComponentNetwork network, ComponentNetwork.Node computer, UUID address, Drive shared) {
+        this.shared = shared;
+        this.visibility = shared == null ? NEIGHBORS : Visibility.NETWORK;
         this.network = network;
         this.computer = computer;
         this.address = address;
     }
 
     private Drive drive() {
+        if (shared != null) return shared;
         if (computer.device(address) instanceof Drive drive) return drive;
         throw new IllegalArgumentException("no such drive");
     }
 
     private Object[] open(Arguments args, boolean format) {
+        synchronized (shared == null ? this : shared.mutex()) {
+            return openRange(args, format);
+        }
+    }
+
+    private Object[] openRange(Arguments args, boolean format) {
         int start = Drive.integer(args, 0);
         int count = Drive.integer(args, 1);
         try {
@@ -59,8 +75,8 @@ public final class VolumeManager implements AutoCloseable {
                     args.isDefined(3) && args.checkBoolean(3)) : MemoryFileSystem.mount(range);
             fs.flush();
             fs.attach(drive, start);
-            var node = network.addNode(fs.volumeId(), NEIGHBORS);
-            node.attach(new Component<>(VOLUME, fs), NEIGHBORS);
+            var node = network.addNode(fs.volumeId(), visibility);
+            node.attach(new Component<>(VOLUME, fs), visibility);
             drive.claim(start, count, fs::flush);
             mounts.put(start, new Mount(drive, count, node, fs));
             computer.connect(node);
@@ -71,6 +87,12 @@ public final class VolumeManager implements AutoCloseable {
     }
 
     private Object[] unmount(int start) {
+        synchronized (shared == null ? this : shared.mutex()) {
+            return unmountRange(start);
+        }
+    }
+
+    private Object[] unmountRange(int start) {
         var mount = mounts.get(start);
         if (mount == null) return new Object[]{null, "not mounted"};
         if (mount.fs.busy()) return new Object[]{null, "files are open"};
@@ -88,6 +110,10 @@ public final class VolumeManager implements AutoCloseable {
 
     @Override public void close() {
         for (int start : java.util.List.copyOf(mounts.keySet())) release(start, mounts.get(start));
+    }
+
+    public boolean owns(UUID id) {
+        return mounts.values().stream().anyMatch(m -> m.node.address().equals(id));
     }
 
     // Restore devices before resuming Lua, then bind descriptors to the running machine.

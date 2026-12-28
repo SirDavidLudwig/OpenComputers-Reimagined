@@ -28,7 +28,10 @@ public final class Component<T> {
     }
 
     /** Network-wide resources with per-computer state. Calls and disconnection share the device lock. */
-    public interface Shared extends Detachable {}
+    public interface Shared extends Detachable {
+        // A controller, raw drive and its mounted filesystems may share one physical medium.
+        default Object mutex() { return this; }
+    }
 
     /** Several physical connections may expose the same device on a single bus. */
     public interface Port {

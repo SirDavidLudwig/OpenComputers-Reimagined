@@ -1,0 +1,79 @@
+package li.cil.oc.core.device;
+
+import li.cil.oc.core.network.ComponentNetwork;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.*;
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class RaidControllerTest {
+    @TempDir Path folder;
+    final ComponentNetwork graph = new ComponentNetwork();
+    final ComponentNetwork.Node pc = graph.addComputer(UUID.randomUUID(), (n,a) -> false);
+    final UUID controller = UUID.randomUUID();
+
+    private RaidController connect() {
+        var raid = new RaidController(graph, controller);
+        pc.connect(raid.port());
+        return raid;
+    }
+
+    private UUID find(String name) {
+        return pc.components().entrySet().stream().filter(e -> name.equals(e.getValue())).findFirst().orElseThrow().getKey();
+    }
+
+    @Test void filesystemStaysLiveDuringHotSwapAndRestoresAcrossMove() throws Exception {
+        UUID[] ids = new UUID[4];
+        Arrays.setAll(ids, i -> UUID.randomUUID());
+        UUID drive, fs;
+        try (var raid = connect()) {
+            for (int i=0; i<4; i++) raid.insert(i+1, new DiskFile(folder,ids[i],65536,true));
+            assertEquals("unconfigured", pc.invoke(controller, "getStatus")[0]);
+            pc.invoke(controller, "create", 6, Map.of(1L,1L,2L,2L,3L,3L,4L,4L));
+            drive = find("drive");
+            var disk = (Drive) pc.device(drive);
+            double healthy = disk.directCost("readSector",null,1.0);
+            var storage = find("storage");
+            assertEquals(drive.toString(),pc.invoke(storage,"getDrive")[0]);
+            pc.invoke(storage, "format", 1, 254, "array");
+            fs = find("filesystem");
+            var handle = pc.invoke(fs,"open","note","w")[0];
+            raid.eject(2);
+            raid.eject(3);
+            assertTrue(disk.directCost("readSector",null,1.0) > healthy);
+            assertEquals("degraded", pc.invoke(controller,"getStatus")[0]);
+            assertTrue((boolean)pc.invoke(fs,"write",handle,"hello")[0]);
+            pc.invoke(fs,"close",handle);
+            assertThrows(IllegalArgumentException.class, () -> pc.invoke(drive,"writeByte",1,7));
+            ids[1]=UUID.randomUUID();
+            raid.insert(2,new DiskFile(folder,ids[1],65536,true));
+            pc.invoke(controller,"rebuild",2);
+            raid.power().configure(500,0,false);
+            raid.tick();
+            assertEquals(0.0,pc.invoke(controller,"getRebuildProgress")[0]);
+            raid.power().charge(500);
+            raid.tick();
+            assertTrue((double)pc.invoke(controller,"getRebuildProgress")[0]>0);
+            assertTrue(raid.power().stored()<500);
+        }
+        assertTrue(pc.components().isEmpty());
+        try (var raid = connect()) {
+            for (int i : new int[]{3,1,0}) raid.insert(5-i, new DiskFile(folder,ids[i],65536,false));
+            assertEquals("rebuilding",pc.invoke(controller,"getStatus")[0]);
+            for (int i=0; i<500; i++) raid.tick();
+            assertEquals("degraded",raid.status());
+            assertEquals(drive,find("drive"));
+            pc.invoke(find("storage"),"mount",1,254);
+            assertEquals(fs, find("filesystem"));
+            var handle = pc.invoke(fs,"open","note","r")[0];
+            assertArrayEquals("hello".getBytes(), (byte[])pc.invoke(fs,"read",handle,5)[0]);
+            raid.eject(5);
+            raid.eject(2);
+            assertEquals("offline",raid.status());
+            assertFalse(pc.components().containsValue("drive"));
+        }
+    }
+}

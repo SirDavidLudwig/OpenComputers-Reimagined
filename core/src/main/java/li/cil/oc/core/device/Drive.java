@@ -3,6 +3,7 @@ package li.cil.oc.core.device;
 import li.cil.oc.core.component.Arguments;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.CallContext;
+import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
 
 import java.nio.ByteBuffer;
@@ -14,7 +15,7 @@ import static java.util.Map.entry;
 import static java.util.Objects.checkFromIndexSize;
 
 /** Raw, one-based block storage. Only a host can supply or retrieve the entire medium. */
-public final class Drive implements Callback.DirectCost {
+public final class Drive implements Callback.DirectCost, Component.Shared {
     public static final int SECTOR = 512;
     private static final int READ_RATE = 10;
     private static final int WRITE_RATE = 5;
@@ -25,6 +26,7 @@ public final class Drive implements Callback.DirectCost {
             entry("readSector", new Callback<Drive>("Read one sector", READ_RATE, Callback.Access.METHOD, (d,c,a) -> {
                 int start = d.offset(integer(a, 0), SECTOR);
                 d.access(start, false);
+                d.charge(c, SECTOR, false);
                 byte[] result = d.read(start, SECTOR);
                 d.complete(c, start / SECTOR);
                 return new Object[]{result};
@@ -34,6 +36,7 @@ public final class Drive implements Callback.DirectCost {
                 byte[] value = a.checkByteArray(1);
                 if (value.length > SECTOR) throw new IllegalArgumentException("sector overflow");
                 d.access(start, true);
+                d.charge(c, value.length, true);
                 d.data.write(start, ByteBuffer.wrap(value));
                 d.complete(c, start / SECTOR);
                 return new Object[]{true};
@@ -41,6 +44,7 @@ public final class Drive implements Callback.DirectCost {
             entry("readByte", new Callback<Drive>("Read an unsigned byte", 48, Callback.Access.METHOD, (d,c,a) -> {
                 int start = d.offset(integer(a, 0), 1);
                 d.access(start, false);
+                d.charge(c, 1, false);
                 int value = Byte.toUnsignedInt(d.read(start, 1)[0]);
                 d.complete(c, start / SECTOR);
                 return new Object[]{value};
@@ -50,11 +54,22 @@ public final class Drive implements Callback.DirectCost {
                 if (value < 0 || value > 255) throw new IllegalArgumentException("invalid byte");
                 int start = d.offset(integer(a, 0), 1);
                 d.access(start, true);
+                d.charge(c, 1, true);
                 d.data.write(start, ByteBuffer.wrap(new byte[]{(byte) value}));
                 d.complete(c, start / SECTOR);
                 return new Object[]{true};
             }, d -> d.performance.byteWrites()))
     ), 1);
+
+    @Override public void detach(CallContext caller) {}
+    @Override public Object mutex() { return data instanceof RaidController ? data : this; }
+
+    int cost(boolean write) { return data instanceof RaidController raid ? raid.cost(write) : 1; }
+
+    private void charge(CallContext caller, int length, boolean write) {
+        if (data instanceof RaidController && !caller.consumeEnergy(length * (write ? 0.25 : 0.1) / 1024 * cost(write)))
+            throw new IllegalArgumentException("not enough energy");
+    }
 
     private final BlockDevice data;
     private final DrivePerformance performance;
@@ -103,7 +118,8 @@ public final class Drive implements Callback.DirectCost {
 
     @Override public double directCost(String method, Arguments args, double standard) {
         return switch (method) {
-            case "readSector", "writeSector", "readByte", "writeByte" -> standard + DrivePerformance.CALLBACK_COST;
+            case "readSector", "readByte" -> standard * cost(false) + DrivePerformance.CALLBACK_COST;
+            case "writeSector", "writeByte" -> standard + DrivePerformance.CALLBACK_COST;
             default -> standard;
         };
     }

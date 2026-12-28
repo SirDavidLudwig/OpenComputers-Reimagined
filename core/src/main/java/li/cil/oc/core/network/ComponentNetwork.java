@@ -315,7 +315,7 @@ public final class ComponentNetwork {
             view = next;
             previous.devices.forEach((id, old) -> {
                 if (next.devices.get(id) != old && old.component.device() instanceof Component.Shared shared) {
-                    synchronized (shared) { shared.detach(caller); }
+                    synchronized (shared.mutex()) { shared.detach(caller); }
                 }
             });
         }
@@ -431,7 +431,7 @@ public final class ComponentNetwork {
         public Object[] invoke(UUID address, String method, Object... args) throws Exception {
             var target = resolve(address);
             if (target.component.device() instanceof Component.Shared shared) {
-                synchronized (shared) {
+                synchronized (shared.mutex()) {
                     if (resolve(address) != target) throw new NoSuchElementException("Component replaced");
                     return target.component.invoke(method, caller, args);
                 }

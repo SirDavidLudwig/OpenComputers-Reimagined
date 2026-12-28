@@ -116,9 +116,13 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.Sh
 
     private final Consumer<CallContext> release = this::release;
 
-    private synchronized void release(CallContext caller) {
-        var owned = handles.remove(caller);
-        if (owned != null) owned.values().forEach(h -> h.file.open--);
+    @Override public Object mutex() { return drive == null || drive.mutex() == drive ? this : drive.mutex(); }
+
+    private void release(CallContext caller) {
+        synchronized (mutex()) {
+            var owned = handles.remove(caller);
+            if (owned != null) owned.values().forEach(h -> h.file.open--);
+        }
     }
 
     private String label;
@@ -300,7 +304,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.Sh
     public double directCost(String method, Arguments args, double standard) {
         if (speed == null) return standard;
         return switch (method) {
-            case "read", "seek" -> standard + 1.0 / speed.fileReads();
+            case "read", "seek" -> standard + (drive == null ? 1.0 : (double) drive.cost(false)) / speed.fileReads();
             case "write" -> standard + DrivePerformance.CALLBACK_COST;
             default -> standard;
         };
@@ -334,7 +338,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.Sh
         if (count < 0) throw new IllegalArgumentException("negative count");
         int n = Math.min(Math.min(MAX_READ, count), h.file.length() - h.position);
         if (n <= 0) return result(null);
-        if (!caller.consumeEnergy(n * READ_COST_PER_BYTE)) return error("not enough energy");
+        if (!caller.consumeEnergy(n * READ_COST_PER_BYTE * (drive == null ? 1 : drive.cost(false)))) return error("not enough energy");
         byte[] bytes = h.file.read(h.position, n);
         transferred(caller, h.file, h.position + n - 1);
         h.position += n;
@@ -348,7 +352,7 @@ public final class MemoryFileSystem implements Callback.DirectCost, Component.Sh
         int start = h.mode == 'a' ? file.length() : h.position;
         long end = (long) start + bytes.length;
         if (end - allocated(file.length()) > capacity - used) return error("not enough space");
-        if (!caller.consumeEnergy(bytes.length * WRITE_COST_PER_BYTE)) return error("not enough energy");
+        if (!caller.consumeEnergy(bytes.length * WRITE_COST_PER_BYTE * (drive == null ? 1 : drive.cost(true)))) return error("not enough energy");
         int previous = allocated(file.length());
         dirty = true;
         if (file.blocks != null) file.blocks.transfer(start, bytes, true);
