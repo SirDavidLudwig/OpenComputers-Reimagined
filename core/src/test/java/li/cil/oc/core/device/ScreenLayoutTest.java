@@ -46,4 +46,25 @@ class ScreenLayoutTest {
         });
         assertThrows(IllegalArgumentException.class, () -> new ScreenLayout(1, 0, 1, 1));
     }
+
+    @Test void brokenRectanglesReleaseTheirMembersWithoutInventingPanels() {
+        panels.put(new Point(0, 0), new ScreenLayout(0, 0, 2, 1));
+        add(0, 1);
+        panels.put(new Point(1, 1), new ScreenLayout(1, 0, 2, 1));
+        ScreenLayout.merge(panels);
+        assertEquals(3, panels.size());
+        assertEquals(new ScreenLayout(0, 0, 1, 2), panels.get(new Point(0, 0)));
+        assertEquals(ScreenLayout.SINGLE, panels.get(new Point(1, 1)));
+    }
+
+    @Test void placementsJoinInOrderAndCannotReplaceExistingTiles() {
+        var corner = new Point(0, 0);
+        var side = new Point(1, 0);
+        var top = new Point(0, 1);
+        ScreenLayout.merge(panels, java.util.List.of(side, corner, top));
+        assertEquals(new ScreenLayout(0, 0, 2, 1), panels.get(corner));
+        assertEquals(ScreenLayout.SINGLE, panels.get(top));
+        assertThrows(IllegalArgumentException.class, () -> ScreenLayout.merge(panels, java.util.List.of(side)));
+        assertEquals(new ScreenLayout(1, 0, 2, 1), panels.get(side));
+    }
 }

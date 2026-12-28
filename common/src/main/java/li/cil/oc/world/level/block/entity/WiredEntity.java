@@ -51,6 +51,7 @@ public class WiredEntity extends BlockEntity {
         final Map<BlockPos, WiredEntity> blocks = new HashMap<>();
         final Map<UUID, DiskDriveEntity> drives = new HashMap<>();
         final Map<UUID, ScreenEntity> screens = new HashMap<>();
+        long nextPlacement;
         final Set<ComputerCaseEntity> ticking = new LinkedHashSet<>();
         private final Set<WiredEntity> pending = new LinkedHashSet<>();
 

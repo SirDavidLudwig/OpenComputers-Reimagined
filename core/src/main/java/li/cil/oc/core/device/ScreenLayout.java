@@ -1,6 +1,8 @@
 package li.cil.oc.core.device;
 
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.SequencedMap;
 
 /** One panel's offset from the bottom left of its rectangular display. */
@@ -20,10 +22,34 @@ public record ScreenLayout(int x, int y, int width, int height) {
 
     public boolean origin() { return x == 0 && y == 0; }
 
-    /** One compatible plane in host coordinate order. Reset only broken groups before merging. */
+    private boolean intact(Point point, Map<Point, ScreenLayout> panels) {
+        if (equals(SINGLE)) return true;
+        for (int dx = 0; dx < width; dx++) {
+            for (int dy = 0; dy < height; dy++) {
+                var other = panels.get(new Point(point.x - x + dx, point.y - y + dy));
+                if (other == null || other.x != dx || other.y != dy
+                        || other.width != width || other.height != height) return false;
+            }
+        }
+        return true;
+    }
+
     public static void merge(SequencedMap<Point, ScreenLayout> panels) {
+        merge(panels, List.of());
+    }
+
+    /** Restore intact groups first, then let each placement join its already assembled neighbors. */
+    public static void merge(SequencedMap<Point, ScreenLayout> panels, List<Point> placements) {
+        panels.replaceAll((point, tile) -> tile.intact(point, panels) ? tile : SINGLE);
         var pending = new LinkedHashSet<>(panels.keySet());
-        while (!pending.isEmpty()) {
+        var additions = placements.iterator();
+        while (!pending.isEmpty() || additions.hasNext()) {
+            if (pending.isEmpty()) {
+                var next = additions.next();
+                if (panels.putIfAbsent(next, SINGLE) != null)
+                    throw new IllegalArgumentException("Duplicate panel");
+                pending.add(next);
+            }
             var point = pending.getFirst();
             var tile = panels.get(point);
             int left = point.x - tile.x, bottom = point.y - tile.y;

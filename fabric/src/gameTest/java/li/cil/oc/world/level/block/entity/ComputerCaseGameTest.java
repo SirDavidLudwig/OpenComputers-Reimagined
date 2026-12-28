@@ -507,20 +507,52 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
-    public void previousTickCannotFreezePartialMerges(GameTestHelper test) {
+    public void assemblyOrderSurvivesRebuildAndReload(GameTestHelper test) {
         var level = test.getLevel();
         var player = near(test);
         var bottom = ((TerminalMenu) terminal(test, POS, player, 2)).screen;
-        terminal(test, POS.east(), player, 2);
+        var side = ((TerminalMenu) terminal(test, POS.east(), player, 2)).screen;
+        bottom.grid.flush();
+        var top = ((TerminalMenu) terminal(test, POS.above(), player, 2)).screen;
+        bottom.grid.flush();
+        test.assertTrue(side.tile.width() == 2 && top.tile.origin() && bottom.originPos().equals(side.getBlockPos()),
+                "A later panel stole the corner of a horizontal display");
+        bottom.grid.update(pos -> !pos.equals(side.getBlockPos()));
+        test.assertTrue(bottom.tile.height() == 2, "Unavailable panel blocked temporary regrouping");
         bottom.grid.update(level::isLoaded);
-        test.runAfterDelay(2, () -> {
-            terminal(test, POS.above(), player, 2);
-            test.runAfterDelay(2, () -> {
-                test.assertTrue(bottom.tile.origin() && bottom.tile.height() == 2,
-                        "Earlier horizontal merge changed the final L layout");
-                test.succeed();
-            });
-        });
+        test.assertTrue(bottom.tile.width() == 2, "Temporary chunk split changed the original group");
+        var copies = new java.util.ArrayList<BlockEntity>();
+        for (var panel : java.util.List.of(top, bottom, side)) {
+            var pos = panel.getBlockPos();
+            copies.add(BlockEntity.loadStatic(pos, panel.getBlockState(),
+                    panel.saveWithFullMetadata(level.registryAccess()), level.registryAccess()));
+            level.removeBlockEntity(pos);
+        }
+        copies.forEach(level::setBlockEntity);
+        var restored = (ScreenEntity) copies.get(1);
+        restored.grid.flush();
+        test.assertTrue(restored.tile.width() == 2, "Reload order changed the display");
+        test.destroyBlock(POS.east());
+        restored.grid.flush();
+        test.assertTrue(restored.tile.height() == 2 && restored.tile.origin(), "Broken pair did not regroup");
+        terminal(test, POS.east(), player, 2);
+        restored.grid.flush();
+        test.assertTrue(restored.tile.height() == 2, "Replacing the side stole the vertical display");
+        test.succeed();
+    }
+
+    @GameTest
+    public void sameTickAssemblyOrder(GameTestHelper test) {
+        var player = near(test);
+        var bottom = ((TerminalMenu) terminal(test, POS, player, 2)).screen;
+        terminal(test, POS.east(), player, 2);
+        terminal(test, POS.above(), player, 2);
+        bottom.grid.flush();
+        test.assertTrue(bottom.tile.width() == 2, "Same-tick placements lost their order");
+        terminal(test, POS.east().above(), player, 2);
+        bottom.grid.flush();
+        test.assertTrue(bottom.tile.width() == 2 && bottom.tile.height() == 2, "Whole edges failed to join");
+        test.succeed();
     }
 
     @GameTest

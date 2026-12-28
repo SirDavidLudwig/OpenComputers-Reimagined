@@ -49,6 +49,8 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
     TextScreen display;
     private TextScreen buffer;
     ScreenLayout tile = ScreenLayout.SINGLE;
+    private ScreenLayout assembly;
+    private long placement;
     DyeColor color;
     private boolean redstone;
     private boolean pendingRedstone;
@@ -73,6 +75,7 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
             display = null;
             setChanged();
         }
+        if (assembly == null) placement = ++grid.nextPlacement;
         grid.screens.put(address, this);
         var node = grid.network.addNode(address, NETWORK);
         buffer = display == null || display.showingError()
@@ -164,7 +167,8 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
         var right = right();
         var up = up();
         var sides = List.of(right, right.getOpposite(), up, up.getOpposite());
-        var plane = new TreeSet<ScreenEntity>(Comparator.comparingInt((ScreenEntity s) -> s.worldPosition.getX())
+        var plane = new TreeSet<ScreenEntity>(Comparator.comparingLong((ScreenEntity s) -> s.placement)
+                .thenComparingInt(s -> s.worldPosition.getX())
                 .thenComparingInt(s -> s.worldPosition.getY()).thenComparingInt(s -> s.worldPosition.getZ()));
         var queue = new ArrayDeque<ScreenEntity>();
         queue.add(this);
@@ -178,15 +182,16 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
                         && screen.getBlockState() == getBlockState() && screen.color == color) queue.add(screen);
             }
         }
-        // A previous tick's rectangles cannot constrain the layout of the now-loaded plane.
+        var placements = new ArrayList<Point>();
         var layout = new LinkedHashMap<Point, ScreenLayout>();
         for (var screen : plane) {
             var pos = screen.worldPosition;
             var point = new Point(pos.get(right.getAxis()) * right.getAxisDirection().getStep(),
                     pos.get(up.getAxis()) * up.getAxisDirection().getStep());
-            layout.put(point, ScreenLayout.SINGLE);
+            if (screen.assembly == null) placements.add(point);
+            else layout.put(point, screen.assembly);
         }
-        ScreenLayout.merge(layout);
+        ScreenLayout.merge(layout, placements);
         var tiles = layout.values().iterator();
         for (var screen : plane) screen.apply(tiles.next());
         for (var screen : plane) if (screen.tile.origin()) screen.updateRelays();
@@ -213,7 +218,22 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
         }
     }
 
+    // An unloaded chunk can temporarily let another display borrow this panel.
+    private boolean awaitingChunk() {
+        var origin = worldPosition.relative(right(), -assembly.x()).relative(up(), -assembly.y());
+        for (int x = 0; x < assembly.width(); x++) {
+            for (int y = 0; y < assembly.height(); y++) {
+                var pos = origin.relative(right(), x).relative(up(), y);
+                var member = grid.blocks.get(pos);
+                if (member == null ? !level.isLoaded(pos) : !member.active) return true;
+            }
+        }
+        return false;
+    }
+
     private void apply(ScreenLayout next) {
+        placement = 0;
+        if (assembly == null || (!assembly.equals(next) && !awaitingChunk())) assembly = next;
         if (!tile.equals(next)) {
             relays = List.of();
             if (!tile.origin() || !next.origin()) frame = new byte[0];
@@ -376,10 +396,16 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
         super.loadAdditional(input);
         // Reloading block data must not replace the buffer or address attached to a live GPU.
         if (port != null) return;
-        // Geometry comes from the server's loaded network, never from saved block data.
+        assembly = input.getIntArray("layout").filter(v -> v.length == 4).map(v -> {
+            try {
+                return new ScreenLayout(v[0], v[1], v[2], v[3]);
+            } catch (IllegalArgumentException ignored) {
+                return ScreenLayout.SINGLE;
+            }
+        }).orElse(ScreenLayout.SINGLE);
         if (level != null && level.isClientSide()) {
             keyboard = input.getBooleanOr("keyboard", false);
-            input.getIntArray("layout").ifPresent(v -> tile = new ScreenLayout(v[0], v[1], v[2], v[3]));
+            tile = assembly;
         }
         redstone = input.getBooleanOr("redstone", false);
         color = input.read("color", DyeColor.CODEC).orElse(color);
@@ -399,6 +425,8 @@ public final class ScreenEntity extends WiredEntity implements ExtendedMenuDataP
         output.store("address", UUIDUtil.CODEC, address);
         output.store("color", DyeColor.CODEC, color);
         output.putBoolean("redstone", redstone);
+        if (assembly != null && !assembly.equals(ScreenLayout.SINGLE))
+            output.putIntArray("layout", new int[]{assembly.x(), assembly.y(), assembly.width(), assembly.height()});
         // The panel can unload independently of its case, even with the switch off.
         if (tile.origin() && display != null && !display.showingError())
             output.store("display", Codec.BYTE_BUFFER, ByteBuffer.wrap(CaseFrame.snapshot(display)));
