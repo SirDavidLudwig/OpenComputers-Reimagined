@@ -1249,6 +1249,8 @@ public class ComputerCaseGameTest {
         pc.parts.setItem(4,item("redstone_card"));
         pc.toggle();
         await(test,pc,"OpenOS",400);
+        command(display,player,"rs front 7");
+        await(test,pc,"out: 7",120);
         command(display,player,"lua");
         for(int i=0;i<80;i++) step(pc);
         command(display,player,"r=component.redstone; r.setOutput({[3]=12}); r.setWakeThreshold(10)");

@@ -83,6 +83,8 @@ Alternatively, install the pair in two relays to bridge wired modems with their 
 
 Install a **Redstone Card** to control the case faces, or connect **Redstone I/O** by cable to operate a remote block. The card uses case-relative sides. The block uses world directions. Try `redstone front 15` in OpenOS with the card installed, then `redstone front 0` to turn it off.
 
+The Minecraft OpenOS installer includes the `redstone` command, its `rs` alias and `man redstone`. The standalone installer omits these tools. Existing installations keep their files.
+
 From Lua, use `component.redstone.getInput(side)`, `getOutput(side)` or `getComparatorInput(side)`. Omitting the side for input or output returns a table indexed from 0 to 5. Use `setOutput(side, level)` or `setOutput({[1]=15, [3]=6})` for multiple faces. Levels run from 0 to 15. A change delays the caller by two ticks. Removing the last card or turning the case off clears case outputs.
 
 Input changes emit `redstone_changed` with the component address, side, old level and new level. Use `setWakeThreshold(8)` to boot on a rising crossing of 8, zero to disable, and `getWakeThreshold()` to check the setting. A card wakes its own case. An I/O block wakes cases on its connected component network. Only vanilla analog signals are supported.

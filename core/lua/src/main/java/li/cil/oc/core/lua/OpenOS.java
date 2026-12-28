@@ -10,6 +10,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipInputStream;
@@ -60,8 +61,15 @@ public final class OpenOS {
     }
 
     public static Component<MemoryFileSystem> installer() throws Exception {
+        return installer(Map.of());
+    }
+
+    public static Component<MemoryFileSystem> installer(Map<String, byte[]> extraFiles) throws Exception {
         var disk = disk(FloppyDisk.CAPACITY);
-        new Component<>(MemoryFileSystem.TYPE, disk).invoke("setLabel", (n,a) -> false, "OpenOS Installer");
+        var fs = new Component<>(MemoryFileSystem.TYPE, disk);
+        CallContext installer = (name, args) -> false;
+        fs.invoke("setLabel", installer, "OpenOS Installer");
+        for (var file : extraFiles.entrySet()) write(fs, installer, file.getKey(), file.getValue());
         return FloppyDisk.readOnly(disk);
     }
 
@@ -80,21 +88,26 @@ public final class OpenOS {
                 if (entry.isDirectory()) continue;
                 String path = entry.getName();
                 if (!paths.isEmpty() && !paths.contains(path)) continue;
-                int slash = path.lastIndexOf('/');
-                if (slash >= 0) fs.invoke("makeDirectory", installer, path.substring(0, slash));
-                var handle = fs.invoke("open", installer, path, "w")[0];
-                if (handle == null) throw new IOException("Cannot create " + path);
-                try {
-                    if (!Boolean.TRUE.equals(fs.invoke("write", installer, handle, zip.readAllBytes())[0])) {
-                        throw new IOException("Cannot write " + path);
-                    }
-                } finally {
-                    fs.invoke("close", installer, handle);
-                }
+                write(fs, installer, path, zip.readAllBytes());
             }
         }
         if (!Boolean.TRUE.equals(fs.invoke("exists", installer, "init.lua")[0])) {
             throw new IOException("Missing OpenOS init.lua");
+        }
+    }
+
+    private static void write(Component<MemoryFileSystem> fs, CallContext installer, String path, byte[] contents)
+            throws Exception {
+        int slash = path.lastIndexOf('/');
+        if (slash >= 0) fs.invoke("makeDirectory", installer, path.substring(0, slash));
+        var handle = fs.invoke("open", installer, path, "w")[0];
+        if (handle == null) throw new IOException("Cannot create " + path);
+        try {
+            if (!Boolean.TRUE.equals(fs.invoke("write", installer, handle, contents)[0])) {
+                throw new IOException("Cannot write " + path);
+            }
+        } finally {
+            fs.invoke("close", installer, handle);
         }
     }
 }

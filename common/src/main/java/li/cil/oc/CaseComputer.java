@@ -239,7 +239,7 @@ final class CaseComputer implements AutoCloseable {
                     throw failure;
                 }
             }
-            case INSTALLER -> node.attach(OpenOS.installer(), NEIGHBORS);
+            case INSTALLER -> node.attach(CaseMedia.installer(), NEIGHBORS);
             default -> throw new IllegalArgumentException("Invalid device");
         }
         if (fresh) {

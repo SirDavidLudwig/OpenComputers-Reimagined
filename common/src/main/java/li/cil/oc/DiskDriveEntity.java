@@ -6,7 +6,6 @@ import li.cil.oc.core.device.BlockDevice;
 import li.cil.oc.core.device.DiskDrive;
 import li.cil.oc.core.device.FloppyDisk;
 import li.cil.oc.core.device.MemoryFileSystem;
-import li.cil.oc.core.lua.OpenOS;
 import li.cil.oc.core.network.ComponentNetwork.Node;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderGetter;
@@ -86,7 +85,7 @@ final class DiskDriveEntity extends WiredEntity implements ExtendedMenuDataProvi
             if (grid.network.contains(id)) throw new IOException("Disk in use");
             Component<MemoryFileSystem> filesystem;
             if (((HardwareItem) inserted.getItem()).type == HardwareItem.Type.INSTALLER) {
-                filesystem = OpenOS.installer();
+                filesystem = CaseMedia.installer();
             } else {
                 media = new CaseMedia(CaseMedia.folder(level), id, FloppyDisk.CAPACITY, fresh);
                 floppy = new FloppyDisk(BlockDevice.wrap(media.bytes));

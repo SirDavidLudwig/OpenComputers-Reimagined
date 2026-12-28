@@ -24,6 +24,16 @@ class RedstoneTest implements Redstone.Host, CallContext {
     public void event(int side,int old,int value) { events.add(side + "/" + old + "/" + value); }
     public void wake() { wakes++; }
 
+    @Test void onlyMinecraftInstallersIncludeRedstoneTools() throws Exception {
+        var base = li.cil.oc.core.lua.OpenOS.installer();
+        var minecraft = CaseMedia.installer();
+        for (String path : java.util.List.of("bin/redstone.lua", "usr/man/redstone", "boot/96_redstone.lua")) {
+            assertEquals(false, base.invoke("exists",this,path)[0], path);
+            assertEquals(true, minecraft.invoke("exists",this,path)[0], path);
+        }
+        assertEquals(true, minecraft.invoke("isReadOnly",this)[0]);
+    }
+
     @Test void readsEverySideAndWakesOnlyOnRisingThresholdCrossing() throws Exception {
         signals[3] = 4;
         rs.sample();

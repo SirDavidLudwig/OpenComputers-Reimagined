@@ -46,6 +46,12 @@ class InstallerDiskTest {
     }
 
     @Test
+    void oversizedHostFilesCannotProduceAPartialInstaller() {
+        assertThrows(java.io.IOException.class, () ->
+                OpenOS.installer(java.util.Map.of("bin/large", new byte[FloppyDisk.CAPACITY])));
+    }
+
+    @Test
     void installerFitsOnOneFloppyAndRejectsEveryMutation() throws Exception {
         var fs = OpenOS.installer();
         CallContext host = (n, a) -> false;
