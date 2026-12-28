@@ -193,7 +193,7 @@ final class CaseComputer implements AutoCloseable {
                 var card = new GraphicsCard(DisplayTier.values()[item.model - 1]);
                 node.attach(new Component<>(GraphicsCard.TYPE, card), NEIGHBORS);
             }
-            case MODEM -> node.attach(new Component<>(WiredModem.TYPE, new WiredModem(node)), NEIGHBORS);
+            case MODEM, WIRELESS -> owner.attachModem(node, stack, item);
             case EEPROM -> {
                 if (fresh) {
                     chip = new Eeprom();
@@ -268,7 +268,7 @@ final class CaseComputer implements AutoCloseable {
                         out.writeUTF(Objects.toString(card.binding(), ""));
                         card.writePages(out);
                     }
-                    case WiredModem modem -> {
+                    case Modem modem -> {
                         var ports = modem.openPorts(machine);
                         out.writeInt(ports.length);
                         for (int port : ports) out.writeInt(port);
@@ -366,7 +366,7 @@ final class CaseComputer implements AutoCloseable {
                     if (!bound.isEmpty()) card.restoreBinding(UUID.fromString(bound));
                     card.readPages(machine, in);
                 }
-                case WiredModem ignored -> {
+                case Modem ignored -> {
                     int ports = in.readInt();
                     if (ports < 0 || ports > 16) throw new IOException("Invalid port count");
                     for (int i = 0; i < ports; i++)

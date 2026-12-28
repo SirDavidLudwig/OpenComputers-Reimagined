@@ -160,6 +160,9 @@ public class MaterialGameTest {
     public void caseHardware(GameTestHelper test) {
         craft(test, "cable", 4, 3, AIR, IRON_NUGGET, AIR, IRON_NUGGET, REDSTONE, IRON_NUGGET, AIR, IRON_NUGGET, AIR);
         craft(test, "network_card", 1, 2, item("cable"), item("microchip_1"), AIR, item("card_base"));
+        craft(test, "wireless_network_card_1", 1, 3, REDSTONE_TORCH, item("microchip_1"), REDSTONE_TORCH,
+                AIR, item("card_base"), AIR);
+        craft(test, "wireless_network_card_2", 1, 2, ENDER_PEARL, item("microchip_2"), AIR, item("card_base"));
         craft(test, "network_card", 1, 2, item("blue_cable"), item("microchip_1"), AIR, item("card_base"));
         var chip = item("microchip_1");
         var pcb = item("printed_circuit_board");

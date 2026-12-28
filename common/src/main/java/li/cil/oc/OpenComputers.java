@@ -139,6 +139,8 @@ public final class OpenComputers {
         part("cpu_creative", HardwareItem.Type.CPU, 4);
         part("eeprom", HardwareItem.Type.EEPROM, 1);
         part("network_card", HardwareItem.Type.MODEM, 1);
+        part("wireless_network_card_1", HardwareItem.Type.WIRELESS, 1);
+        part("wireless_network_card_2", HardwareItem.Type.WIRELESS, 2);
         part("floppy_disk", HardwareItem.Type.FLOPPY, 1);
         part("openos_disk", HardwareItem.Type.INSTALLER, 1);
     }

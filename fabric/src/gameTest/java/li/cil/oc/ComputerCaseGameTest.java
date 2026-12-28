@@ -1138,6 +1138,63 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void wirelessComputers(GameTestHelper test) {
+        var player = near(test);
+        var a = place(test, POS, "computer_case_3");
+        var b = place(test, POS.east(3), "computer_case_3");
+        var first = terminal(test, POS.above(), player, 2);
+        var second = terminal(test, POS.east(3).above(), player, 2);
+        keyboard(test, POS.above(2));
+        keyboard(test, POS.east(3).above(2));
+        var low = item("wireless_network_card_1");
+        var high = item("wireless_network_card_2");
+        test.assertTrue(CaseSocket.CARD2.accepts(low, 1) && !CaseSocket.CARD2.accepts(high, 1)
+                && CaseSocket.CARD2.accepts(high, 3), "Wireless card tiers");
+        equip(menu(a, player));
+        equip(menu(b, player));
+        a.parts.setItem(4, low);
+        b.parts.setItem(4, high);
+        a.toggle();
+        b.toggle();
+        await(test, a, "OpenOS", 400);
+        await(test, b, "OpenOS", 400);
+        command(first, player, "lua");
+        command(second, player, "lua");
+        for (int i = 0; i < 80; i++) { step(a); step(b); }
+        command(first, player, "m=component.modem; m.setStrength(3)");
+        command(second, player, "m=component.modem; m.open(42); m.setStrength(37); m.setWakeMessage('rise')");
+        for (int i = 0; i < 100; i++) { step(a); step(b); }
+        b = reload(test, b);
+        command(second, player, "=m.getStrength(),m.isOpen(42),m.getWakeMessage()");
+        for (int i = 0; i < 100; i++) step(b);
+        test.assertTrue(text(b).replaceAll("\\s+", " ").contains("37.0 true \"rise\" false"), "Lost radio state: " + text(b));
+        command(second, player, "=select(6,require('event').pull(8,'modem_message'))");
+        for (int i = 0; i < 30; i++) step(b);
+        test.setBlock(POS.east(), Blocks.OBSIDIAN);
+        command(first, player, "m.broadcast(42,'blocked')");
+        for (int i = 0; i < 80; i++) step(a);
+        test.destroyBlock(POS.east());
+        command(first, player, "m.broadcast(42,'radio')");
+        for (int i = 0; i < 80; i++) step(a);
+        for (int i = 0; i < 80; i++) step(b);
+        test.assertTrue(text(b).contains("\n\"radio\""), "Radio delivery: " + text(b));
+        b.toggle();
+        b = reload(test, b);
+        var card = b.parts.removeItem(4, 1);
+        command(first, player, "m.broadcast(99,'rise')");
+        for (int i = 0; i < 80; i++) step(a);
+        test.assertFalse(b.powered(), "Removed radio woke the case");
+        b.parts.setItem(4, card);
+        command(first, player, "m.broadcast(99,'rise')");
+        for (int i = 0; i < 80; i++) step(a);
+        test.assertTrue(b.powered(), "Wireless wake failed");
+        await(test, b, "OpenOS", 400);
+        b.toggle();
+        a.toggle();
+        test.succeed();
+    }
+
+    @GameTest
     public void wiredComputers(GameTestHelper test) {
         var player = near(test);
         var a = place(test, POS, "computer_case_3");
@@ -1179,8 +1236,14 @@ public class ComputerCaseGameTest {
         level.setBlockEntity(a);
         step(a);
         test.assertTrue(text(second.screen.display).contains("12351"), "A stale checkpoint rolled back another computer's screen");
+        command(first, player, "component.modem.setWakeMessage('wake',true)");
+        for (int i = 0; i < 80; i++) step(a);
         a.toggle();
         test.assertTrue(b.powered() && text(second.screen.display).contains("across"), "Closing peer blanked an independent terminal");
+        command(second, player, "component.modem.broadcast(7,'wake',1)");
+        for (int i = 0; i < 80; i++) step(b);
+        test.assertTrue(a.powered(), "Wired wake failed");
+        a.toggle();
         b.toggle();
         test.succeed();
     }

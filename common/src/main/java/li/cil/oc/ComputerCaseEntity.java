@@ -2,6 +2,8 @@ package li.cil.oc;
 
 import dev.architectury.registry.menu.ExtendedMenuDataProvider;
 import li.cil.oc.config.OCConfig;
+import li.cil.oc.core.device.Modem;
+import li.cil.oc.core.device.WirelessNetwork;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.lua.LuaArchitecture;
 import li.cil.oc.core.network.ComponentNetwork;
@@ -24,6 +26,7 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
@@ -38,7 +41,9 @@ import java.util.UUID;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
+import static net.minecraft.core.component.DataComponents.CUSTOM_DATA;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
+import static li.cil.oc.core.network.Visibility.NETWORK;
 
 final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, ExtendedMenuDataProvider<Integer> {
     private static final int CAPACITY = 500;
@@ -96,9 +101,86 @@ final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, Exten
         }
     }
 
+    void attachModem(ComponentNetwork.Node node, ItemStack stack, HardwareItem item) {
+        var kind = item.type == HardwareItem.Type.MODEM ? Modem.Kind.WIRED
+                : item.model == 1 ? Modem.Kind.WIRELESS_1 : Modem.Kind.WIRELESS_2;
+        var pos = new WirelessNetwork.Position(worldPosition.getX(), worldPosition.getY(), worldPosition.getZ());
+        var modem = Modem.attach(node, kind, grid.air(level), pos);
+        var data = stack.getOrDefault(CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        var settings = new Modem.Settings(data.getDoubleOr("oc_strength", modem.settings().strength()),
+                data.getString("oc_wake").orElse(null), data.getBooleanOr("oc_fuzzy", false));
+        modem.configure(settings, new Modem.Host() {
+            @Override public boolean active() {
+                return active && !isRemoved() && level.isLoaded(worldPosition);
+            }
+
+            @Override public void wake() {
+                if (!powered() && active()) toggle();
+            }
+
+            @Override public void save(Modem.Settings value) {
+                CustomData.update(CUSTOM_DATA, stack, tag -> {
+                    tag.putDouble("oc_strength", value.strength());
+                    if (value.wakeMessage() == null) tag.remove("oc_wake");
+                    else tag.putString("oc_wake", value.wakeMessage());
+                    tag.putBoolean("oc_fuzzy", value.fuzzy());
+                });
+                setChanged();
+            }
+        });
+    }
+
+    // A stopped case has no Lua session. Keep only cards listening for a wake message.
+    private final java.util.List<ComponentNetwork.Node> standby = new java.util.ArrayList<>();
+
+    private void clearStandby() {
+        standby.forEach(ComponentNetwork.Node::remove);
+        standby.clear();
+    }
+
+    private void updateStandby() {
+        clearStandby();
+        if (port == null || powered() || isRemoved()) return;
+        for (var socket : CaseSocket.values()) {
+            var stack = parts.getItem(socket.ordinal());
+            if (!(stack.getItem() instanceof HardwareItem item) || !socket.accepts(stack, tier())
+                    || item.type != HardwareItem.Type.MODEM && item.type != HardwareItem.Type.WIRELESS) continue;
+            var data = stack.getOrDefault(CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            if (!data.contains("oc_wake")) continue;
+            try {
+                var id = UUID.fromString(data.getStringOr("oc_id", ""));
+                if (grid.network.contains(id)) continue;
+                var card = grid.network.addNode(id, NETWORK);
+                try {
+                    attachModem(card, stack, item);
+                    card.connect(port);
+                    standby.add(card);
+                } catch (RuntimeException invalid) {
+                    card.remove();
+                    throw invalid;
+                }
+            } catch (IllegalArgumentException invalid) {
+                OpenComputers.LOGGER.warn("Invalid wake settings at {}", worldPosition, invalid);
+            }
+        }
+    }
+
+    @Override public void clearRemoved() {
+        super.clearRemoved();
+        updateStandby();
+    }
+
+    @Override void removePort() {
+        clearStandby();
+        super.removePort();
+    }
+
     private void hardwareChanged() {
         awaitExecution();
-        if (session == null) return;
+        if (session == null) {
+            updateStandby();
+            return;
+        }
         try {
             session.reconfigure(folder());
             executionFinished(session);
@@ -242,6 +324,7 @@ final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, Exten
             activityUntil = 0;
             powerOff();
         }
+        updateStandby();
     }
 
     @Override public void preRemoveSideEffects(BlockPos pos, BlockState state) {
@@ -277,6 +360,7 @@ final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, Exten
         parts.getItems().clear();
         ContainerHelper.loadAllItems(input, parts.getItems());
         floppyPresent = !parts.getItem(CaseSocket.FLOPPY.ordinal()).isEmpty();
+        updateStandby();
     }
 
     @Override protected void saveAdditional(ValueOutput output) {

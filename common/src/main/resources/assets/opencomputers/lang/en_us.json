@@ -85,6 +85,8 @@
   "item.opencomputers.cpu_creative": "Creative CPU",
   "item.opencomputers.eeprom": "EEPROM (Lua BIOS)",
   "item.opencomputers.network_card": "Network Card (Wired)",
+  "item.opencomputers.wireless_network_card_1": "Wireless Network Card (Tier 1)",
+  "item.opencomputers.wireless_network_card_2": "Wireless Network Card (Tier 2)",
   "item.opencomputers.floppy_disk": "Floppy Disk (512 KiB)",
   "item.opencomputers.openos_disk": "OpenOS Installer",
   "block.opencomputers.computer_case_2": "Computer Case (Tier 2)",

@@ -3,6 +3,7 @@ package li.cil.oc;
 import dev.architectury.extensions.injected.InjectedAttachmentHolderExtension;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.device.Keyboard;
+import li.cil.oc.core.device.WirelessNetwork;
 import li.cil.oc.core.network.ComponentNetwork;
 import li.cil.oc.core.network.ComponentNetwork.Node;
 import net.minecraft.core.BlockPos;
@@ -30,6 +31,15 @@ class WiredEntity extends BlockEntity {
     static final class Grid {
         final CableNetwork cables = new CableNetwork();
         final ComponentNetwork network = new ComponentNetwork();
+        private WirelessNetwork air;
+
+        WirelessNetwork air(net.minecraft.world.level.Level level) {
+            if (air == null) air = new WirelessNetwork((x,y,z) -> {
+                var pos = new BlockPos(x, y, z);
+                return level.isLoaded(pos) ? level.getBlockState(pos).getDestroySpeed(level, pos) : 0;
+            });
+            return air;
+        }
         final Map<BlockPos, WiredEntity> blocks = new HashMap<>();
         final Map<UUID, DiskDriveEntity> drives = new HashMap<>();
         final Map<UUID, ScreenEntity> screens = new HashMap<>();
