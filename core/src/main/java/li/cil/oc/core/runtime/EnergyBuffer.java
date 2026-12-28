@@ -188,7 +188,7 @@ public final class EnergyBuffer {
         return buffer;
     }
 
-    private static long units(double value) {
+    static long units(double value) {
         if (!Double.isFinite(value) || value < 0 || (value > 0 && value * SCALE < 0.5))
             throw new IllegalArgumentException("Invalid energy amount");
         return Math.round(value * SCALE);

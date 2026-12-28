@@ -25,8 +25,9 @@ import java.util.concurrent.TimeoutException;
 public final class Machine implements CallContext, AutoCloseable {
     public enum State { STOPPED, RUNNING, SLEEPING, CRASHED, CLOSED }
 
-    private static final double RUN_COST = 0.5 * PowerConsumer.INTERVAL_TICKS;
-    private static final double SLEEP_COST = RUN_COST * 0.1;
+    private static final double DEFAULT_COST = 0.5;
+    private static final double SLEEP_FACTOR = 0.1;
+    private double runCost = DEFAULT_COST * PowerConsumer.INTERVAL_TICKS;
     private EnergyBuffer power = new EnergyBuffer();
     private boolean hostPower;
 
@@ -122,8 +123,16 @@ public final class Machine implements CallContext, AutoCloseable {
     }
     /** A host-owned battery outlives this session and is restored by its owner. */
     public void usePower(EnergyBuffer buffer) {
+        usePower(buffer, DEFAULT_COST);
+    }
+
+    public void usePower(EnergyBuffer buffer, double costPerTick) {
         if (state != State.STOPPED) throw new IllegalStateException("Machine is running");
-        power = java.util.Objects.requireNonNull(buffer);
+        double bill = costPerTick * PowerConsumer.INTERVAL_TICKS;
+        // Even the smaller sleep bill must be representable before the machine can start.
+        if (bill <= 0 || EnergyBuffer.units(bill * SLEEP_FACTOR) == 0) throw new IllegalArgumentException("Invalid power cost");
+        power = Objects.requireNonNull(buffer);
+        runCost = bill;
         hostPower = true;
     }
 
@@ -189,7 +198,7 @@ public final class Machine implements CallContext, AutoCloseable {
         lastError = null;
         context = new ExecutionContext(host, node.address(), name, this, node, config, hardware);
         try {
-            if (!restoring && energy() < RUN_COST) throw new IllegalStateException("not enough energy");
+            if (!restoring && energy() < runCost) throw new IllegalStateException("not enough energy");
             if (hardware.cpu() == MachineHardware.Cpu.NONE) throw new IllegalStateException("no CPU");
             checkComponents();
             if (hardware.memory().isEmpty()) throw new IllegalStateException("no RAM");
@@ -215,7 +224,7 @@ public final class Machine implements CallContext, AutoCloseable {
 
     private double tickCost(boolean sleeping) {
         if (context.pauseTicks() > 0) return 0;
-        return sleeping ? SLEEP_COST : RUN_COST;
+        return sleeping ? runCost * SLEEP_FACTOR : runCost;
     }
 
     private static boolean canPowerDevices(CallContext caller) {

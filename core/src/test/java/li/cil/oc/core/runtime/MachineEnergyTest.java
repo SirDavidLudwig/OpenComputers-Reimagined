@@ -48,6 +48,29 @@ class MachineEnergyTest {
         }
     }
 
+    @Test void robotUsesItsOwnRunAndSleepRatesAndStartupThreshold() {
+        var runtime = runtime(ctx -> () -> new Sleep(100));
+        var battery = new EnergyBuffer();
+        battery.configure(20000, 2.25, false);
+        try (var pc = runtime.createMachine("test", id)) {
+            pc.usePower(battery, li.cil.oc.core.device.Robot.COST_PER_TICK);
+            assertFalse(pc.start());
+            battery.charge(0.25);
+            assertTrue(pc.start());
+            battery.charge(1);
+            pc.tick(10);
+            assertEquals(1, battery.stored());
+            pc.tick(20);
+            assertEquals(0.75, battery.stored());
+            assertThrows(IllegalStateException.class, () -> pc.usePower(new EnergyBuffer(), 1));
+            pc.stop();
+            pc.usePower(battery);
+            for (double rate : new double[]{0, -1, 1e-11, Double.NaN, Double.POSITIVE_INFINITY})
+                assertThrows(IllegalArgumentException.class, () -> pc.usePower(battery, rate));
+            assertFalse(pc.start(), "a regular case requires five units");
+        }
+    }
+
     @Test
     void exactByteRatesAndInvalidTransfers() {
         var power = new EnergyBuffer();

@@ -5,6 +5,7 @@ import li.cil.oc.core.device.Eeprom;
 import li.cil.oc.core.device.GraphicsCard;
 import li.cil.oc.core.device.TextScreen;
 import li.cil.oc.core.device.Keyboard;
+import li.cil.oc.core.device.Robot;
 import li.cil.oc.core.device.WiredModem;
 import li.cil.oc.core.device.MemoryFileSystem;
 import li.cil.oc.core.network.Visibility;
@@ -129,6 +130,67 @@ class LuaArchitectureTest {
         runUntil(STOPPED);
         assertEquals(java.util.List.of(new Beep(880, 250, "."), new Beep(440, 100, "."),
                 new Beep(1000, 200, ".-"), new Beep(20, 50, ".")), tones);
+    }
+
+    @Test
+    void reloadingDuringMovementResumesTheGuestWithoutRepeatingTheStep() throws Exception {
+        var path = new java.util.ArrayList<Robot.Direction>();
+        var world = new Robot.Host() {
+            @Override public Robot.Detection detect(Robot.Direction direction) {
+                return new Robot.Detection(false, "air");
+            }
+            @Override public boolean move(Robot.Direction direction) { return path.add(direction); }
+        };
+        var robot = new Robot(world, "Scout", Robot.Direction.NORTH);
+        chip.invoke("set", machine, """
+                local robot = component.proxy(component.list("robot")())
+                local before = computer.uptime()
+                assert(robot.move(3))
+                assert(computer.uptime() - before >= 0.4)
+                assert(robot.turn(true))
+                assert(robot.move(3))
+                component.proxy(...).setData(robot.address)
+                """);
+        var address = UUID.randomUUID();
+        var rom = UUID.randomUUID();
+        var computer = machine.node().address();
+        mountRobot(runtime, machine, robot, address, rom);
+        assertTrue(machine.start());
+        runUntil(SLEEPING);
+        assertEquals(java.util.List.of(Robot.Direction.NORTH), path);
+        for (int tick = 0; tick < 3; tick++) machine.tick();
+        byte[] guest = machine.snapshot();
+        byte[] device = robot.snapshot();
+        machine.close();
+
+        var next = ComputerRuntime.builder(host).architecture("lua", LuaArchitecture::new).build();
+        var loaded = Robot.restore(world, device);
+        try (var pc = next.createMachine("lua", computer)) {
+            mountRobot(next, pc, loaded, address, rom);
+            pc.restore(guest);
+            assertEquals(19985, pc.energy());
+            pc.signal("interrupt");
+            for (int tick = 0; tick < 4; tick++) {
+                pc.tick();
+                assertEquals(SLEEPING, pc.state());
+            }
+            for (int tick = 0; tick < 120 && pc.state() != STOPPED && pc.state() != CRASHED; tick++) pc.tick();
+            assertEquals(STOPPED, pc.state(), () -> String.valueOf(pc.lastError()));
+            assertEquals(java.util.List.of(Robot.Direction.NORTH, Robot.Direction.EAST), path);
+            assertEquals(Robot.Direction.EAST, loaded.facing());
+            assertArrayEquals(address.toString().getBytes(UTF_8), (byte[])chip.invoke("getData", pc)[0]);
+        }
+    }
+
+    private void mountRobot(ComputerRuntime runtime, Machine pc, Robot robot, UUID address, UUID rom) {
+        pc.usePower(robot.battery(), Robot.COST_PER_TICK);
+        var node = runtime.network().addNode(address, Visibility.NEIGHBORS);
+        node.attach(new Component<>(Robot.TYPE, robot), Visibility.NEIGHBORS);
+        pc.node().connect(node);
+        var firmware = runtime.network().addNode(rom, Visibility.NEIGHBORS);
+        firmware.attach(chip, Visibility.NEIGHBORS);
+        var parts = java.util.Map.of(ComputerCase.Slot.EEPROM, new ComputerCase.Part(ComputerCase.Kind.EEPROM, 1, firmware));
+        pc.install(new ComputerCase(2, MachineHardware.Cpu.TWO, MachineHardware.Ram.K512, null, parts));
     }
 
     @Test

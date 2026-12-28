@@ -540,6 +540,26 @@ Call `machine.snapshot()` on the host thread between ticks, including while slee
 
 Only load trusted images from the same engine and compatible native build. The checksum detects accidental damage. Eris data contains executable VM state. Back up older images before upgrading. Hosts can call `LuaArchitecture.isAvailable()` to check native support before opening storage. A failed save leaves the previous image in place.
 
+### Robot controller
+
+The [robot component](core/src/main/java/li/cil/oc/core/device/Robot.java) runs in the core with a host-provided world. The [test grid](core/src/test/java/li/cil/oc/core/device/RobotTest.java) simulates obstacles, unloaded destinations, cargo and tool actions. Minecraft and the web console do not yet spawn robots.
+
+Create a normal machine with CPU, memory and firmware. Before starting it, supply a stable controller address and a per-robot implementation of `Robot.Host`.
+
+```java
+var robot = new Robot(world, "Scout", Robot.Direction.NORTH);
+machine.usePower(robot.battery(), Robot.COST_PER_TICK);
+var controller = runtime.network().addNode(address, Visibility.NEIGHBORS);
+controller.attach(new Component<>(Robot.TYPE, robot), Visibility.NEIGHBORS);
+machine.node().connect(controller);
+```
+
+Firmware can use `local r = component.proxy(component.list("robot")())`. Call `r.move(3)` to advance or `r.turn(true)` to turn right. Sides 0, 1, 2 and 3 mean down, up, back and front. Only movement accepts back. Guest cargo slots start at 1. The controller resolves directions and slots before calling the host.
+
+A new robot starts with 20,000 energy. Running costs 0.25 per tick, movement costs 15 and turning costs 2.5. Successful moves and turns pause the guest for eight ticks. A blocked or rejected move takes eight ticks and costs no movement energy. The host must recheck occupancy, loading and permissions when committing a move. Keep the same machine and component nodes while it travels.
+
+At a tick boundary, save `machine.snapshot()` alongside `robot.snapshot()`, the host position, inventory and component addresses. On reload use `Robot.restore(world, image)`, reconnect the same hardware and battery, then restore the machine. The machine owns the remaining action delay. The robot owns its name, heading, selected slot, light color and charge.
+
 ## Component framework
 
 Use the [core component API](core/src/main/java/li/cil/oc/core/component/) to define devices and their guest-visible methods. Keep reusable devices in `core` and Minecraft-specific devices such as [redstone](common/src/main/java/li/cil/oc/world/level/redstone/Redstone.java) in `common`. A host supplies a factory for each hardware ID it supports. This example exposes one input method on a simulated device.
