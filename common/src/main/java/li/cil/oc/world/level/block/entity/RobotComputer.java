@@ -48,13 +48,17 @@ final class RobotComputer extends ComputerCaseEntity {
     boolean relocate(BlockPos to, Direction direction) {
         var from = getBlockPos();
         var state = chassis.getBlockState().setValue(FACING, front());
+        var replaced = level.getBlockState(to);
         if (!level.setBlock(to, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE)) return false;
-        if (!(level.getBlockEntity(to) instanceof RobotEntity next)) return false;
+        if (!(level.getBlockEntity(to) instanceof RobotEntity next)) {
+            if (level.getBlockState(to) == state) level.setBlockAndUpdate(to, replaced);
+            return false;
+        }
         // Detach before removal so the old block neither drops hardware nor closes the VM.
         chassis.computer = null;
         if (!level.removeBlock(from, false)) {
             chassis.computer = this;
-            level.removeBlock(to, false);
+            level.setBlockAndUpdate(to, replaced);
             return false;
         }
         chassis = next;
@@ -64,6 +68,8 @@ final class RobotComputer extends ComputerCaseEntity {
         setChanged();
         sample();
         level.updateNeighborsAt(to, state.getBlock(), null);
+        if (!replaced.isAir() && !replaced.liquid())
+            level.levelEvent(2001, to, Block.getId(replaced));
         return true;
     }
 

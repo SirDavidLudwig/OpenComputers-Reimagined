@@ -10,9 +10,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -59,6 +62,11 @@ final class RobotCargo extends SimpleContainer implements Robot.Inventory, Robot
         throw new AssertionError();
     }
 
+    @ExpectPlatform
+    public static boolean canClear(ServerPlayer actor, BlockPos pos, BlockState state) {
+        throw new AssertionError();
+    }
+
     private boolean loaded(BlockPos pos) {
         var level = owner.getLevel();
         return !owner.isRemoved() && level.isInWorldBounds(pos) && level.getWorldBorder().isWithinBounds(pos)
@@ -81,11 +89,16 @@ final class RobotCargo extends SimpleContainer implements Robot.Inventory, Robot
         var pos = owner.getBlockPos().relative(Direction.valueOf(direction.name()));
         if (!loaded(pos)) return new Robot.Detection(true, "unloaded");
         var level = owner.getLevel();
-        var state = level.getBlockState(pos);
-        if (!state.isAir()) return new Robot.Detection(true, state.liquid() ? "liquid" : "solid");
-        if (!level.getEntities((Entity)null, new AABB(pos), e -> e.blocksBuilding).isEmpty())
+        if (!level.getEntities((Entity)null, new AABB(pos), e -> !e.isSpectator() &&
+                (e.blocksBuilding || e instanceof LivingEntity || e instanceof AbstractMinecart)).isEmpty())
             return new Robot.Detection(true, "entity");
-        return new Robot.Detection(false, "air");
+        var state = level.getBlockState(pos);
+        if (state.isAir()) return new Robot.Detection(false, "air");
+        if (!state.hasBlockEntity() && (state.liquid() || state.canBeReplaced())) {
+            boolean blocked = !allowed(pos) || !canClear(actor, pos, state) || level.getBlockState(pos) != state;
+            return new Robot.Detection(blocked, state.liquid() ? "liquid" : "replaceable");
+        }
+        return new Robot.Detection(true, state.getCollisionShape(level, pos).isEmpty() ? "passable" : "solid");
     }
 
     @Override public boolean move(Robot.Direction direction) {
@@ -112,7 +125,7 @@ final class RobotCargo extends SimpleContainer implements Robot.Inventory, Robot
             boolean success = switch (request.action()) {
                 case SWING -> !state.isAir() && state.getDestroySpeed(level, pos) >= 0
                         && actor.hasCorrectToolForDrops(state) && actor.gameMode.destroyBlock(pos);
-                case PLACE -> !detect(request.direction()).blocked()
+                case PLACE -> state.isAir() && !detect(request.direction()).blocked()
                         && actor.getMainHandItem().getItem() instanceof BlockItem
                         && actor.gameMode.useItemOn(actor, level, actor.getMainHandItem(), hand, hit).consumesAction();
                 case USE -> !state.isAir()

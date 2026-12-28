@@ -3395,4 +3395,47 @@ public class ComputerCaseGameTest {
         pc.toggle();
         test.succeed();
     }
+
+    @GameTest
+    public void testRobotTerrain(GameTestHelper test) {
+        var level = test.getLevel();
+        test.setBlock(POS, OCBlocks.ROBOT.get());
+        var chassis = test.getBlockEntity(POS, RobotEntity.class);
+        var pc = chassis.computer();
+        var host = (li.cil.oc.core.device.Robot.Host) chassis.cargo();
+        var east = li.cil.oc.core.device.Robot.Direction.EAST;
+        var west = li.cil.oc.core.device.Robot.Direction.WEST;
+        var pos = pc.getBlockPos();
+        var target = pos.east();
+        for (var block : java.util.List.of(Blocks.SNOW, Blocks.SHORT_GRASS, Blocks.WATER, Blocks.LAVA)) {
+            level.setBlockAndUpdate(target.below(), Blocks.GRASS_BLOCK.defaultBlockState());
+            level.setBlockAndUpdate(target, block.defaultBlockState());
+            var detected = host.detect(east);
+            String kind = block == Blocks.WATER || block == Blocks.LAVA ? "liquid" : "replaceable";
+            test.assertTrue(!detected.blocked() && kind.equals(detected.kind()), block + " detected as " + detected);
+            test.assertTrue(host.move(east) && pc.getBlockPos().equals(target) && host.move(west)
+                    && level.isEmptyBlock(target), "Robot did not clear " + block);
+        }
+        level.setBlockAndUpdate(target, Blocks.SNOW.defaultBlockState().setValue(
+                net.minecraft.world.level.block.SnowLayerBlock.LAYERS, 4));
+        test.assertTrue(host.move(east) && host.move(west), "Layered snow stopped the robot");
+        level.setBlockAndUpdate(target, Blocks.SNOW.defaultBlockState());
+        var protectedPos = new java.util.concurrent.atomic.AtomicReference<>(target);
+        net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.BEFORE.register(
+                (world, player, location, state, entity) -> !location.equals(protectedPos.get()));
+        try {
+            test.assertTrue(host.detect(east).blocked() && !host.move(east) && level.getBlockState(target).is(Blocks.SNOW),
+                    "Robot cleared protected snow");
+        } finally {
+            protectedPos.set(null);
+        }
+        for (var block : java.util.List.of(Blocks.SNOW_BLOCK, Blocks.TORCH, Blocks.STONE, Blocks.CHEST)) {
+            level.setBlockAndUpdate(target, block.defaultBlockState());
+            var detected = host.detect(east);
+            test.assertTrue(detected.blocked() && !host.move(east) && level.getBlockState(target).is(block)
+                    && pc.getBlockPos().equals(pos), "Destroyed obstacle " + block);
+            if (block == Blocks.TORCH) test.assertTrue(detected.kind().equals("passable"), "Wrong torch detection");
+        }
+        test.succeed();
+    }
 }
