@@ -45,7 +45,7 @@ import static net.minecraft.core.component.DataComponents.CUSTOM_DATA;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 import static li.cil.oc.core.network.Visibility.NETWORK;
 
-final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, ExtendedMenuDataProvider<Integer> {
+final class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, ExtendedMenuDataProvider<Integer> {
     private static final int CAPACITY = 500;
     private static final int MAX_IMAGE = 24 * 1024 * 1024;
     private UUID checkpoint;
@@ -85,6 +85,33 @@ final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, Exten
     ComputerCaseEntity(BlockPos pos, BlockState state) {
         super(OpenComputers.CASE_ENTITY.get(), pos, state);
     }
+
+    @Override ComponentNetwork.Node createPort() {
+        return grid.network.addNode(li.cil.oc.core.network.Visibility.NONE);
+    }
+
+    @Override boolean enabled() {
+        for (var stack : parts.getItems())
+            if (stack.getItem() instanceof HardwareItem item && item.type == HardwareItem.Type.REDSTONE) return true;
+        return false;
+    }
+
+    @Override net.minecraft.core.Direction direction(int side) {
+        var front = getBlockState().getValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING);
+        return switch (side) {
+            case 2 -> front.getOpposite();
+            case 3 -> front;
+            case 4 -> front.getClockWise();
+            case 5 -> front.getCounterClockWise();
+            default -> super.direction(side);
+        };
+    }
+
+    @Override public void event(int side, int old, int value) {
+        if (session != null) session.redstoneChanged(side,old,value);
+    }
+
+    @Override public void wake() { if (!powered()) toggle(); }
 
     boolean hasCheckpoint() { return checkpoint != null; }
 
@@ -179,6 +206,11 @@ final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, Exten
 
     private void hardwareChanged() {
         awaitExecution();
+        if (enabled()) sample();
+        else {
+            redstone.clear();
+            redstone.restore(0,0);
+        }
         if (session == null) {
             updateStandby();
             return;
@@ -299,6 +331,7 @@ final class ComputerCaseEntity extends WiredEntity implements RuntimeHost, Exten
     }
 
     private void powerOff() {
+        redstone.clear();
         if (checkpoint != null && uptime > 0) {
             try { Files.deleteIfExists(folder().resolve(checkpoint + ".ocstate")); }
             catch (IOException failure) { report(failure); }

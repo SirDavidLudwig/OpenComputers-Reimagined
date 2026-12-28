@@ -1206,6 +1206,61 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void remoteRedstoneSignalsWakeAcrossCableAndPersist(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        var a = place(test,POS,"computer_case_3");
+        var pos = test.absolutePos(POS.east(2));
+        cable(test,POS.east());
+        test.setBlock(POS.east(2),BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:redstone_io")));
+        a.grid.flush();
+        var events = new java.util.ArrayList<String>();
+        var pc = a.grid.network.addComputer(UUID.randomUUID(),(name,args) -> {
+            if (name.equals("redstone_changed")) events.add(args[1] + "/" + args[2] + "/" + args[3]);
+            return true;
+        });
+        pc.connect(a.port);
+        test.assertTrue(pc.components().containsValue("redstone"),"Missing redstone I/O");
+        var id = pc.components().keySet().iterator().next();
+        pc.invoke(id,"setOutput",3,9);
+        test.assertTrue(level.getSignal(pos,Direction.NORTH) == 9 && level.getSignal(pos,Direction.SOUTH) == 0,"Wrong output face");
+        pc.invoke(id,"setWakeThreshold",10);
+        var saved = level.getBlockEntity(pos).saveWithFullMetadata(level.registryAccess());
+        level.removeBlockEntity(pos);
+        level.setBlockEntity(BlockEntity.loadStatic(pos,level.getBlockState(pos),saved,level.registryAccess()));
+        test.assertTrue(pc.invoke(id,"getOutput",3)[0].equals(9),"Lost redstone output");
+        test.setBlock(POS.east(2).above(),Blocks.REDSTONE_BLOCK);
+        test.assertTrue(events.contains("1/0/15"),"Missing rising edge " + events);
+        test.assertTrue(a.powered(),"Remote wake failed");
+        a.toggle();
+        pc.remove();
+        test.succeed();
+    }
+
+    @GameTest
+    public void redstoneCardUsesCaseOrientationAndStopsOnRemoval(GameTestHelper test) {
+        var level = test.getLevel();
+        var player = near(test);
+        var pc = place(test,POS,"computer_case_3");
+        var display = terminal(test,POS.above(),player,2);
+        keyboard(test,POS.above(2));
+        equip(menu(pc,player));
+        test.assertTrue(CaseSocket.CARD2.accepts(item("redstone_card"),3),"Missing redstone card");
+        pc.parts.setItem(4,item("redstone_card"));
+        pc.toggle();
+        await(test,pc,"OpenOS",400);
+        command(display,player,"lua");
+        for(int i=0;i<80;i++) step(pc);
+        command(display,player,"r=component.redstone; r.setOutput({[3]=12}); r.setWakeThreshold(10)");
+        for(int i=0;i<100;i++) step(pc);
+        var dir = pc.getBlockState().getValue(FACING).getOpposite();
+        test.assertTrue(level.getSignal(pc.getBlockPos(),dir)==12,"Wrong front " + text(pc));
+        pc.parts.removeItem(4,1);
+        test.assertTrue(level.getSignal(pc.getBlockPos(),dir)==0,"Output remained high after unplug");
+        pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
     public void wirelessComputers(GameTestHelper test) {
         var player = near(test);
         var a = place(test, POS, "computer_case_3");

@@ -9,6 +9,8 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.redstone.Orientation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
@@ -22,6 +24,21 @@ import net.minecraft.world.phys.BlockHitResult;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
 final class ComputerCaseBlock extends HorizontalDirectionalBlock implements EntityBlock {
+    @Override protected boolean isSignalSource(BlockState state) { return true; }
+
+    @Override protected int getSignal(BlockState state, BlockGetter level, BlockPos pos, Direction direction) {
+        return level.getBlockEntity(pos) instanceof RedstoneEntity rs ? rs.signal(direction.getOpposite()) : 0;
+    }
+
+    @Override protected int getDirectSignal(BlockState state, BlockGetter level, BlockPos pos, Direction direction) {
+        return getSignal(state, level, pos, direction);
+    }
+
+    @Override protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighbor,
+                                             Orientation orientation, boolean movedByPiston) {
+        if (!level.isClientSide() && level.getBlockEntity(pos) instanceof RedstoneEntity rs) rs.sample();
+    }
+
     final int tier;
 
     ComputerCaseBlock(Properties properties, int tier) {

@@ -108,6 +108,7 @@ public final class CableBlock extends Block {
     private static boolean port(BlockState state, Direction side) {
         return switch (state.getBlock()) {
             case CableBlock ignored -> true;
+            case RedstoneBlock ignored -> true;
             case RelayBlock ignored -> true;
             case DiskDriveBlock ignored -> true;
             case ComputerCaseBlock ignored -> side != state.getValue(FACING);

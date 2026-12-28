@@ -13,7 +13,7 @@ import net.minecraft.world.item.context.UseOnContext;
 import java.util.function.Consumer;
 
 final class HardwareItem extends Item {
-    enum Type { CPU, RAM, GPU, MODEM, WIRELESS, LINKED, EEPROM, HDD, FLOPPY, INSTALLER }
+    enum Type { CPU, RAM, GPU, MODEM, WIRELESS, LINKED, REDSTONE, EEPROM, HDD, FLOPPY, INSTALLER }
 
     final Type type;
     final int model;

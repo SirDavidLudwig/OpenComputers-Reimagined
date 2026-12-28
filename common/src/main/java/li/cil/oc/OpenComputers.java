@@ -108,6 +108,13 @@ public final class OpenComputers {
     static final RegistrySupplier<net.minecraft.world.item.crafting.RecipeSerializer<net.minecraft.world.item.crafting.ShapedRecipe>>
             LINKED_PAIR = RECIPES.register("linked_pair", LinkedPairRecipe::serializer);
 
+    private static final Identifier REDSTONE_ID = Identifier.fromNamespaceAndPath(MOD_ID, "redstone_io");
+    private static final RegistrySupplier<RedstoneBlock> REDSTONE = BLOCKS.register(REDSTONE_ID,
+            () -> new RedstoneBlock(BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK, REDSTONE_ID))
+                    .strength(3.5f).sound(BlockSoundSets.METAL).requiresCorrectToolForDrops()));
+    static final RegistrySupplier<BlockEntityType<RedstoneEntity>> REDSTONE_ENTITY = ENTITIES.register(REDSTONE_ID,
+            () -> new BlockEntityType<>(RedstoneEntity::new, Set.of(REDSTONE.get())));
+
     private static final Identifier RELAY_ID = Identifier.fromNamespaceAndPath(MOD_ID, "relay");
     private static final RegistrySupplier<RelayBlock> RELAY = BLOCKS.register(RELAY_ID,
             () -> new RelayBlock(BlockBehaviour.Properties.of().setId(ResourceKey.create(Registries.BLOCK, RELAY_ID))
@@ -144,6 +151,8 @@ public final class OpenComputers {
     private static void registerHardware() {
         blockItem(DRIVE);
         blockItem(RELAY);
+        blockItem(REDSTONE);
+        part("redstone_card", HardwareItem.Type.REDSTONE, 1);
         part("linked_card", HardwareItem.Type.LINKED, 3);
         CABLES.forEach(OpenComputers::blockItem);
         blockItem(KEYBOARD);

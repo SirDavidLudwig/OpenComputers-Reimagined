@@ -164,6 +164,9 @@ public class MaterialGameTest {
     @GameTest
     public void caseHardware(GameTestHelper test) {
         craft(test, "cable", 4, 3, AIR, IRON_NUGGET, AIR, IRON_NUGGET, REDSTONE, IRON_NUGGET, AIR, IRON_NUGGET, AIR);
+        craft(test, "redstone_card", 1, 2, REDSTONE_TORCH, item("microchip_1"), AIR, item("card_base"));
+        craft(test, "redstone_io", 1, 3, IRON_INGOT, item("microchip_3"), IRON_INGOT, REDSTONE_BLOCK,
+                item("redstone_card"), REDSTONE_BLOCK, IRON_INGOT, item("printed_circuit_board"), IRON_INGOT);
         craft(test, "relay", 1, 3, IRON_INGOT, item("cable"), IRON_INGOT, item("cable"),
                 item("network_card"), item("cable"), IRON_INGOT, item("printed_circuit_board"), IRON_INGOT);
         craft(test, "linked_card", 2, 3, ENDER_EYE, AIR, ENDER_EYE, item("network_card"), item("interweb"),

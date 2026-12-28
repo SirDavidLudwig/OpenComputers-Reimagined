@@ -165,6 +165,13 @@ final class CaseComputer implements AutoCloseable {
         machine.install(new ComputerCase(owner.tier(), cpu, ram1, ram2, parts));
     }
 
+    void redstoneChanged(int side, int old, int value) {
+        for (var part : installed.values()) {
+            if (machine.device(part.node.address()) instanceof Redstone)
+                part.node.emit("redstone_changed",side,old,value);
+        }
+    }
+
     private void unplug(CaseSocket socket) throws IOException {
         var disk = disks.get(socket);
         if (disk != null) {
@@ -193,6 +200,7 @@ final class CaseComputer implements AutoCloseable {
                 var card = new GraphicsCard(DisplayTier.values()[item.model - 1]);
                 node.attach(new Component<>(GraphicsCard.TYPE, card), NEIGHBORS);
             }
+            case REDSTONE -> node.attach(new Component<>(Redstone.TYPE,owner.redstone),NEIGHBORS);
             case MODEM, WIRELESS, LINKED -> owner.attachModem(node, stack, item);
             case EEPROM -> {
                 if (fresh) {

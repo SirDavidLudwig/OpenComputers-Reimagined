@@ -34,11 +34,11 @@ class HardwareResourcesTest {
                 assets + "lang/en_us.json"), StandardCharsets.UTF_8)).getAsJsonObject();
         for (String part : """
                 cpu_1 cpu_2 cpu_3 cpu_creative ram_1 ram_2 ram_3 ram_4 ram_5 ram_6
-                graphics_card_1 graphics_card_2 graphics_card_3 network_card wireless_network_card_1 wireless_network_card_2 linked_card eeprom
+                graphics_card_1 graphics_card_2 graphics_card_3 network_card wireless_network_card_1 wireless_network_card_2 linked_card redstone_card eeprom
                 hard_drive_1 hard_drive_2 hard_drive_3 floppy_disk openos_disk
-                computer_case_2 computer_case_3 computer_case_creative cable disk_drive relay
+                computer_case_2 computer_case_3 computer_case_creative cable disk_drive relay redstone_io
                 """.strip().split("\\s+")) {
-            boolean block = part.startsWith("computer_case") || part.equals("cable") || part.equals("disk_drive") || part.equals("relay");
+            boolean block = part.startsWith("computer_case") || part.equals("cable") || part.equals("disk_drive") || part.equals("relay") || part.equals("redstone_io");
             assertTrue(names.has((block ? "block." : "item.") + "opencomputers." + part), part);
             assertNotNull(getClass().getResource(assets + "items/" + part + ".json"), part);
             if (block) {

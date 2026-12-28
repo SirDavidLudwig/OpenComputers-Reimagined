@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "rC",
+    " B"
+  ],
+  "key": {
+    "r": "minecraft:redstone_torch",
+    "C": "opencomputers:microchip_1",
+    "B": "opencomputers:card_base"
+  },
+  "result": {
+    "id": "opencomputers:redstone_card"
+  }
+}
