@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["iPi", "MDM", "iCi"],
+  "key": {
+    "i": "minecraft:iron_nugget",
+    "P": "opencomputers:cpu_3",
+    "M": "opencomputers:ram_1",
+    "D": "opencomputers:disk_drive",
+    "C": "opencomputers:microchip_2"
+  },
+  "result": { "id": "opencomputers:raid" }
+}

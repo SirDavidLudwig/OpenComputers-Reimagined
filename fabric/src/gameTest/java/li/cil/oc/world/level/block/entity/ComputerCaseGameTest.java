@@ -1146,6 +1146,58 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void raidSurvivesTwoMissingDisksAndChunkReload(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        var player = near(test);
+        var pc = place(test, POS, "computer_case_3");
+        cable(test, POS.east());
+        var block = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:raid"));
+        test.assertTrue(block != Blocks.AIR && block.asItem() != Items.AIR, "RAID controller missing");
+        test.setBlock(POS.east(2), block);
+        var pos = test.absolutePos(POS.east(2));
+        var entity = level.getBlockEntity(pos);
+        var menu = ((MenuProvider)entity).createMenu(1, player.getInventory(), player);
+        for (int i = 0; i < 6; i++) {
+            var disk = item("hard_drive_1");
+            test.assertTrue(menu.getSlot(i).mayPlace(disk) && !menu.getSlot(i).mayPlace(item("eeprom")), "Wrong bay filter");
+            menu.getSlot(i).set(disk);
+            var id = disk.getOrDefault(DataComponents.CUSTOM_DATA, net.minecraft.world.item.component.CustomData.EMPTY)
+                    .copyTag().getStringOr("oc_id", "");
+            var folder = level.getServer().getWorldPath(LevelResource.ROOT).resolve("opencomputers/disks");
+            test.assertTrue(Files.isRegularFile(folder.resolve(UUID.fromString(id) + ".ocdisk")), "Missing member image");
+        }
+        pc.grid.flush();
+        var probe = pc.grid.network.addComputer(UUID.randomUUID(), (name,args) -> true);
+        probe.connect(pc.port);
+        var raid = probe.components().entrySet().stream().filter(e -> e.getValue().equals("raid")).findFirst().orElseThrow().getKey();
+        var drive = UUID.fromString((String)probe.invoke(raid,"create",6)[0]);
+        probe.invoke(drive, "writeByte", 1, 97);
+        menu.getSlot(0).set(ItemStack.EMPTY);
+        menu.getSlot(1).set(ItemStack.EMPTY);
+        test.assertTrue("degraded".equals(probe.invoke(raid,"getStatus")[0]),"Expected degraded");
+        probe.invoke(drive, "writeByte", 2, 98);
+        menu.getSlot(0).set(item("hard_drive_1"));
+        probe.invoke(raid, "rebuild", 1);
+        tickDevice(entity);
+        var saved = entity.saveWithFullMetadata(level.registryAccess());
+        level.removeBlockEntity(pos);
+        var restored = BlockEntity.loadStatic(pos,level.getBlockState(pos),saved,level.registryAccess());
+        level.setBlockEntity(restored);
+        pc.grid.flush();
+        test.assertTrue(probe.canReach(raid) && probe.canReach(drive), "Lost RAID addresses");
+        test.assertTrue((double)probe.invoke(raid,"getRebuildProgress")[0] > 0, "Lost rebuild cursor");
+        for (int i = 0; i < 500; i++) tickDevice(restored);
+        test.assertTrue("degraded".equals(probe.invoke(raid,"getStatus")[0]),"Rebuild did not finish");
+        test.assertTrue(probe.invoke(drive,"readByte",1)[0].equals(97) &&
+                probe.invoke(drive,"readByte",2)[0].equals(98), "Lost RAID data");
+        test.destroyBlock(POS.east(2));
+        pc.grid.flush();
+        test.assertFalse(probe.canReach(raid) || probe.canReach(drive), "Leaked RAID");
+        probe.remove();
+        test.succeed();
+    }
+
+    @GameTest
     public void relayIsolatesCablesAndRestoresPendingPackets(GameTestHelper test) throws Exception {
         var level = test.getLevel();
         var player = near(test);
@@ -2003,6 +2055,43 @@ public class ComputerCaseGameTest {
         pc.toggle();
         await(test, pc, "OpenOS", 1100);
         test.assertFalse(text(pc).contains("/home is temporary"), "Failed to install to internal HDD");
+        pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void resumeRaidFile(GameTestHelper test) throws Exception {
+        var player = near(test);
+        var pc = place(test, POS, "computer_case_3");
+        equip(menu(pc, player));
+        var display = terminal(test, POS.above(), player, 2);
+        keyboard(test, POS.above(2));
+        test.setBlock(POS.east(), OCBlocks.RAID.get());
+        var raid = test.getBlockEntity(POS.east(), RaidEntity.class);
+        var menu = raid.createMenu(1, player.getInventory(), player);
+        menu.getSlot(0).set(item("hard_drive_1"));
+        menu.getSlot(1).set(item("hard_drive_1"));
+        test.assertTrue(menu.clickMenuButton(player, 2), "Cannot create mirror");
+        var probe = pc.grid.network.addComputer(UUID.randomUUID(), (name,args) -> true);
+        probe.connect(raid.port);
+        var storage = probe.components().entrySet().stream().filter(e -> e.getValue().equals("storage")).findFirst().orElseThrow().getKey();
+        var volume = (String)probe.invoke(storage, "format", 1, 2047, "mirror")[0];
+        probe.remove();
+        pc.toggle();
+        await(test, pc, "OpenOS", 600);
+        command(display, player, "lua");
+        for (int i = 0; i < 100; i++) step(pc);
+        command(display, player, "fs=component.proxy('" + volume + "')");
+        for (int i = 0; i < 100; i++) step(pc);
+        command(display, player, "h=assert(fs.open('note','w'));fs.write(h,'test')");
+        for (int i = 0; i < 100; i++) step(pc);
+        command(display, player, "=fs.seek(h,'cur',0)");
+        for (int i = 0; i < 100; i++) step(pc);
+        test.assertTrue(text(pc).endsWith("4\nlua>"), "Cannot use RAID file " + text(pc));
+        pc = reload(test, pc);
+        command(display, player, "=fs.seek(h,'cur',0)");
+        for (int i = 0; i < 100; i++) step(pc);
+        test.assertTrue(text(pc).endsWith("4\nlua>"), "RAID descriptor lost on resume " + text(pc));
         pc.toggle();
         test.succeed();
     }

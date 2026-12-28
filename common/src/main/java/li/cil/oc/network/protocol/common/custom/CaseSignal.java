@@ -7,6 +7,7 @@ import li.cil.oc.core.runtime.Beep;
 import li.cil.oc.world.level.block.entity.ComputerCaseEntity;
 import li.cil.oc.world.level.block.entity.DiskDriveEntity;
 import li.cil.oc.world.level.block.entity.RelayEntity;
+import li.cil.oc.world.level.block.entity.RaidEntity;
 import li.cil.oc.world.level.block.entity.WiredEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -32,6 +33,13 @@ public record CaseSignal(BlockPos pos, String event, Optional<Beep> tone) implem
             var entity = level.getBlockEntity(signal.pos);
             if (entity instanceof RelayEntity relay && signal.event.equals("relay"))
                 relay.markActivity();
+            else if (entity instanceof RaidEntity raid) {
+                if (signal.event.equals("raid_error")) raid.markError();
+                if (signal.event.equals("hdd_access")) {
+                    raid.markActivity();
+                    CaseSound.play(signal);
+                }
+            }
             else if (entity instanceof ComputerCaseEntity computer) CaseSound.receive(computer, signal);
             // The sound packet can arrive before this tick's placement update.
             else if (signal.event.startsWith("floppy_")) {

@@ -291,16 +291,16 @@ final class CaseComputer implements AutoCloseable {
             // Old checkpoints end here. Only save descriptors owned by this computer.
             var handles = new HashMap<>(pendingFiles);
             for (var id : machine.node().components().keySet()) {
-                var drive = owner.grid.drives.get(id);
-                if (drive == null) continue;
-                var media = ((DiskDrive) machine.device(id)).mediaAddress();
-                if (media == null || !(machine.device(media) instanceof MemoryFileSystem fs)) continue;
-                synchronized (fs) {
-                    if (!drive.saveDisk()) throw new IOException("External floppy save failed");
+                if (machine.device(id) instanceof RaidController raid) raid.save();
+                var file = externalFile(id);
+                if (file == null) continue;
+                var fs = file.fs;
+                synchronized (fs.mutex()) {
+                    if (file.drive != null && !file.drive.saveDisk()) throw new IOException("External floppy save failed");
                     if (fs.hasHandles(machine)) {
                         var bytes = new ByteArrayOutputStream();
                         fs.writeHandles(machine, new DataOutputStream(bytes));
-                        handles.put(drive.mount, bytes.toByteArray());
+                        handles.put(file.mount, bytes.toByteArray());
                     }
                 }
             }
@@ -312,20 +312,32 @@ final class CaseComputer implements AutoCloseable {
         }));
     }
 
+    private record ExternalFile(UUID mount, MemoryFileSystem fs, DiskDriveEntity drive) {}
+
+    private ExternalFile externalFile(UUID id) {
+        if (machine.device(id) instanceof MemoryFileSystem fs && fs.mutex() instanceof RaidController)
+            return new ExternalFile(id, fs, null);
+        var drive = owner.grid.drives.get(id);
+        if (drive == null) return null;
+        var media = ((DiskDrive) machine.device(id)).mediaAddress();
+        return media != null && machine.device(media) instanceof MemoryFileSystem fs
+                ? new ExternalFile(drive.mount, fs, drive) : null;
+    }
+
     void reconnectFiles() {
         if (pendingFiles.isEmpty()) return;
         for (var id : machine.node().components().keySet()) {
-            var drive = owner.grid.drives.get(id);
-            if (drive == null || !pendingFiles.containsKey(drive.mount)) continue;
-            var media = ((DiskDrive) machine.device(id)).mediaAddress();
-            if (media == null || !(machine.device(media) instanceof MemoryFileSystem fs)) continue;
-            var bytes = pendingFiles.remove(drive.mount);
-            synchronized (fs) {
+            var file = externalFile(id);
+            if (file == null) continue;
+            var bytes = pendingFiles.remove(file.mount);
+            if (bytes == null) continue;
+            var fs = file.fs;
+            synchronized (fs.mutex()) {
                 try {
                     fs.readHandles(machine, new DataInputStream(new ByteArrayInputStream(bytes)));
                 } catch (IOException changed) {
                     fs.detach(machine);
-                    OpenComputers.LOGGER.warn("Could not reopen external floppy files", changed);
+                    OpenComputers.LOGGER.warn("Could not reopen external files", changed);
                 }
             }
         }

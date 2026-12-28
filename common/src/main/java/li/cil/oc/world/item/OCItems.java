@@ -53,6 +53,7 @@ public final class OCItems {
 
     private static void registerHardware() {
         blockItem(OCBlocks.DISK_DRIVE);
+        blockItem(OCBlocks.RAID);
         blockItem(OCBlocks.RELAY);
         blockItem(OCBlocks.REDSTONE_IO);
         part("redstone_card", HardwareItem.Type.REDSTONE, 1);

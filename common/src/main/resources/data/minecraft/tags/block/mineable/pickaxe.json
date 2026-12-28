@@ -1,6 +1,7 @@
 {
   "values": [
     "opencomputers:disk_drive",
+    "opencomputers:raid",
     "opencomputers:computer_case",
     "opencomputers:white_chamelium",
     "opencomputers:orange_chamelium",

@@ -2,10 +2,12 @@ package li.cil.oc.client;
 
 import li.cil.oc.client.gui.screens.inventory.CaseScreen;
 import li.cil.oc.client.gui.screens.inventory.DiskDriveScreen;
+import li.cil.oc.client.gui.screens.inventory.RaidScreen;
 import li.cil.oc.client.gui.screens.inventory.RelayScreen;
 import li.cil.oc.client.gui.screens.inventory.TerminalScreen;
 import li.cil.oc.client.renderer.blockentity.CaseRenderer;
 import li.cil.oc.client.renderer.blockentity.DiskDriveRenderer;
+import li.cil.oc.client.renderer.blockentity.RaidRenderer;
 import li.cil.oc.client.renderer.blockentity.RelayRenderer;
 import li.cil.oc.client.renderer.blockentity.ScreenRenderer;
 import li.cil.oc.world.inventory.OCMenuTypes;
@@ -18,11 +20,13 @@ public final class OpenComputersClient {
         OCBlockEntityTypes.COMPUTER_CASE.listen(CaseRenderer::register);
         OCBlockEntityTypes.SCREEN.listen(ScreenRenderer::register);
         OCBlockEntityTypes.DISK_DRIVE.listen(DiskDriveRenderer::register);
+        OCBlockEntityTypes.RAID.listen(RaidRenderer::register);
         OCBlockEntityTypes.RELAY.listen(RelayRenderer::register);
 
         OCMenuTypes.COMPUTER_CASE.listen(CaseScreen::register);
         OCMenuTypes.TERMINAL.listen(TerminalScreen::register);
         OCMenuTypes.DISK_DRIVE.listen(DiskDriveScreen::register);
+        OCMenuTypes.RAID.listen(RaidScreen::register);
         OCMenuTypes.RELAY.listen(RelayScreen::register);
     }
 }
