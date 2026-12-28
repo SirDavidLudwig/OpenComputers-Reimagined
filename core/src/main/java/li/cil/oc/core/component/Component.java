@@ -17,6 +17,11 @@ public final class Component<T> {
         void stopped(CallContext caller, String error);
     }
 
+    /** Release host registrations when the physical node leaves its graph. */
+    public interface RemovalListener {
+        void removed();
+    }
+
     public interface Detachable {
         void detach(CallContext caller);
     }

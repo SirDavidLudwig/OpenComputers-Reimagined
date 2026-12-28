@@ -202,6 +202,7 @@ public final class ComponentNetwork {
             List<Node> affected = isPassiveLeaf() ? List.of() : List.copyOf(neighbors);
             neighbors.clear();
             removed = true;
+            if (component != null && component.device() instanceof Component.RemovalListener device) device.removed();
             observers = List.of();
             publish(new View(Map.of(), Map.of()));
             refresh(affected);
@@ -231,15 +232,24 @@ public final class ComponentNetwork {
             };
         }
 
+        private java.util.stream.Stream<Node> reachable() {
+            checkActive();
+            return connected().stream().filter(n -> n != this && n.component != null)
+                    .filter(n -> n.reachability == Visibility.NETWORK ||
+                            n.reachability == Visibility.NEIGHBORS && neighbors.contains(n));
+        }
+
+        /** Snapshot reachable packet endpoints without exposing them as local hardware. */
+        public <T> List<T> peers(Class<T> type) {
+            return reachable().map(n -> n.component.device()).filter(type::isInstance).map(type::cast).toList();
+        }
+
         /** Route by reachability, then let each accepting peer notify its own visible computers. */
         public <T> void emitAtPeers(Class<T> type, Predicate<T> accepts, String name, Object... args) {
             checkActive();
             Objects.requireNonNull(name);
-            var peers = connected().stream().filter(n -> n != this && n.component != null)
-                    .filter(n -> n.reachability == Visibility.NETWORK ||
-                            n.reachability == Visibility.NEIGHBORS && neighbors.contains(n))
-                    .filter(n -> type.isInstance(n.component.device()) && accepts.test(type.cast(n.component.device())))
-                    .toList();
+            var peers = reachable().filter(n -> type.isInstance(n.component.device())
+                    && accepts.test(type.cast(n.component.device()))).toList();
             for (var peer : peers) peer.enqueueEvent(name, args);
             dispatchSignals();
         }
