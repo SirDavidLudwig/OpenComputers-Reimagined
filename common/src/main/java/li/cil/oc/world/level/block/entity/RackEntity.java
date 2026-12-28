@@ -1,8 +1,8 @@
 package li.cil.oc.world.level.block.entity;
 
+import com.mojang.serialization.Codec;
 import dev.architectury.registry.menu.ExtendedMenuDataProvider;
 import dev.architectury.registry.menu.MenuRegistry;
-import com.mojang.serialization.Codec;
 import li.cil.oc.OpenComputers;
 import li.cil.oc.core.device.Relay;
 import li.cil.oc.core.network.Visibility;
@@ -14,7 +14,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.world.item.component.CustomData;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -27,6 +26,7 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
@@ -34,9 +34,9 @@ import net.minecraft.world.level.storage.ValueOutput;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.util.UUID;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 import static net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING;
 
@@ -45,8 +45,10 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     public enum Bus { BACK, TOP, BOTTOM, LEFT, RIGHT, NONE }
     private static final Bus[] BUSES = Bus.values();
     private final WiredEntity[] mounts = new WiredEntity[BAYS];
+    // Two blade status bits per bay, two presence masks, then three bits per disk type or remote count.
     public static final int DRIVE = 1 << 8;
     public static final int TERMINAL = 1 << 12;
+    private final ComputerFeedback[] feedback = new ComputerFeedback[BAYS];
     private final int[] routes = new int[BAYS];
     private int lights;
     private Relay relay;
@@ -78,7 +80,6 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
         relay.active(active);
         relay.onChanged(this::setChanged);
     }
-    private final ComputerFeedback[] feedback = new ComputerFeedback[BAYS];
 
     public int status(int bay) { return (lights >> (bay * 2)) & 3; }
 
@@ -153,6 +154,7 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     public boolean pair(int bay, ServerPlayer player) {
         return mounts[bay] instanceof TerminalServer terminal && terminal.pair(player);
     }
+
     public int route(int bay) { return routes[bay]; }
     public int lights() { return lights; }
 
@@ -245,7 +247,12 @@ public final class RackEntity extends PowerEntity implements ExtendedMenuDataPro
     void sync() {
         int value = 0;
         for (int i = 0; i < BAYS; i++) {
-            if (mounts[i] instanceof RackDrive) value |= DRIVE << i;
+            if (mounts[i] instanceof RackDrive drive) {
+                var stack = drive.inventory().getItem(0);
+                int disk = !DiskDriveEntity.accepts(stack) ? 0 :
+                        ((HardwareItem) stack.getItem()).type == HardwareItem.Type.INSTALLER ? 2 : 1;
+                value |= (DRIVE << i) | (disk << (16 + 3 * i));
+            }
             if (mounts[i] instanceof TerminalServer terminal)
                 value |= (TERMINAL << i) | (terminal.paired() << (16 + 3 * i));
             var blade = blade(i);

@@ -25,7 +25,7 @@ public final class RackDrive extends DiskDriveEntity {
     @Override public void setChanged() {
         CustomData.update(DataComponents.CUSTOM_DATA, item, tag -> tag.putString("oc_id", address.toString()));
         item.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(slot.getItems()));
-        rack.setChanged();
+        rack.sync();
     }
 
     @Override public boolean accessible(Player player) {

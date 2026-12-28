@@ -2881,6 +2881,8 @@ public class ComputerCaseGameTest {
             test.assertTrue(disk instanceof DiskDriveMenu && disk.stillValid(player), "Wrong drive menu");
             disk.getSlot(0).set(item("floppy_disk"));
             var media = disk.getSlot(0).getItem().get(DataComponents.CUSTOM_DATA);
+            int inserted = rack.getUpdateTag(level.registryAccess()).getIntOr("lights",0);
+            test.assertTrue((inserted >> 22 & 7) == 1, "Rack front lost its floppy");
             var reader = rack.grid.network.addComputer(UUID.randomUUID(), (name, args) -> true);
             reader.connect(rack.port(Direction.SOUTH));
             var devices = reader.components();
@@ -2910,6 +2912,16 @@ public class ComputerCaseGameTest {
                     && media.equals(player.containerMenu.getSlot(0).getItem().get(DataComponents.CUSTOM_DATA)), "Front panel");
             player.containerMenu.getSlot(0).set(ItemStack.EMPTY);
             test.assertFalse(reader.components().containsValue("filesystem"), "Stale media");
+            test.assertTrue((rack.lights() >> 22 & 7) == 0, "Ejected disk still visible");
+            player.setShiftKeyDown(true);
+            player.setItemInHand(InteractionHand.MAIN_HAND,item("openos_disk"));
+            var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(0,-0.1,-0.5),Direction.NORTH,pos,false);
+            player.getMainHandItem().useOn(new UseOnContext(player,InteractionHand.MAIN_HAND,hit));
+            test.assertTrue(player.getMainHandItem().isEmpty() && (rack.lights() >> 22 & 7) == 2,
+                    "Crouch-insert did not show installer");
+            state.useWithoutItem(level,player,hit);
+            test.assertTrue(rack.drive(2).inventory().isEmpty() && (rack.lights() >> 22 & 7) == 0,
+                    "Crouch-eject left media");
             reader.remove();
         } finally {
             level.getServer().getPlayerList().remove(player);

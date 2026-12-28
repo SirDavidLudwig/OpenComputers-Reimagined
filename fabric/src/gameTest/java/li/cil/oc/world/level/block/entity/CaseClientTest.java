@@ -154,6 +154,11 @@ public class CaseClientTest implements FabricClientGameTest {
             context.getInput().typeChars("echo remote");
             context.getInput().pressKey(InputConstants.KEY_RETURN);
             awaitText(context, "remote\n/home #");
+            context.runOnClient(mc -> {
+                var rack = (RackEntity) mc.level.getBlockEntity(external);
+                if ((rack.lights() >> 22 & 7) != 2 || (rack.lights() >> 19 & 7) != 1)
+                    throw new AssertionError("Missing installer or pairing indicator");
+            });
             world.getServer().runOnServer(server -> connection.getServerPlayer()
                     .setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY));
             context.waitFor(mc -> mc.gui.screen() == null);
