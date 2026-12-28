@@ -28,6 +28,7 @@ import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.Containers;
 import net.minecraft.world.SimpleContainer;
@@ -53,11 +54,11 @@ import static li.cil.oc.core.network.Visibility.NETWORK;
 import static net.minecraft.core.component.DataComponents.CUSTOM_DATA;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
-public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, ExtendedMenuDataProvider<Integer> {
+public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, ExtendedMenuDataProvider<Integer> {
     private static final int CAPACITY = 500;
     private static final int MAX_IMAGE = 24 * 1024 * 1024;
     private UUID checkpoint;
-    private UUID address = UUID.randomUUID();
+    UUID address = UUID.randomUUID();
     private CaseComputer session;
     private long uptime;
     private double reserve;
@@ -66,11 +67,7 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
     private boolean floppyPresent;
     private long hdd, floppy;
 
-    // Client feedback is transient and never written to the machine checkpoint.
-    private long activityUntil, nextHdd, nextFloppy;
-    private boolean fault;
-    private java.util.function.BooleanSupplier humming = () -> false;
-    private Runnable stopTone = () -> {};
+    public final ComputerFeedback feedback = new ComputerFeedback(this, this::powered);
 
     final SimpleContainer parts = new SimpleContainer(CaseSocket.values().length) {
         @Override public ItemStack removeItem(int slot, int count) {
@@ -94,25 +91,12 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
         super(OCBlockEntityTypes.COMPUTER_CASE.get(), pos, state);
     }
 
-    public boolean hasFault() { return fault; }
-    public boolean diskActive() { return worldTime() < activityUntil; }
-    public boolean isHumming() { return humming.getAsBoolean(); }
-    public void trackHum(java.util.function.BooleanSupplier playing) { humming = playing; }
-
-    public void startTone(boolean fault, Runnable stop) {
-        this.fault = fault;
-        stopTone.run();
-        stopTone = stop;
+    ComputerCaseEntity(RackEntity rack) {
+        super(OCBlockEntityTypes.RACK.get(), rack.getBlockPos(), rack.getBlockState());
     }
 
-    public boolean markDiskAccess(boolean hdd) {
-        long now = worldTime();
-        activityUntil = now + 8;
-        if (now < (hdd ? nextHdd : nextFloppy)) return false;
-        if (hdd) nextHdd = now + 10;
-        else nextFloppy = now + 10;
-        return true;
-    }
+    public boolean hasFault() { return feedback.hasFault(); }
+    public boolean diskActive() { return feedback.diskActive(); }
 
     public SimpleContainer inventory() { return parts; }
 
@@ -198,12 +182,12 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
         standby.clear();
     }
 
-    private void updateStandby() {
+    void updateStandby() {
         clearStandby();
         if (port == null || powered() || isRemoved()) return;
         for (var socket : CaseSocket.values()) {
             var stack = parts.getItem(socket.ordinal());
-            if (!(stack.getItem() instanceof HardwareItem item) || !socket.accepts(stack, tier())
+            if (!(stack.getItem() instanceof HardwareItem item) || !socket.accepts(stack, tier(), this instanceof ServerBlade)
                     || item.type != HardwareItem.Type.MODEM && item.type != HardwareItem.Type.WIRELESS
                     && item.type != HardwareItem.Type.LINKED) continue;
             var data = stack.getOrDefault(CUSTOM_DATA, CustomData.EMPTY).copyTag();
@@ -275,11 +259,16 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
     public boolean powered() { return getBlockState().getValue(LIT); }
     public boolean toggle() { return level.setBlockAndUpdate(worldPosition, getBlockState().cycle(LIT)); }
 
+    public boolean accessible(Player player) {
+        return Container.stillValidBlockEntity(this, player);
+    }
+
     @Override public Component getDisplayName() { return Component.translatable("container.opencomputers.case"); }
     @Override public AbstractContainerMenu createMenu(int id, Inventory inventory, Player player) {
-        return new CaseMenu(id, inventory, tier(), this);
+        return new CaseMenu(id, inventory, menuLayout(), this);
     }
-    @Override public Integer getExtraData(ServerPlayer player) { return tier(); }
+    int menuLayout() { return tier(); }
+    @Override public Integer getExtraData(ServerPlayer player) { return menuLayout(); }
     @Override public StreamCodec<? super RegistryFriendlyByteBuf, Integer> getExtraDataCodec() {
         return ByteBufCodecs.VAR_INT;
     }
@@ -348,7 +337,7 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
     private void stopCase() {
         powerOff();
         if (!error.isEmpty()) CaseSignal.send(this, "fault", Beep.fault(error));
-        level.setBlockAndUpdate(worldPosition, getBlockState().setValue(LIT, false));
+        if (powered()) toggle();
     }
 
     private void report(Exception failure) {
@@ -358,7 +347,7 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
         OpenComputers.LOGGER.warn("Computer {} at {} failed", address, worldPosition, failure);
     }
 
-    private void powerOff() {
+    void powerOff() {
         redstone.clear();
         if (checkpoint != null && uptime > 0) {
             try { Files.deleteIfExists(folder().resolve(checkpoint + ".ocstate")); }
@@ -381,9 +370,9 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
 
     @Override public void setBlockState(BlockState state) {
         super.setBlockState(state);
-        if (state.getValue(LIT)) fault = false;
+        if (state.getValue(LIT)) feedback.fault = false;
         else {
-            activityUntil = 0;
+            feedback.clearDisk();
             powerOff();
         }
         updateStandby();
@@ -412,15 +401,17 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
 
     @Override protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
-        fault = input.getBooleanOr("fault", false);
+        feedback.fault = input.getBooleanOr("fault", false);
         if (level != null && level.isClientSide()) return;
         shutdown();
         reserve = input.getDoubleOr("energy", 0);
         if (!Double.isFinite(reserve) || reserve < 0 || reserve > CAPACITY) reserve = 0;
         address = input.read("address", UUIDUtil.CODEC).orElseGet(UUID::randomUUID);
         checkpoint = input.read("checkpoint", UUIDUtil.CODEC).orElse(null);
-        parts.getItems().clear();
-        ContainerHelper.loadAllItems(input, parts.getItems());
+        if (!(this instanceof ServerBlade)) {
+            parts.getItems().clear();
+            ContainerHelper.loadAllItems(input, parts.getItems());
+        }
         floppyPresent = !parts.getItem(CaseSocket.FLOPPY.ordinal()).isEmpty();
         updateStandby();
     }
@@ -435,7 +426,7 @@ public final class ComputerCaseEntity extends RedstoneEntity implements RuntimeH
         if (checkpoint != null) output.store("checkpoint", UUIDUtil.CODEC, checkpoint);
         output.putDouble("energy", port == null ? reserve : port.buffer().stored());
         output.store("address", UUIDUtil.CODEC, address);
-        ContainerHelper.saveAllItems(output, parts.getItems());
+        if (!(this instanceof ServerBlade)) ContainerHelper.saveAllItems(output, parts.getItems());
     }
 
     java.util.function.LongSupplier clock = System::nanoTime;

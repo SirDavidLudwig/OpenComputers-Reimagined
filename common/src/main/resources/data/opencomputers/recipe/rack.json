@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "dWd",
+    "bcb",
+    "RPD"
+  ],
+  "key": {
+    "d": "minecraft:diamond",
+    "c": "minecraft:chest",
+    "b": "minecraft:iron_bars",
+    "P": "opencomputers:printed_circuit_board",
+    "W": "opencomputers:wireless_network_card_2",
+    "R": "opencomputers:relay",
+    "D": "opencomputers:power_distributor"
+  },
+  "result": {
+    "id": "opencomputers:rack"
+  }
+}

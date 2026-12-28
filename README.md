@@ -54,7 +54,7 @@ To use external power, edit the server's `config/opencomputers-local.toml`. Set 
 | Tier 2 case | 100 | 500 |
 | Tier 3 case | 200 | 500 |
 | Relay | 100 | 600 |
-| Relay | 100 | 600 |
+| Server rack | 800 | 3,000 plus 500 per blade |
 | Power Converter | 5,000 | 1,000 |
 
 OC cables share power along loaded component connections. A computer needs 5 OC units to start and shuts down when it cannot pay its CPU bill. The case, RAID controller and attached capacitors contribute their own reserves. A relay can recharge from its connected networks without linking them. Removing a cable leaves charge in the blocks that store it. Creative cases always run for free.
@@ -100,6 +100,25 @@ In the OpenOS Lua shell, inspect a physical drive or a RAID bay with these expre
 The last successful transfer completes. At zero, further data access fails, including through open files. Diagnostics remain available. Replace failed RAID members and rebuild while sufficient redundancy remains. Disabling wear freezes the counters and durability. It cannot restore a failed disk. Changes to starting durability apply to disks without tracked accesses.
 
 Tracked images store the counters and durability in a 36-byte header inside the same `.ocdisk`. This can add 36 bytes beyond the guest capacity for a full disk. Back up your saves before enabling wear. Older builds cannot open tracked disks.
+
+### Server racks
+
+A **Server Rack** holds four independent servers. Right-click a server item in your main hand to fit hardware. Right-click the rack to insert the blade, choose its connection and turn it on. **Edit** opens its board. You can also click an installed blade on the rack front. Use the rim or another face to reopen the rack controls.
+
+| Server | CPU and RAM tier | RAM slots | HDD slots | Card tiers | Component buses |
+| --- | --- | --- | --- | --- | --- |
+| Tier 1 | 2 | 2 | 2 | 2, 2 | 1 up to tier 2 |
+| Tier 2 | 3 | 3 | 3 | 3, 2, 2 | 2 up to tier 3 |
+| Tier 3 | 3 | 4 | 4 | 3, 3, 2, 2 | 3 up to tier 3 |
+| Creative | Creative CPU, tier 3 RAM | 4 | 4 | 3, 3, 3, 3 | 3 up to tier 3 |
+
+Each server takes one EEPROM. A component bus adds 8, 12 or 16 to the CPU's component limit. Buses leave CPU speed unchanged.
+
+For a first boot, install a CPU, RAM, graphics card, EEPROM and HDD. Select **Top** for that bay. Connect a screen with a keyboard and an external disk drive containing the OpenOS installer to the top network. Servers have no internal floppy slot. Use the same installation steps as a computer case.
+
+- The middle button cycles through back, top, bottom, left, right and isolated. Directions are relative to someone facing the rack. Bays default to the back. Choose distinct sides for independent consoles, or the same side to share peripherals. External cables can also join networks.
+- The rack balances power across all sides and blades even when a blade is isolated. Connect generators to any face except the front. For packet forwarding between separate buses, use an external relay.
+- Turn a blade off before taking it out. Its address, installed parts and disk identities travel with it. Breaking a rack shuts down the servers and drops the loaded blades. Saving and reloading the world resumes running servers in their original bays.
 
 ### RAID controller
 

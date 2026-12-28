@@ -86,6 +86,41 @@ public class CaseClientTest implements FabricClientGameTest {
             world.getServer().runOnServer(server -> {
                 var level = connection.getServerLevel();
                 var player = connection.getServerPlayer();
+                var state = OCBlocks.RACK.get().defaultBlockState();
+                level.setBlockAndUpdate(external, state);
+                state.useWithoutItem(level, player, new BlockHitResult(player.position(), Direction.UP, external, false));
+                player.containerMenu.getSlot(0).set(BuiltInRegistries.ITEM.getValue(
+                        Identifier.parse("opencomputers:server_3")).getDefaultInstance());
+            });
+            context.waitFor(mc -> mc.player.containerMenu instanceof li.cil.oc.world.inventory.RackMenu r
+                    && r.getSlot(0).hasItem() && mc.gui.screen() != null);
+            context.waitTicks(3);
+            context.takeScreenshot("rack");
+            var edit = context.computeOnClient(mc -> {
+                var gui = mc.gui.screen();
+                var window = mc.getWindow();
+                double x = (gui.width - 176) / 2 + 150, y = (gui.height - 166) / 2 + 14;
+                if (!(gui.getChildAt(x,y).orElseThrow() instanceof Button button) || !button.active)
+                    throw new AssertionError("Cannot click Edit on occupied bay");
+                return new double[]{x * window.getScreenWidth() / gui.width, y * window.getScreenHeight() / gui.height};
+            });
+            context.getInput().setCursorPos(edit[0],edit[1]);
+            context.waitTicks(2);
+            context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
+            context.waitFor(mc -> mc.gui.screen() instanceof CaseScreen && mc.player.containerMenu instanceof CaseMenu board
+                    && board.blade && board.tier == 3 && board.getSlot(17).isActive());
+            context.takeScreenshot("server");
+            clickPower(context, "gui.opencomputers.start");
+            context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu board && !board.error().isEmpty());
+            context.waitTicks(5);
+            if (!sounds.containsKey("tone_640")) throw new AssertionError("Missing server failure sound");
+            sounds.clear();
+            context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+            context.waitFor(mc -> mc.gui.screen() == null);
+            world.getServer().runOnServer(server -> connection.getServerLevel().removeBlock(external, false));
+            world.getServer().runOnServer(server -> {
+                var level = connection.getServerLevel();
+                var player = connection.getServerPlayer();
                 var block = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:relay"));
                 level.setBlockAndUpdate(external,block.defaultBlockState());
                 block.defaultBlockState().useWithoutItem(level,player,
@@ -461,7 +496,8 @@ public class CaseClientTest implements FabricClientGameTest {
         var cursor = context.computeOnClient(mc -> {
             var window = mc.getWindow();
             var gui = mc.gui.screen();
-            double x = (gui.width - 176) / 2 + 79, y = (gui.height - 166) / 2 + 42;
+            double x = (gui.width - 176) / 2 + (((CaseMenu) mc.player.containerMenu).blade ? 57 : 79);
+            double y = (gui.height - 166) / 2 + 42;
             if (!(gui.getChildAt(x, y).orElseThrow() instanceof Button button)
                     || !button.getMessage().getString().equals(net.minecraft.network.chat.Component.translatable(action).getString()))
                 throw new AssertionError("Expected clickable " + action);

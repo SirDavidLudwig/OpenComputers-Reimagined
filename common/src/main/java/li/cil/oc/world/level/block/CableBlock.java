@@ -114,6 +114,7 @@ public final class CableBlock extends Block {
             case PowerBlock ignored -> true;
             case RelayBlock ignored -> true;
             case DiskDriveBlock ignored -> true;
+            case RackBlock ignored -> side != state.getValue(FACING);
             case RaidBlock ignored -> side != state.getValue(FACING);
             case ComputerCaseBlock ignored -> side != state.getValue(FACING);
             case ScreenBlock ignored -> side != ScreenBlock.front(state);

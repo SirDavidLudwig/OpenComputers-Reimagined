@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "dRd",
+    "CBC",
+    "oPo"
+  ],
+  "key": {
+    "d": "minecraft:diamond",
+    "o": "minecraft:obsidian",
+    "C": "opencomputers:microchip_3",
+    "P": "opencomputers:printed_circuit_board",
+    "B": "opencomputers:component_bus_3",
+    "R": "opencomputers:ram_6"
+  },
+  "result": {
+    "id": "opencomputers:server_3"
+  }
+}

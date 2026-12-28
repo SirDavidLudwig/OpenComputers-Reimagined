@@ -152,18 +152,19 @@ final class CaseComputer implements AutoCloseable {
     void reconfigure(Path folder) throws Exception {
         var parts = new EnumMap<ComputerCase.Slot, ComputerCase.Part>(ComputerCase.Slot.class);
         Cpu cpu = Cpu.NONE;
-        Ram ram1 = null, ram2 = null;
+        var memory = new ArrayList<Ram>();
+        var buses = new ArrayList<Integer>();
         for (var socket : CaseSocket.values()) {
             var stack = owner.parts.getItem(socket.ordinal());
             var previous = installed.get(socket);
             if (previous != null && (stack.isEmpty() || previous.stack != stack)) unplug(socket);
             if (stack.isEmpty()) continue;
-            if (!socket.accepts(stack, owner.tier())) throw new IllegalArgumentException("Incompatible hardware");
+            if (!socket.accepts(stack, owner.tier(), owner instanceof ServerBlade)) throw new IllegalArgumentException("Incompatible hardware");
             var item = (HardwareItem) stack.getItem();
             switch (socket) {
                 case CPU -> cpu = Cpu.values()[item.model];
-                case RAM1 -> ram1 = Ram.values()[item.model - 1];
-                case RAM2 -> ram2 = Ram.values()[item.model - 1];
+                case RAM1, RAM2, RAM3, RAM4 -> memory.add(Ram.values()[item.model - 1]);
+                case BUS1, BUS2, BUS3 -> buses.add(item.model);
                 default -> {
                     if (!installed.containsKey(socket)) {
                         var node = device(folder, socket, stack, item);
@@ -173,7 +174,7 @@ final class CaseComputer implements AutoCloseable {
                 }
             }
         }
-        machine.install(new ComputerCase(owner.tier(), cpu, ram1, ram2, parts));
+        machine.install(new ComputerCase(owner.tier(), cpu, memory, parts, owner instanceof ServerBlade, buses));
     }
 
     void redstoneChanged(int side, int old, int value) {

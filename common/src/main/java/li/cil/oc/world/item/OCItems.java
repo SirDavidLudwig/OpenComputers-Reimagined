@@ -61,6 +61,8 @@ public final class OCItems {
         ITEMS.register(wrench, () -> new WrenchItem(new Item.Properties().setId(ResourceKey.create(Registries.ITEM, wrench))));
         blockItem(OCBlocks.DISK_DRIVE);
         blockItem(OCBlocks.RAID);
+        blockItem(OCBlocks.RACK);
+        part("server_creative", HardwareItem.Type.SERVER, 4);
         blockItem(OCBlocks.RELAY);
         blockItem(OCBlocks.REDSTONE_IO);
         part("redstone_card", HardwareItem.Type.REDSTONE, 1);
@@ -68,6 +70,8 @@ public final class OCItems {
         OCBlocks.CABLES.forEach(OCItems::blockItem);
         blockItem(OCBlocks.KEYBOARD);
         for (int i = 1; i <= 3; i++) {
+            part("server_" + i, HardwareItem.Type.SERVER, i);
+            part("component_bus_" + i, HardwareItem.Type.BUS, i);
             part("cpu_" + i, HardwareItem.Type.CPU, i);
             part("graphics_card_" + i, HardwareItem.Type.GPU, i);
             part("hard_drive_" + i, HardwareItem.Type.HDD, i);

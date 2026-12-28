@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "drd",
+    "CU ",
+    "dPd"
+  ],
+  "key": {
+    "d": "opencomputers:diamond_chip",
+    "r": "#c:dusts/redstone",
+    "C": "opencomputers:microchip_3",
+    "U": "opencomputers:control_unit",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:component_bus_3"
+  }
+}

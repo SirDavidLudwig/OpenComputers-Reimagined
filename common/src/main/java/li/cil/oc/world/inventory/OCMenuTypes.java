@@ -27,6 +27,9 @@ public final class OCMenuTypes {
     public static final RegistrySupplier<MenuType<DiskDriveMenu>> DISK_DRIVE = MENUS.register("disk_drive",
             () -> MenuRegistry.ofExtended((id, inventory, pos) -> new DiskDriveMenu(id, inventory, null),
                     BlockPos.STREAM_CODEC));
+    public static final RegistrySupplier<MenuType<RackMenu>> RACK = MENUS.register("rack",
+            () -> MenuRegistry.ofExtended((id, inventory, pos) -> new RackMenu(id, inventory, null),
+                    BlockPos.STREAM_CODEC));
     public static final RegistrySupplier<MenuType<RaidMenu>> RAID = MENUS.register("raid",
             () -> MenuRegistry.ofExtended((id, inventory, pos) -> new RaidMenu(id, inventory, null),
                     BlockPos.STREAM_CODEC));

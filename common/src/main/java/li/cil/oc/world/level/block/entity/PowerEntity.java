@@ -6,6 +6,7 @@ import li.cil.oc.core.runtime.EnergyBuffer;
 import li.cil.oc.world.level.block.OCBlocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -13,17 +14,21 @@ import net.minecraft.world.level.storage.ValueOutput;
 import java.util.ArrayList;
 import java.util.List;
 
-public final class PowerEntity extends WiredEntity {
+public class PowerEntity extends WiredEntity {
     private final List<Node> ports = new ArrayList<>();
     private final List<EnergyBuffer> cells = new ArrayList<>();
     private final double[] saved = new double[6];
 
     public PowerEntity(BlockPos pos, BlockState state) {
-        super(OCBlockEntityTypes.POWER.get(), pos, state);
+        this(OCBlockEntityTypes.POWER.get(), pos, state);
+    }
+
+    PowerEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
+        super(type, pos, state);
     }
 
     @Override Node createPort() {
-        boolean distributor = getBlockState().is(OCBlocks.DISTRIBUTOR.get());
+        boolean distributor = this instanceof RackEntity || getBlockState().is(OCBlocks.DISTRIBUTOR.get());
         int size = distributor ? 500 : getBlockState().is(OCBlocks.CONVERTER.get()) ? 1000 : 8800;
         for (int i = 0; i < (distributor ? 6 : 1); i++) {
             var node = grid.network.addNode(Visibility.NONE);
@@ -50,8 +55,10 @@ public final class PowerEntity extends WiredEntity {
         cells.getFirst().resize(size);
     }
 
+    void balance(List<EnergyBuffer> cells) { EnergyBuffer.balance(cells); }
+
     void tickPower() {
-        if (cells.size() > 1) EnergyBuffer.balance(cells);
+        if (cells.size() > 1) balance(cells);
         for (int i = 0; i < cells.size(); i++) {
             double current = cells.get(i).stored();
             if (current != saved[i]) {

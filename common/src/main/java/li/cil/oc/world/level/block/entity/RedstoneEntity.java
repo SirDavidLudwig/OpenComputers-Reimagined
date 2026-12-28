@@ -75,8 +75,14 @@ public class RedstoneEntity extends WiredEntity implements Redstone.Host {
     @Override public void wake() {
         var network = port.connected();
         for (var entity : grid.blocks.values()) {
-            if (entity instanceof ComputerCaseEntity pc && pc.active && !pc.powered() && pc.port != null
-                    && network.contains(pc.port)) pc.toggle();
+            if (!entity.active) continue;
+            if (entity instanceof ComputerCaseEntity pc && pc.port != null && network.contains(pc.port)) pc.wake();
+            if (entity instanceof RackEntity rack) {
+                for (int i = 0; i < RackEntity.BAYS; i++) {
+                    var blade = rack.blade(i);
+                    if (blade != null && blade.port != null && network.contains(blade.port)) blade.wake();
+                }
+            }
         }
     }
 

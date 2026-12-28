@@ -4,6 +4,7 @@
     "opencomputers:capacitor",
     "opencomputers:power_converter",
     "opencomputers:power_distributor",
+    "opencomputers:rack",
     "opencomputers:raid",
     "opencomputers:computer_case",
     "opencomputers:white_chamelium",

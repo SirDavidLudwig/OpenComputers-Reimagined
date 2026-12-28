@@ -31,7 +31,7 @@ public final class ComputerCaseBlock extends HorizontalDirectionalBlock implemen
     @Override protected boolean isSignalSource(BlockState state) { return true; }
 
     @Override protected int getSignal(BlockState state, BlockGetter level, BlockPos pos, Direction direction) {
-        return level.getBlockEntity(pos) instanceof RedstoneEntity rs ? rs.signal(direction.getOpposite()) : 0;
+        return RedstoneBlock.output(level, pos, direction);
     }
 
     @Override protected int getDirectSignal(BlockState state, BlockGetter level, BlockPos pos, Direction direction) {
@@ -71,7 +71,7 @@ public final class ComputerCaseBlock extends HorizontalDirectionalBlock implemen
         if (type != OCBlockEntityTypes.COMPUTER_CASE.get()) return null;
         if (!state.getValue(LIT) && (level.isClientSide() || tier == 4 ||
                 OCConfig.UNLIMITED_POWER.get() || OCConfig.ENERGY_PER_TICK.get() == 0)) return null;
-        if (level.isClientSide()) return (world, pos, current, entity) -> CaseSound.hum((ComputerCaseEntity) entity);
+        if (level.isClientSide()) return (world, pos, current, entity) -> CaseSound.hum(((ComputerCaseEntity) entity).feedback);
         return (world, pos, current, entity) -> ((ComputerCaseEntity) entity).scheduleTick();
     }
 

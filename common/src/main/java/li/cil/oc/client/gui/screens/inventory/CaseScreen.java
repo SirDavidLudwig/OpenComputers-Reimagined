@@ -21,6 +21,7 @@ import static net.minecraft.client.gui.GuiPipeline.TEXTURED;
 public final class CaseScreen extends AbstractContainerScreen<CaseMenu> {
     private static final Identifier BACKGROUND = texture("gui/background");
     private static final Identifier BOARD = texture("gui/computer");
+    private static final Identifier SERVER = texture("gui/server");
     private static final Identifier SLOT = texture("gui/slot");
     private static final Identifier[] TIERS = {texture("icons/tier0"), texture("icons/tier1"), texture("icons/tier2")};
 
@@ -58,14 +59,15 @@ public final class CaseScreen extends AbstractContainerScreen<CaseMenu> {
 
     @Override protected void init() {
         super.init();
-        power = addRenderableWidget(new IconButton(leftPos + 70, topPos + 33, label("start"),
+        power = addRenderableWidget(new IconButton(leftPos + (menu.blade ? 48 : 70), topPos + 33, label("start"),
                 texture("gui/button_power"), button -> send(0)));
+        power.setVisible(!menu.portable);
         updatePower();
     }
 
     @Override public Optional<GuiEventListener> getChildAt(double x, double y) {
         // The container slot group spans the gap between the EEPROM and the cards.
-        if (power != null && power.isMouseOver(x, y)) return Optional.of(power);
+        if (power != null && power.isVisible() && power.isMouseOver(x, y)) return Optional.of(power);
         return super.getChildAt(x, y);
     }
 
@@ -85,24 +87,26 @@ public final class CaseScreen extends AbstractContainerScreen<CaseMenu> {
         g.pose().pushMatrix();
         g.pose().translate(leftPos, topPos);
         g.blit(TEXTURED, BACKGROUND, 0, 0, 0, 0, imageWidth, imageHeight, 256, 256);
-        g.blit(TEXTURED, BOARD, 0, 0, 0, 0, imageWidth, imageHeight, 256, 256);
+        g.blit(TEXTURED, menu.blade ? SERVER : BOARD, 0, 0, 0, 0, imageWidth, imageHeight, 256, 256);
         for (var socket : CaseSocket.values()) {
+            if (!menu.blade && socket.ordinal() >= CaseSocket.CASE_SLOTS) break;
             var slot = menu.getSlot(socket.ordinal());
             if (!slot.isActive()) continue;
             g.blit(TEXTURED, SLOT, slot.x - 1, slot.y - 1, 0, 0, 18, 18, 18, 18);
             if (slot.hasItem()) continue;
             if (socket != CaseSocket.EEPROM)
-                g.blit(TEXTURED, TIERS[Math.min(3, socket.limit(menu.tier)) - 1], slot.x, slot.y, 0, 0, 16, 16, 16, 16);
+                g.blit(TEXTURED, TIERS[Math.min(3, socket.limit(menu.tier, menu.blade)) - 1], slot.x, slot.y, 0, 0, 16, 16, 16, 16);
             g.blit(TEXTURED, socket.icon, slot.x, slot.y, 0, 0, 16, 16, 16, 16);
         }
         g.pose().popMatrix();
     }
 
     @Override protected void extractLabels(GuiGraphicsExtractor g) {
-        super.extractLabels(g);
+        if (menu.blade) g.text(font, Component.translatable("container.inventory"), 8, 72, 0xff404040, false);
+        else super.extractLabels(g);
         if (menu.error().isEmpty()) return;
         var message = Component.literal(menu.error());
-        var lines = font.split(message, 78);
+        var lines = font.split(message, menu.blade ? 64 : 78);
         for (int i = 0; i < Math.min(2, lines.size()); i++)
             g.text(font, lines.get(i), 8, 53 + 9 * i, 0xff981910, false);
         if (lines.size() > 2 && isHovering(8, 53, 78, 18, g.mouseX(), g.mouseY()))

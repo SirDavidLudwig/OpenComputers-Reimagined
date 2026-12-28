@@ -153,8 +153,11 @@ public class WiredEntity extends BlockEntity {
         super(type, pos, state);
     }
 
+    // Embedded servers share their rack's location and manage their own port lifetime.
+    final void clearRemovalFlag() { super.clearRemoved(); }
+
     @Override public void clearRemoved() {
-        super.clearRemoved();
+        clearRemovalFlag();
         if (level == null || level.isClientSide() || (grid != null && grid.blocks.get(worldPosition) == this)) return;
         grid = LevelComputers.grid(level);
         var previous = grid.blocks.put(worldPosition, this);

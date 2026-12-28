@@ -26,6 +26,8 @@ public final class PowerInput {
             if (pc.tier == 4 || state.getValue(ComputerCaseBlock.FACING) == side) return null;
             return new PowerInput(block, 5 << (pc.tier - 1));
         }
+        if (block instanceof RackEntity)
+            return state.getValue(ComputerCaseBlock.FACING) == side ? null : new PowerInput(block, 80);
         if (block instanceof RelayEntity) return new PowerInput(block, 10);
         return state.is(OCBlocks.CONVERTER.get()) ? new PowerInput(block, 500) : null;
     }

@@ -326,7 +326,7 @@ public class ComputerCaseGameTest {
     }
 
     private static void await(GameTestHelper test, ComputerCaseEntity pc, String expected, int ticks) {
-        for (int i = 0; i < ticks && pc.getBlockState().getValue(LIT); i++) {
+        for (int i = 0; i < ticks && pc.powered(); i++) {
             step(pc);
             if (i % 10 == 9 && text(pc).contains(expected) && text(pc).endsWith("/home #")) return;
         }
@@ -2488,6 +2488,17 @@ public class ComputerCaseGameTest {
             OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
             var pc = place(test, POS, "computer_case");
             var api = team.reborn.energy.api.EnergyStorage.SIDED;
+            test.setBlock(POS.above(2), OCBlocks.RACK.get());
+            var rack = test.getBlockEntity(POS.above(2), RackEntity.class);
+            rack.inventory().setItem(0, item("server_1"));
+            var input = api.find(level, rack.getBlockPos(), Direction.EAST);
+            test.assertTrue(input != null && api.find(level, rack.getBlockPos(), Direction.NORTH) == null, "Rack power input");
+            try (var tx = net.fabricmc.fabric.api.transfer.v1.transaction.Transaction.openOuter()) {
+                test.assertTrue(input.insert(500, tx) == 500, "Rack transfer");
+                tx.commit();
+            }
+            rack.tickPower();
+            test.assertTrue(rack.blade(0).port.buffer().stored() > 0, "Rack did not distribute energy");
             var pos = pc.getBlockPos();
             var storage = api.find(level, pos, Direction.UP);
             test.assertTrue(storage != null && storage.getCapacity() == 5000, "Missing Fabric Energy input");
@@ -2625,6 +2636,162 @@ public class ComputerCaseGameTest {
         relay.tick();
         test.assertTrue(relay.battery().stored() == 600 && Math.abs(left.stored() + right.stored() - 1.9) < 1e-10,
                 "Relay should draw exactly one tenth from its isolated sides");
+        test.succeed();
+    }
+
+    @GameTest
+    public void rackServers(GameTestHelper test) {
+        var player = near(test);
+        var level = test.getLevel();
+        var rackBlock = BuiltInRegistries.BLOCK.getValue(Identifier.parse("opencomputers:rack"));
+        test.assertTrue(rackBlock != Blocks.AIR, "Missing server rack");
+        test.setBlock(POS, rackBlock);
+        var rack = test.getBlockEntity(POS, RackEntity.class);
+        var menu = rack.createMenu(1, player.getInventory(), player);
+        test.assertTrue(menu.getType() == li.cil.oc.world.inventory.OCMenuTypes.RACK.get(), "Incorrect rack menu type");
+        test.assertFalse(menu.getSlot(0).mayPlace(item("cpu_2")), "Rack accepted loose hardware");
+        for (int i = 0; i < 4; i++) {
+            var stack = item("server_" + (i == 3 ? "creative" : i + 1));
+            test.assertTrue(menu.getSlot(i).mayPlace(stack), "Missing blade " + i);
+            menu.getSlot(i).set(stack);
+        }
+        var first = rack.blade(0);
+        var second = rack.blade(1);
+        var parts = menu(first, player);
+        test.assertFalse(parts.getSlot(0).mayPlace(item("cpu_3")), "Tier 1 server accepted T3 CPU");
+        test.assertFalse(parts.getSlot(9).mayPlace(item("openos_disk")), "Internal floppy in a blade");
+        test.assertTrue(parts.getSlot(CaseSocket.BUS1.ordinal()).mayPlace(item("component_bus_2")), "No bus socket");
+        test.assertFalse(parts.getSlot(CaseSocket.BUS2.ordinal()).mayPlace(item("component_bus_1")), "Extra bus");
+        test.assertTrue(menu(rack.blade(2),player).getSlot(CaseSocket.HDD4.ordinal()).mayPlace(item("hard_drive_3")), "Fourth HDD");
+        var display = terminal(test, POS.above(), player, 2);
+        keyboard(test, POS.above(2));
+        var external = driveMenu(test, POS.above().east(), player);
+        external.getSlot(0).set(item("openos_disk"));
+        test.assertTrue(menu.clickMenuButton(player, 4), "Cannot switch first blade from back to top");
+        test.assertFalse(menu.clickMenuButton(player, 99), "Invalid button accepted");
+        rack.grid.flush();
+        var screen = test.getBlockEntity(POS.above(), ScreenEntity.class);
+        test.assertTrue(first.port.connected().contains(screen.port), "No top bus");
+        test.assertFalse(second.port.connected().contains(screen.port), "Sides were bridged");
+        for (var pc : java.util.List.of(first, second)) {
+            var board = menu(pc,player);
+            board.getSlot(0).set(item("cpu_2"));
+            board.getSlot(1).set(item("ram_4"));
+            board.getSlot(3).set(item("graphics_card_2"));
+            board.getSlot(6).set(item("hard_drive_2"));
+            board.getSlot(8).set(item("eeprom"));
+            board.getSlot(CaseSocket.BUS1.ordinal()).set(item("component_bus_2"));
+            test.assertTrue(board.clickMenuButton(player,0), "Cannot power blade");
+        }
+        test.assertFalse(menu.getSlot(0).mayPickup(player), "Running blade ejected");
+        step(second);
+        test.assertTrue(second.powered(), "Second server failed " + second.error());
+        await(test,first,"OpenOS",650);
+        command(display,player,"echo rack-ok");
+        await(test,first,"\nrack-ok",180);
+        var address = first.address();
+        var uptime = first.uptime();
+        var saved = rack.saveWithFullMetadata(level.registryAccess());
+        var pos = rack.getBlockPos();
+        level.removeBlockEntity(pos);
+        test.assertFalse(parts.stillValid(player), "Old blade menu survived unload");
+        rack = (RackEntity) BlockEntity.loadStatic(pos,level.getBlockState(pos),saved,level.registryAccess());
+        level.setBlockEntity(rack);
+        first = rack.blade(0);
+        step(first);
+        test.assertTrue(first.address().equals(address) && first.uptime() > uptime, "Lost checkpoint " + first.error());
+        test.assertTrue(first.port.connected().contains(screen.port), "Lost bus mapping");
+        first.toggle();
+        test.assertTrue(rack.blade(1).powered(), "Shutdown leaked to neighbor");
+        var updated = rack.createMenu(2,player.getInventory(),player);
+        var stale = menu(first,player);
+        test.assertTrue(updated.getSlot(0).mayPickup(player), "Stopped blade locked");
+        var blade = updated.getSlot(0).remove(1);
+        test.assertFalse(stale.stillValid(player) || stale.clickMenuButton(player,0), "Removed blade still controllable");
+        updated.getSlot(0).set(blade);
+        first = rack.blade(0);
+        test.assertTrue(first.address().equals(address) && first.parts.getItem(6).has(DataComponents.CUSTOM_DATA),
+                "Portable blade lost disk or identity");
+        player.setPos(100000, 100000, 100000);
+        test.assertFalse(updated.clickMenuButton(player,0), "Remote rack control");
+        test.succeed();
+    }
+
+    @GameTest
+    public void rackPowerAndRemoval(GameTestHelper test) {
+        var player = near(test);
+        test.setBlock(POS, OCBlocks.RACK.get());
+        var rack = test.getBlockEntity(POS, RackEntity.class);
+        var menu = rack.createMenu(1, player.getInventory(), player);
+        menu.getSlot(0).set(item("server_2"));
+        rack.setRemoved();
+        rack.clearRemoved();
+        var blade = rack.blade(0);
+        test.assertTrue(!blade.isRemoved() && rack.grid.blocks.get(rack.getBlockPos()) == rack,
+                "Reactivated rack lost ownership of its blade");
+        var parts = menu(blade,player);
+        parts.getSlot(3).set(item("redstone_card"));
+        parts.getSlot(6).set(item("hard_drive_2"));
+        for (int i = 0; i < 5; i++) rack.cycle(0);
+        test.assertFalse(blade.port.connected().contains(rack.port(Direction.UP)), "Isolated bus leaked");
+        blade.port.buffer().configure(500,0,false);
+        rack.port(Direction.DOWN).buffer().charge(50);
+        rack.tickPower();
+        test.assertTrue(blade.port.buffer().stored() > 0, "Isolated blade lost rack power");
+        menu.getSlot(1).set(item("server_1"));
+        test.setBlock(POS.south(), OCBlocks.REDSTONE_IO.get());
+        test.getBlockEntity(POS.south(), RedstoneEntity.class).wake();
+        test.assertTrue(rack.blade(1).powered() && !blade.powered(), "External redstone wake ignored bus routing");
+        rack.blade(1).toggle();
+        menu.getSlot(1).remove(1);
+        blade.redstone.restore(15 << 12, 0);
+        var pos = rack.getBlockPos();
+        test.assertTrue(test.getLevel().getSignal(pos, Direction.SOUTH) == 15, "Missing blade redstone");
+        test.assertTrue(menu.clickMenuButton(player,0), "Rack power toggle");
+        test.assertTrue(rack.getUpdateTag(test.getLevel().registryAccess()).getIntOr("lights",0) == 2, "Blade power light");
+        step(blade);
+        test.assertTrue(!blade.powered() && !blade.error().isEmpty(), "Missing CPU did not stop");
+        test.assertTrue(rack.lights() == 3, "Missing fault light");
+        test.assertTrue(!rack.getUpdateTag(test.getLevel().registryAccess()).contains("Items"), "Private inventory leaked");
+        test.assertTrue(test.getLevel().getSignal(pos,Direction.SOUTH) == 0, "Stale redstone");
+        blade.toggle();
+        test.getLevel().removeBlock(pos,false);
+        test.assertTrue(blade.isRemoved() && blade.port == null, "Blade survived rack removal");
+        test.assertItemEntityCountIs(item("server_2").getItem(), POS, 2, 1);
+        var dropped = test.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                new net.minecraft.world.phys.AABB(pos).inflate(2)).stream()
+                .map(net.minecraft.world.entity.item.ItemEntity::getItem).filter(RackEntity::accepts).findFirst().orElseThrow();
+        test.setBlock(POS, OCBlocks.RACK.get());
+        var rebuilt = test.getBlockEntity(POS, RackEntity.class);
+        rebuilt.inventory().setItem(0,dropped.copy());
+        test.assertTrue(rebuilt.blade(0).parts.getItem(6).is(item("hard_drive_2").getItem()), "Lost HDD on drop");
+        test.succeed();
+    }
+
+    @GameTest
+    public void rackPortableServer(GameTestHelper test) {
+        var player = test.makeMockServerPlayerInLevel();
+        var level = test.getLevel();
+        try {
+            var blade = item("server_1");
+            player.setItemInHand(InteractionHand.MAIN_HAND, blade);
+            blade.use(level, player, InteractionHand.MAIN_HAND);
+            var board = player.containerMenu;
+            test.assertTrue(board instanceof CaseMenu menu && menu.blade && menu.tier == 1, "Cannot edit held blade");
+            test.assertFalse(board.clickMenuButton(player,0), "Powered a held blade");
+            board.getSlot(0).set(item("cpu_2"));
+            board.clicked(0, player.getInventory().getSelectedSlot(), net.minecraft.world.inventory.ContainerInput.SWAP, player);
+            test.assertTrue(player.getMainHandItem() == blade && board.getSlot(0).hasItem(), "Swapped blade into itself");
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            test.assertFalse(board.stillValid(player), "Stale held blade menu");
+            player.closeContainer();
+            test.setBlock(POS, OCBlocks.RACK.get());
+            var rack = test.getBlockEntity(POS, RackEntity.class);
+            rack.inventory().setItem(0,blade);
+            test.assertTrue(rack.blade(0).parts.getItem(0).is(item("cpu_2").getItem()), "Lost CPU during insertion");
+        } finally {
+            level.getServer().getPlayerList().remove(player);
+        }
         test.succeed();
     }
 }

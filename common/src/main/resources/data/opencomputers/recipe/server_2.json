@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gRg",
+    "CBC",
+    "oPo"
+  ],
+  "key": {
+    "g": "minecraft:gold_ingot",
+    "o": "minecraft:obsidian",
+    "C": "opencomputers:microchip_2",
+    "P": "opencomputers:printed_circuit_board",
+    "B": "opencomputers:component_bus_2",
+    "R": "opencomputers:ram_4"
+  },
+  "result": {
+    "id": "opencomputers:server_2"
+  }
+}

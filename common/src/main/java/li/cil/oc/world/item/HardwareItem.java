@@ -1,6 +1,12 @@
 package li.cil.oc.world.item;
 
+import dev.architectury.registry.menu.MenuRegistry;
 import li.cil.oc.core.runtime.MachineHardware.Cpu;
+import li.cil.oc.world.inventory.CaseMenu;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import li.cil.oc.world.level.block.DiskDriveBlock;
 import li.cil.oc.world.level.block.entity.DiskDriveEntity;
 import net.minecraft.ChatFormatting;
@@ -18,7 +24,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 public final class HardwareItem extends Item {
-    public enum Type { CPU, RAM, GPU, MODEM, WIRELESS, LINKED, REDSTONE, EEPROM, HDD, FLOPPY, INSTALLER }
+    public enum Type { CPU, RAM, GPU, MODEM, WIRELESS, LINKED, REDSTONE, EEPROM, HDD, FLOPPY, INSTALLER, SERVER, BUS }
 
     public final Type type;
     public final int model;
@@ -27,6 +33,14 @@ public final class HardwareItem extends Item {
         super(properties.stacksTo(type == Type.LINKED ? 2 : 1));
         this.type = type;
         this.model = model;
+    }
+
+    @Override public InteractionResult use(Level level, Player player, InteractionHand hand) {
+        if (type != Type.SERVER || hand != InteractionHand.MAIN_HAND || player.isShiftKeyDown()
+                || !player.mayBuild() || player.isSpectator()) return super.use(level, player, hand);
+        if (player instanceof ServerPlayer server)
+            MenuRegistry.openExtendedMenu(server, new CaseMenu.HeldServer(player.getMainHandItem(), model));
+        return InteractionResult.SUCCESS;
     }
 
     // Crouching with an item skips the block's interaction and calls the item instead.
@@ -52,6 +66,8 @@ public final class HardwareItem extends Item {
         if (type == Type.CPU) {
             lines.accept(Component.translatableWithFallback("tooltip.opencomputers.cpu.architecture", "Architecture: %s",
                     Component.literal("Lua 5.3").withStyle(ChatFormatting.WHITE)).withStyle(ChatFormatting.GRAY));
+        }
+        if (type == Type.CPU || type == Type.BUS) {
             lines.accept(Component.translatableWithFallback("tooltip.opencomputers.cpu.components", "Max components: %s",
                     Cpu.values()[model].maxComponents).withStyle(ChatFormatting.GRAY));
         }

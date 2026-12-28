@@ -33,6 +33,7 @@ public final class OCBlocks {
     public static final RegistrySupplier<RedstoneBlock> REDSTONE_IO = metal("redstone_io", RedstoneBlock::new);
     public static final RegistrySupplier<RelayBlock> RELAY = metal("relay", RelayBlock::new);
     public static final RegistrySupplier<DiskDriveBlock> DISK_DRIVE = metal("disk_drive", DiskDriveBlock::new);
+    public static final RegistrySupplier<RackBlock> RACK = metal("rack", RackBlock::new);
     public static final RegistrySupplier<RaidBlock> RAID = metal("raid", RaidBlock::new);
 
     public static final ColorCollection<RegistrySupplier<CableBlock>> CABLES = ColorCollection.VALUES.map(color -> {

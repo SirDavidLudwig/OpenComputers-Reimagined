@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "grg",
+    "CU ",
+    "gPg"
+  ],
+  "key": {
+    "g": "#c:nuggets/gold",
+    "r": "#c:dusts/redstone",
+    "C": "opencomputers:microchip_2",
+    "U": "opencomputers:control_unit",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:component_bus_2"
+  }
+}
