@@ -27,7 +27,7 @@ For behavior-preserving refactors, establish passing tests for the affected beha
 
 Use risk-based coverage with no global percentage target. For each changed behavior, cover the normal outcome, relevant boundaries, and meaningful failure paths. For high-risk changes, also test what must remain true after failure, such as saved data staying intact, resources being released, or unauthorized operations leaving state unchanged.
 
-Test every core behavior without a game launch. Run `./gradlew -p core test` for core changes. Test Minecraft adapters in `common` and use integration tests or Minecraft GameTests for game-dependent behavior. Exercise loader-sensitive behavior on both Fabric and NeoForge.
+Test every core behavior without a game launch. Run `./gradlew -p ../OpenComputers-Core test` for core changes. Test Minecraft adapters in `common` and use integration tests or Minecraft GameTests for game-dependent behavior. Exercise loader-sensitive behavior on both Fabric and NeoForge.
 
 If a behavior cannot reasonably be automated, explain why, automate any separable logic, and document a repeatable manual check with expected and observed results. Missing test infrastructure alone is not an exception. Set up the smallest test harness needed.
 

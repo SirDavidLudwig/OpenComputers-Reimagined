@@ -12,5 +12,4 @@ out/
 bin/
 .DS_Store
 
-!core/lua/src/main/openos/bin/
 !common/src/main/resources/li/cil/oc/openos/bin/

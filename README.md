@@ -11,6 +11,20 @@ A few useful links:
 * [IRC][irc]
 * [Community Forums][forums]
 
+## Building OpenComputers Reimagined
+
+Use JDK 25 or newer. Check out the `OpenComputers-Core` repository alongside this repository. Each Minecraft version can have its own checkout and share the same core.
+
+```text
+OpenComputers-Core/
+OpenComputers-Reimagined/
+OpenComputers-Standalone/    (optional browser app)
+```
+
+Run `./gradlew build` in this repository. Gradle builds the core libraries from source and packages them with Lua, native libraries and OpenOS in each loader jar. The jars are in `fabric/build/libs` and `neoforge/build/libs`.
+
+If core is elsewhere, run `./gradlew -PocCoreDir=/path/to/OpenComputers-Core build`. Run `./gradlew test` in the core repository to test the runtime independently. The browser app has its own wrapper and tests.
+
 ### Experimental Builds
 You can find experimental builds [on the build server][github-actions]. Expect these to be generally more unstable than builds marked as releases. Use these **at your own risk**, but - when using the latest one - please *do* report bugs you encounter using them. Thanks!
 
@@ -71,27 +85,6 @@ Alternatively, leave out the `api` classifier and you can build against the dev 
 
 If you have any questions, please do not hesitate to ask, either in the [forums][] or in the [IRC][irc]!
 
-### OpenComputers
-Want to tinker with the mod itself? Here is how - for IntelliJ IDEA users.
-
-**Important**
-- Make sure you have the Gradle plugin enabled in IntelliJ IDEA (File->Settings->Plugins).
-- Make sure you have the Scala plugin enabled.
-
-Clone the repository, then in it run  
-`gradlew setupDecompWorkspace`  
-to setup the workspace, including assets and such, then  
-`gradlew idea`  
-to create an IntelliJ IDEA project.
-
-Open the project and you will be asked to *import the Gradle project* (check your Event Log if you missed the pop-up). **Do so**. This will configure additionally referenced libraries.
-
-For more specific instructions, read [Steps to run master MC1.7.10 from IDEA][idea_1.7.10]
-
-In the case you wish to use Eclipse rather than IntelliJ IDEA, the process is mostly the same, except you must run `gradlew eclipse` rather than `gradlew idea`.
-
-
-
 [api]: https://github.com/MightyPirates/OpenComputers/tree/master-MC1.7.10/src/main/java/li/cil/oc/api
 [code conventions]: https://ocdoc.cil.li/lua_conventions
 [dev-jar]: https://ci.cil.li/view/OpenComputers/job/OpenComputers-MC1.7.10/
@@ -110,4 +103,3 @@ In the case you wish to use Eclipse rather than IntelliJ IDEA, the process is mo
 [wiki]: https://ocdoc.cil.li/
 [integration]: https://github.com/MightyPirates/OpenComputers/tree/master-MC1.7.10/src/main/scala/li/cil/oc/integration
 [ingame manual]: https://github.com/MightyPirates/OpenComputers/tree/master-MC1.7.10/src/main/resources/assets/opencomputers/doc
-[idea_1.7.10]: https://ocdoc.cil.li/tutorial:debug_1.7.10

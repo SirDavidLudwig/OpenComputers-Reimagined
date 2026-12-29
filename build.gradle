@@ -13,9 +13,7 @@ subprojects {
     group = 'li.cil.oc'
     version = mod_version
     base.archivesName = "opencomputers-${project.name}"
-}
 
-configure([project(':common'), project(':fabric'), project(':neoforge')]) {
     apply plugin: 'architectury-plugin'
     apply plugin: 'dev.architectury.loom-no-remap'
 
@@ -43,15 +41,16 @@ configure([project(':fabric'), project(':neoforge')]) {
 
     configurations {
         common
-        bundledCommon
+        bundled
         compileClasspath.extendsFrom common
         runtimeClasspath.extendsFrom common
     }
 
     dependencies {
-        implementation project(':core:lua')
+        implementation 'li.cil.oc:lua'
+        bundled 'li.cil.oc:lua'
         common(project(':common')) { transitive = false }
-        bundledCommon(project(path: ':common', configuration: "transformProduction$platform")) {
+        bundled(project(path: ':common', configuration: "transformProduction$platform")) {
             transitive = false
         }
         implementation "dev.architectury:architectury-${project.name}:$architectury_version"
@@ -69,12 +68,25 @@ configure([project(':fabric'), project(':neoforge')]) {
 
     jar {
         from(rootProject.file('LICENSE'))
-        from(project(':core').sourceSets.main.output)
-        from(project(':core:lua').sourceSets.main.output)
-        from(configurations.bundledCommon.elements.map { files ->
+        from(configurations.bundled.elements.map { files ->
             files.collect { zipTree(it.asFile) }
         }) {
             exclude 'META-INF/MANIFEST.MF', 'architectury.common.json'
+        }
+    }
+
+    def loaderJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    check {
+        inputs.file(loaderJar)
+        doLast {
+            new java.util.zip.ZipFile(loaderJar.get().asFile).withCloseable { archive ->
+                assert archive.getEntry('li/cil/oc/core/runtime/Machine.class')
+                assert archive.getEntry('li/cil/oc/core/lua/LuaArchitecture.class')
+                assert archive.getEntry('li/cil/oc/core/lua/openos.zip')
+                assert archive.getEntry('li/cil/repack/com/naef/jnlua/LuaState.class')
+                assert archive.stream().anyMatch { it.name.startsWith('assets/opencomputers/lib/libjnlua53-') }
+                assert !archive.getEntry('li/cil/oc/standalone/Main.class')
+            }
         }
     }
 }

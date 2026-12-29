@@ -8,6 +8,5 @@ pluginManagement {
 }
 
 rootProject.name = 'OpenComputers-Reimagined'
-include 'core', 'common', 'fabric', 'neoforge'
-include 'core:lua'
-include 'standalone'
+include 'common', 'fabric', 'neoforge'
+includeBuild(providers.gradleProperty('ocCoreDir').getOrElse('../OpenComputers-Core'))
