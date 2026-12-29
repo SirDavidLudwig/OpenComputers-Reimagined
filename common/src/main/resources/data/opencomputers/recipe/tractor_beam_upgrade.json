@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gpg",
+    "iBi",
+    "gCg"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "g": "#c:ingots/gold",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_3",
+    "B": "opencomputers:capacitor"
+  },
+  "result": {
+    "id": "opencomputers:tractor_beam_upgrade"
+  }
+}

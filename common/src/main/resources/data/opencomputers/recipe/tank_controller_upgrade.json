@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gbg",
+    "dCp",
+    "gPg"
+  ],
+  "key": {
+    "g": "#c:ingots/gold",
+    "b": "minecraft:glass_bottle",
+    "d": "minecraft:dispenser",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_2",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:tank_controller_upgrade"
+  }
+}

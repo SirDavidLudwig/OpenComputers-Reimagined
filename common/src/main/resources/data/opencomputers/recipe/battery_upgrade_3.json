@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iCi",
+    "CDC",
+    "iCi"
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "D": "opencomputers:diamond_chip",
+    "C": "opencomputers:capacitor"
+  },
+  "result": {
+    "id": "opencomputers:battery_upgrade_3"
+  }
+}

@@ -57,7 +57,7 @@ public final class RelayEntity extends WiredEntity implements ExtendedMenuDataPr
     public static boolean accepts(int slot, ItemStack stack) {
         if (!(stack.getItem() instanceof HardwareItem item) || item.tier() > 3) return false;
         return switch (item.type) {
-            case CPU -> slot == 0;
+            case CPU, APU -> slot == 0;
             case RAM -> slot == 1;
             case HDD -> slot == 2;
             case WIRELESS, LINKED -> slot == 3;
@@ -67,7 +67,9 @@ public final class RelayEntity extends WiredEntity implements ExtendedMenuDataPr
 
     private int model(int slot) {
         var stack = parts.getItem(slot);
-        return accepts(slot,stack) ? ((HardwareItem)stack.getItem()).model : 0;
+        if (!accepts(slot,stack)) return 0;
+        var part = (HardwareItem)stack.getItem();
+        return slot == 0 ? part.tier() : part.model;
     }
 
     private void configure() {

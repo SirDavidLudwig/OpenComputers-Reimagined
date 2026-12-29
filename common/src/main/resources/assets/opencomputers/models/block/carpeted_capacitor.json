@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "opencomputers:block/carpeted_capacitor_top",
+    "side": "opencomputers:block/capacitor_side"
+  }
+}

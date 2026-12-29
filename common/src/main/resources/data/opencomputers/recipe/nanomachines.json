@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "SRS",
+    "PAM",
+    "SCS"
+  ],
+  "key": {
+    "S": "opencomputers:chamelium",
+    "A": "opencomputers:acid",
+    "C": "opencomputers:capacitor",
+    "R": "opencomputers:wireless_network_card_2",
+    "M": "opencomputers:ram_1",
+    "P": "opencomputers:cpu_2"
+  },
+  "result": {
+    "id": "opencomputers:nanomachines"
+  }
+}

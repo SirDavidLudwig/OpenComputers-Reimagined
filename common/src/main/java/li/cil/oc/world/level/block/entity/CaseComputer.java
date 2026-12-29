@@ -51,11 +51,18 @@ final class CaseComputer implements AutoCloseable {
     }
 
     // Socket order is the checkpoint order, independent of insertion history.
+    private final List<Installed> expansion = new ArrayList<>();
+    private List<Installed> hardware() {
+        var devices = new ArrayList<>(installed.values());
+        devices.addAll(expansion);
+        return devices;
+    }
     private final Map<CaseSocket, Installed> installed = new EnumMap<>(CaseSocket.class);
     private final Map<CaseSocket, Node> controllers = new EnumMap<>(CaseSocket.class);
     private MemoryFileSystem temporary;
     private FloppyDisk floppy;
     private Eeprom chip;
+    private ItemStack processor;
     private byte[] lastChip;
     private final Map<CaseSocket, VolumeManager> volumes = new EnumMap<>(CaseSocket.class);
     private final Map<CaseSocket, Disk> disks = new EnumMap<>(CaseSocket.class);
@@ -114,7 +121,7 @@ final class CaseComputer implements AutoCloseable {
     }
 
     private LuaArchitecture architecture(ExecutionContext context) throws Exception {
-        var gpu = installed.values().stream().map(Installed::node)
+        var gpu = hardware().stream().map(Installed::node)
                 .filter(n -> machine.device(n.address()) instanceof GraphicsCard).findFirst().orElse(null);
         if (temporary == null && gpu != null && !screens.isEmpty()) {
             var primary = screens.stream().filter(ScreenEntity::hasKeyboard).findFirst().orElse(screens.getFirst());
@@ -136,8 +143,18 @@ final class CaseComputer implements AutoCloseable {
 
     long boot(Path folder) throws Exception {
         reconfigure(folder);
-        if (owner instanceof RobotComputer mobile)
-            neighbor(owner.address(), "robot").attach(new Component<>(Robot.TYPE, mobile.robot), NEIGHBORS);
+        if (owner instanceof RobotComputer mobile) {
+            neighbor(owner.address(), mobile.drone == null ? "robot" : "drone").attach(mobile.upgrades.tanks.controller(), NEIGHBORS);
+            mobile.upgrades.attach(this);
+            for (var stack : mobile.bays.getItems()) {
+                if (!(stack.getItem() instanceof HardwareItem card)) continue;
+                var node = device(folder,CaseSocket.CARD4,stack,card);
+                machine.node().connect(node);
+                expansion.add(new Installed(stack,node));
+            }
+        }
+        if (owner instanceof TabletComputer tablet) tablet.attach(this);
+        if (owner instanceof MicrocontrollerEntity controller) controller.attach(this);
         machine.node().connect(owner.port);
         var checkpoint = owner.load(owner.address(), "lua");
         if (checkpoint.isPresent()) {
@@ -152,6 +169,12 @@ final class CaseComputer implements AutoCloseable {
     }
 
     void reconfigure(Path folder) throws Exception {
+        var current = owner.parts.getItem(CaseSocket.CPU.ordinal());
+        if (processor != null && processor != current) {
+            machine.stop();
+            return;
+        }
+        processor = current;
         var parts = new EnumMap<ComputerCase.Slot, ComputerCase.Part>(ComputerCase.Slot.class);
         Cpu cpu = Cpu.NONE;
         var memory = new ArrayList<Ram>();
@@ -164,7 +187,14 @@ final class CaseComputer implements AutoCloseable {
             if (!socket.accepts(stack, owner.tier(), owner instanceof ServerBlade)) throw new IllegalArgumentException("Incompatible hardware");
             var item = (HardwareItem) stack.getItem();
             switch (socket) {
-                case CPU -> cpu = Cpu.values()[item.model];
+                case CPU -> {
+                    cpu = Cpu.values()[item.tier()];
+                    if (item.type == HardwareItem.Type.APU && !installed.containsKey(socket)) {
+                        var gpu = device(folder, socket, stack, item);
+                        machine.node().connect(gpu);
+                        installed.put(socket, new Installed(stack, gpu));
+                    }
+                }
                 case RAM1, RAM2, RAM3, RAM4 -> memory.add(Ram.values()[item.model - 1]);
                 case BUS1, BUS2, BUS3 -> buses.add(item.model);
                 default -> {
@@ -181,18 +211,26 @@ final class CaseComputer implements AutoCloseable {
     }
 
     void moved() {
-        for (var part : installed.values())
+        for (var part : hardware())
             if (machine.device(part.node.address()) instanceof Modem modem) modem.relocate(owner.radioPosition());
     }
 
     void patchCards(ServerBlade blade) {
-        for (var part : installed.values())
+        for (var part : hardware())
             if (machine.device(part.node.address()) instanceof Modem modem) blade.patch(modem, part.stack);
     }
 
+    void sampleRadios() {
+        if (owner.grid.radios.isEmpty()) return;
+        for (var part : hardware()) {
+            if (machine.device(part.node.address()) instanceof AdvancedRedstone radio) radio.sample();
+        }
+    }
+
     void redstoneChanged(int side, int old, int value) {
-        for (var part : installed.values()) {
-            if (machine.device(part.node.address()) instanceof Redstone)
+        for (var part : hardware()) {
+            var device = machine.device(part.node.address());
+            if (device instanceof Redstone || device instanceof AdvancedRedstone)
                 part.node.emit("redstone_changed",side,old,value);
         }
     }
@@ -221,16 +259,26 @@ final class CaseComputer implements AutoCloseable {
         UUID id = fresh ? UUID.randomUUID() : UUID.fromString(data.getStringOr("oc_id", ""));
         var node = ownedNode(id);
         switch (item.type) {
-            case GPU -> {
+            case GPU, APU -> {
                 var card = new GraphicsCard(DisplayTier.values()[item.model - 1]);
                 node.attach(new Component<>(GraphicsCard.TYPE, card), NEIGHBORS);
             }
-            case REDSTONE -> node.attach(new Component<>(Redstone.TYPE,owner.redstone),NEIGHBORS);
+            case DEBUG -> node.attach(new Component<>(DebugCard.TYPE, owner), NEIGHBORS);
+            case DATA -> node.attach(DataCard.create(item.model), NEIGHBORS);
+            case INTERNET -> node.attach(new Component<>(InternetCard.TYPE, new InternetCard(owner.grid.internet())), NEIGHBORS);
+            case REDSTONE -> {
+                if (item.model == 2) node.attach(new Component<>(AdvancedRedstone.TYPE,
+                        new AdvancedRedstone(owner,node,stack)),NEIGHBORS);
+                else node.attach(new Component<>(Redstone.TYPE,owner.redstone),NEIGHBORS);
+            }
             case MODEM, WIRELESS, LINKED -> owner.attachModem(node, stack, item);
             case EEPROM -> {
-                if (fresh) {
+                if (fresh && !data.contains("oc_chip")) {
                     chip = new Eeprom();
-                    new Component<>(Eeprom.TYPE, chip).invoke("set", (name, args) -> false, LuaArchitecture.diskFirmware());
+                    new Component<>(Eeprom.TYPE, chip).invoke("set", (name, args) -> false,
+                            data.getBooleanOr("oc_hover",false)
+                                    ? "local d=component.proxy(component.list('drone')()) d.setLightColor(65535) d.setStatusText('Hovering') while true do computer.pullSignal() end"
+                                    : LuaArchitecture.diskFirmware());
                 } else {
                     lastChip = data.getByteArray("oc_chip").orElseThrow(IOException::new);
                     chip = Eeprom.restore(lastChip);
@@ -265,7 +313,7 @@ final class CaseComputer implements AutoCloseable {
                     throw failure;
                 }
             }
-            case INSTALLER -> node.attach(CaseMedia.installer(), NEIGHBORS);
+            case INSTALLER -> node.attach(CaseMedia.installer(stack), NEIGHBORS);
             default -> throw new IllegalArgumentException("Invalid device");
         }
         if (fresh) {
@@ -372,7 +420,7 @@ final class CaseComputer implements AutoCloseable {
     }
 
     private List<UUID> devices() {
-        return installed.values().stream().map(part -> part.node.address()).toList();
+        return hardware().stream().map(part -> part.node.address()).toList();
     }
 
     private long restore(byte[] image) throws Exception {

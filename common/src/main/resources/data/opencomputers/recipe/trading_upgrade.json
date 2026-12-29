@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gcg",
+    "eCe",
+    "dPp"
+  ],
+  "key": {
+    "g": "#c:ingots/gold",
+    "e": "minecraft:emerald",
+    "c": "#c:chests",
+    "d": "minecraft:dropper",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_2",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:trading_upgrade"
+  }
+}

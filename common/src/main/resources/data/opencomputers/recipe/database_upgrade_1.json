@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iAi",
+    "CHC",
+    "iPi"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "C": "opencomputers:microchip_1",
+    "P": "opencomputers:printed_circuit_board",
+    "A": "opencomputers:analyzer",
+    "H": "opencomputers:hard_drive_1"
+  },
+  "result": {
+    "id": "opencomputers:database_upgrade_1"
+  }
+}

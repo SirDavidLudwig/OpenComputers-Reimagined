@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ici",
+    "cpc",
+    "iPi"
+  ],
+  "key": {
+    "i": "minecraft:iron_ingot",
+    "p": "minecraft:piston",
+    "P": "opencomputers:printed_circuit_board",
+    "c": "#opencomputers:cables"
+  },
+  "result": {
+    "id": "opencomputers:net_splitter"
+  }
+}

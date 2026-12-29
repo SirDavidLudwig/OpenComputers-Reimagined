@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "clc",
+    "LAL",
+    "clc"
+  ],
+  "key": {
+    "l": "minecraft:lapis_lazuli",
+    "c": "opencomputers:chamelium",
+    "A": "opencomputers:adapter",
+    "L": "opencomputers:linked_card"
+  },
+  "result": {
+    "id": "opencomputers:mfu"
+  }
+}

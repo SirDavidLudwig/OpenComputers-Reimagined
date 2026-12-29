@@ -7,6 +7,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 public final class OCConfig {
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.IntValue COMPUTER_THREADS;
+    public static final ModConfigSpec.ConfigValue<String> INTERNET_ORIGINS;
 
     public static final ModConfigSpec.BooleanValue UNLIMITED_POWER;
     public static final ModConfigSpec.IntValue ENERGY_PER_TICK;
@@ -33,6 +34,10 @@ public final class OCConfig {
                 .gameRestart().define("unlimitedPower", true);
         ENERGY_PER_TICK = builder.comment("Energy supplied per loaded tick to each finite case (500 capacity) or robot (20000 capacity).")
                 .gameRestart().defineInRange("energyPerTick", 0, 0, 500);
+        builder.pop();
+        builder.push("internet");
+        INTERNET_ORIGINS = builder.comment("Comma-separated trusted origins, e.g. https://example.org,tcp://example.org:1234. Empty disables internet cards. All guests can use these endpoints.")
+                .gameRestart().define("allowedOrigins", "");
         builder.pop();
         var wear = DriveHealth.Settings.DEFAULT;
         builder.push("hardDrives");

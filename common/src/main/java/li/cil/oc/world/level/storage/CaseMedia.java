@@ -17,6 +17,21 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 public final class CaseMedia {
     private CaseMedia() {}
 
+    public static Component<MemoryFileSystem> installer(net.minecraft.world.item.ItemStack stack) throws Exception {
+        String name = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+        if (name.equals("openos_disk")) return installer();
+        String label = name.substring(0,name.length()-"_disk".length());
+        var files = new LinkedHashMap<String, byte[]>();
+        try (var in = CaseMedia.class.getResourceAsStream("/li/cil/oc/loot/" + label + ".zip")) {
+            if (in == null) throw new IOException("Missing software disk " + name);
+            try (var zip = new java.util.zip.ZipInputStream(in)) {
+                for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry())
+                    if (!entry.isDirectory()) files.put(entry.getName(),zip.readAllBytes());
+            }
+        }
+        return OpenOS.software(label,files);
+    }
+
     public static Component<MemoryFileSystem> installer() throws Exception {
         var files = new LinkedHashMap<String, byte[]>();
         for (String path : List.of("bin/redstone.lua", "usr/man/redstone", "boot/96_redstone.lua")) {

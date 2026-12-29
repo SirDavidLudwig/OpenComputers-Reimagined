@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "opencomputers:block/waypoint"
+    },
+    "facing=east": {
+      "model": "opencomputers:block/waypoint",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "opencomputers:block/waypoint",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "opencomputers:block/waypoint",
+      "y": 270
+    },
+    "facing=up": {
+      "model": "opencomputers:block/waypoint",
+      "x": 270
+    },
+    "facing=down": {
+      "model": "opencomputers:block/waypoint",
+      "x": 90
+    }
+  }
+}

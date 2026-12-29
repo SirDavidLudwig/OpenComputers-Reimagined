@@ -26,7 +26,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 public final class HardwareItem extends Item {
-    public enum Type { CPU, RAM, GPU, MODEM, WIRELESS, LINKED, REDSTONE, EEPROM, HDD, FLOPPY, INSTALLER, SERVER, BUS, RACK_DRIVE, TERMINAL_SERVER, REMOTE }
+    public enum Type { CPU, APU, RAM, GPU, DATA, INTERNET, DEBUG, MODEM, WIRELESS, LINKED, REDSTONE, EEPROM, HDD, FLOPPY, INSTALLER, SERVER, BUS, RACK_DRIVE, TERMINAL_SERVER, REMOTE }
 
     public final Type type;
     public final int model;
@@ -76,13 +76,13 @@ public final class HardwareItem extends Item {
     @Override public void appendHoverText(ItemStack stack, TooltipContext context, TooltipDisplay display,
                                           Consumer<Component> lines, TooltipFlag flag) {
         super.appendHoverText(stack, context, display, lines, flag);
-        if (type == Type.CPU) {
+        if (processor()) {
             lines.accept(Component.translatableWithFallback("tooltip.opencomputers.cpu.architecture", "Architecture: %s",
                     Component.literal("Lua 5.3").withStyle(ChatFormatting.WHITE)).withStyle(ChatFormatting.GRAY));
         }
-        if (type == Type.CPU || type == Type.BUS) {
+        if (processor() || type == Type.BUS) {
             lines.accept(Component.translatableWithFallback("tooltip.opencomputers.cpu.components", "Max components: %s",
-                    Cpu.values()[model].maxComponents).withStyle(ChatFormatting.GRAY));
+                    Cpu.values()[type == Type.BUS ? model : tier()].maxComponents).withStyle(ChatFormatting.GRAY));
         }
         var data = stack.get(DataComponents.CUSTOM_DATA);
         if (data == null) return;
@@ -105,5 +105,14 @@ public final class HardwareItem extends Item {
         return data.copyTag().read("oc_channel", net.minecraft.core.UUIDUtil.CODEC).orElse(new UUID(0, 0));
     }
 
-    public int tier() { return type == Type.RAM ? (model + 1) / 2 : model; }
+    public boolean processor() { return type == Type.CPU || type == Type.APU; }
+
+    public int tier() {
+        return switch (type) {
+            case APU -> Math.min(3, model + 1);
+            case RAM -> (model + 1) / 2;
+            case BUS -> Math.min(3, model);
+            default -> model;
+        };
+    }
 }

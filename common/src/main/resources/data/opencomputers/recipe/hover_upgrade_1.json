@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "fCf",
+    "ili",
+    "fPf"
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "f": "minecraft:feather",
+    "l": "minecraft:leather",
+    "C": "opencomputers:microchip_1",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:hover_upgrade_1"
+  }
+}

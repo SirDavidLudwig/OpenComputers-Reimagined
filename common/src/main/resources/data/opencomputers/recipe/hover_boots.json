@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iHi",
+    "LDL",
+    "iCi"
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "L": "minecraft:leather",
+    "C": "opencomputers:capacitor",
+    "D": "opencomputers:drone_case_1",
+    "H": "opencomputers:hover_upgrade_2"
+  },
+  "result": {
+    "id": "opencomputers:hover_boots"
+  }
+}

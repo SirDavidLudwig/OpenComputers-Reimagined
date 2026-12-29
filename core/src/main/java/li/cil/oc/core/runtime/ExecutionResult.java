@@ -7,7 +7,7 @@ public sealed interface ExecutionResult {
 
     record Shutdown(boolean reboot) implements ExecutionResult {}
 
-    /** Run once on the host thread before resuming the engine. */
+    /** Run on the host thread before resuming the engine. Unfinished calls may request another tick. */
     @FunctionalInterface
     non-sealed interface HostCall extends ExecutionResult {
         void run() throws Exception;

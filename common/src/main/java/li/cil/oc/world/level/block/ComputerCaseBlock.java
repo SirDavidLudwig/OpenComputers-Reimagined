@@ -3,14 +3,18 @@ package li.cil.oc.world.level.block;
 import dev.architectury.registry.menu.MenuRegistry;
 import li.cil.oc.client.resources.sounds.CaseSound;
 import li.cil.oc.config.OCConfig;
+import li.cil.oc.world.inventory.CaseSocket;
 import li.cil.oc.world.level.block.entity.ComputerCaseEntity;
+import li.cil.oc.world.level.block.entity.MicrocontrollerEntity;
 import li.cil.oc.world.level.block.entity.OCBlockEntityTypes;
 import li.cil.oc.world.level.block.entity.RedstoneEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -63,16 +67,26 @@ public final class ComputerCaseBlock extends HorizontalDirectionalBlock implemen
 
     @Override
     public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
-        return new ComputerCaseEntity(pos, state);
+        return ComputerCaseEntity.create(pos, state);
     }
 
     @Override
     public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
         if (type != OCBlockEntityTypes.COMPUTER_CASE.get()) return null;
-        if (!state.getValue(LIT) && (level.isClientSide() || tier == 4 ||
+        if (!state.is(OCBlocks.MICROCONTROLLER.get()) && !state.getValue(LIT) && (level.isClientSide() || tier == 4 ||
                 OCConfig.UNLIMITED_POWER.get() || OCConfig.ENERGY_PER_TICK.get() == 0)) return null;
         if (level.isClientSide()) return (world, pos, current, entity) -> CaseSound.hum(((ComputerCaseEntity) entity).feedback);
         return (world, pos, current, entity) -> ((ComputerCaseEntity) entity).scheduleTick();
+    }
+
+    @Override protected InteractionResult useItemOn(ItemStack stack, BlockState state,
+            Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
+        if (state.is(OCBlocks.MICROCONTROLLER.get()) && player.mayBuild() && !player.isSpectator()
+                && CaseSocket.EEPROM.accepts(stack,1)) {
+            if (!level.isClientSide() && level.getBlockEntity(pos) instanceof MicrocontrollerEntity pc) pc.swapChip(player,stack);
+            return InteractionResult.SUCCESS;
+        }
+        return super.useItemOn(stack,state,level,pos,player,hand,hit);
     }
 
     @Override
@@ -80,7 +94,7 @@ public final class ComputerCaseBlock extends HorizontalDirectionalBlock implemen
                                                BlockHitResult hit) {
         if (!player.mayBuild() || player.isSpectator()) return InteractionResult.PASS;
         if (!level.isClientSide() && level.getBlockEntity(pos) instanceof ComputerCaseEntity computer) {
-            if (player.isShiftKeyDown()) computer.toggle();
+            if (state.is(OCBlocks.MICROCONTROLLER.get()) || player.isShiftKeyDown()) computer.toggle();
             else if (player instanceof ServerPlayer server) MenuRegistry.openExtendedMenu(server, computer);
         }
         return InteractionResult.SUCCESS;

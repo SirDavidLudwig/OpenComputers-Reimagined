@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "g g",
+    "CeC",
+    "gPg"
+  ],
+  "key": {
+    "g": "#c:ingots/gold",
+    "e": "minecraft:emerald",
+    "C": "opencomputers:microchip_2",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:experience_upgrade"
+  }
+}

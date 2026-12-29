@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "i i",
+    "CwC",
+    "iPi"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "w": "minecraft:crafting_table",
+    "C": "opencomputers:microchip_1",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:crafting_upgrade"
+  }
+}

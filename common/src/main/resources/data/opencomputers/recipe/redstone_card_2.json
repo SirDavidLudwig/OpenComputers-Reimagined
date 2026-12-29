@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "rCe",
+    " B "
+  ],
+  "key": {
+    "e": "minecraft:ender_pearl",
+    "r": "minecraft:redstone_block",
+    "C": "opencomputers:microchip_2",
+    "B": "opencomputers:card_base"
+  },
+  "result": {
+    "id": "opencomputers:redstone_card_2"
+  }
+}

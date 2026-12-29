@@ -27,12 +27,27 @@ public final class OCBlocks {
             computerCase("computer_case_3", 3), computerCase("computer_case_creative", 4));
     public static final List<RegistrySupplier<ScreenBlock>> SCREENS = List.of(screen(1), screen(2), screen(3));
 
+    public static final RegistrySupplier<PowerBlock> CARPETED_CAPACITOR = metal("carpeted_capacitor", PowerBlock::new);
+    public static final RegistrySupplier<SurveyBlock> WAYPOINT = metal("waypoint", WaypointBlock::new);
+    public static final RegistrySupplier<SurveyBlock> NET_SPLITTER = metal("net_splitter", NetSplitterBlock::new);
+    public static final RegistrySupplier<InterfaceBlock> ADAPTER = metal("adapter", InterfaceBlock::new);
+    public static final RegistrySupplier<InterfaceBlock> TRANSPOSER = metal("transposer", InterfaceBlock::new);
+    public static final RegistrySupplier<ComputerCaseBlock> MICROCONTROLLER = metal("microcontroller", p -> new ComputerCaseBlock(p.lightLevel(s -> s.getValue(BlockStateProperties.LIT) ? 5 : 0), 1));
+    public static final RegistrySupplier<PrinterBlock> PRINTER = metal("printer", PrinterBlock::new);
+    public static final RegistrySupplier<PrintBlock> PRINT = metal("print", PrintBlock::new);
+    public static final RegistrySupplier<PowerBlock> CHARGER = metal("charger", PowerBlock::new);
     public static final RegistrySupplier<PowerBlock> CAPACITOR = metal("capacitor", PowerBlock::new);
     public static final RegistrySupplier<PowerBlock> CONVERTER = metal("power_converter", PowerBlock::new);
     public static final RegistrySupplier<PowerBlock> DISTRIBUTOR = metal("power_distributor", PowerBlock::new);
     public static final RegistrySupplier<RedstoneBlock> REDSTONE_IO = metal("redstone_io", RedstoneBlock::new);
     public static final RegistrySupplier<RelayBlock> RELAY = metal("relay", RelayBlock::new);
     public static final RegistrySupplier<DiskDriveBlock> DISK_DRIVE = metal("disk_drive", DiskDriveBlock::new);
+    public static final RegistrySupplier<SurveyBlock> MOTION_SENSOR = metal("motion_sensor", SurveyBlock::new);
+    public static final RegistrySupplier<SurveyBlock> GEOLYZER = metal("geolyzer", SurveyBlock::new);
+    public static final RegistrySupplier<SurveyBlock> HOLOGRAM_1 = metal("hologram_1", SurveyBlock.Projector::new);
+    public static final RegistrySupplier<SurveyBlock> HOLOGRAM_2 = metal("hologram_2", SurveyBlock.Projector::new);
+    public static final RegistrySupplier<WorkshopBlock> ASSEMBLER = metal("assembler", WorkshopBlock::new);
+    public static final RegistrySupplier<WorkshopBlock> DISASSEMBLER = metal("disassembler", WorkshopBlock::new);
     public static final RegistrySupplier<RobotBlock> ROBOT = metal("robot", p -> new RobotBlock(p.noOcclusion()
             .pushReaction(net.minecraft.world.level.material.PushReaction.IMMOVEABLE)));
     public static final RegistrySupplier<RackBlock> RACK = metal("rack", RackBlock::new);

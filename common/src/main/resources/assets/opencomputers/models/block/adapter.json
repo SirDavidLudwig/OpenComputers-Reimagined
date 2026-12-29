@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "opencomputers:block/adapter_top",
+    "side": "opencomputers:block/adapter_side"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "cbg",
+    "BMC",
+    "cPg"
+  ],
+  "key": {
+    "g": "minecraft:gold_ingot",
+    "b": "minecraft:stone_button",
+    "B": "opencomputers:component_bus_3",
+    "M": "opencomputers:screen_2",
+    "C": "opencomputers:microchip_3",
+    "P": "opencomputers:printed_circuit_board",
+    "c": "opencomputers:microchip_2"
+  },
+  "result": {
+    "id": "opencomputers:tablet_case_2"
+  }
+}

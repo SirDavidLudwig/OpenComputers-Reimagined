@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iei",
+    "CpC",
+    "iei"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "e": "minecraft:ender_pearl",
+    "p": "minecraft:sticky_piston",
+    "C": "opencomputers:microchip_1"
+  },
+  "result": {
+    "id": "opencomputers:angel_upgrade"
+  }
+}

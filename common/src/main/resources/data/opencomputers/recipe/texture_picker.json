@@ -1,0 +1,22 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "DRG",
+    "BAP",
+    "YMW"
+  ],
+  "key": {
+    "D": "minecraft:black_dye",
+    "R": "minecraft:red_dye",
+    "G": "minecraft:green_dye",
+    "B": "minecraft:blue_dye",
+    "P": "minecraft:purple_dye",
+    "Y": "minecraft:yellow_dye",
+    "M": "minecraft:magenta_dye",
+    "W": "minecraft:white_dye",
+    "A": "opencomputers:analyzer"
+  },
+  "result": {
+    "id": "opencomputers:texture_picker"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/orientable",
+  "textures": {
+    "front": "opencomputers:block/waypoint_front",
+    "side": "opencomputers:block/waypoint_side",
+    "top": "opencomputers:block/waypoint_top"
+  }
+}

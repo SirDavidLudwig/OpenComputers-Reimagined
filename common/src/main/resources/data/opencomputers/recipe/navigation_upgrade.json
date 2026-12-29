@@ -1,0 +1,18 @@
+{
+  "type": "opencomputers:navigation",
+  "pattern": [
+    "gcg",
+    "CmC",
+    "gpg"
+  ],
+  "key": {
+    "g": "#c:ingots/gold",
+    "c": "minecraft:compass",
+    "m": "minecraft:filled_map",
+    "p": "minecraft:potion",
+    "C": "opencomputers:microchip_2"
+  },
+  "result": {
+    "id": "opencomputers:navigation_upgrade"
+  }
+}

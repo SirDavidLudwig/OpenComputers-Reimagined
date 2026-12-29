@@ -12,12 +12,18 @@ public final class DiskDriveMenu extends AbstractContainerMenu {
     private final DiskDriveEntity drive;
 
     public DiskDriveMenu(int id, Inventory inventory, DiskDriveEntity drive) {
+        this(id,inventory,drive,drive == null ? new SimpleContainer(1) : drive.inventory());
+    }
+
+    public DiskDriveMenu(int id, Inventory inventory, DiskDriveEntity drive, SimpleContainer disk) {
         super(OCMenuTypes.DISK_DRIVE.get(), id);
         this.drive = drive;
-        addSlot(new Slot(drive == null ? new SimpleContainer(1) : drive.inventory(), 0, 80, 35, Slot.Section.CONTAINER) {
-            @Override public boolean mayPlace(ItemStack stack) { return DiskDriveEntity.accepts(stack); }
+        addSlot(new Slot(disk, 0, 80, 35, Slot.Section.CONTAINER) {
+            @Override public boolean mayPlace(ItemStack stack) {
+                return DiskDriveEntity.accepts(stack) && disk.canPlaceItem(0,stack);
+            }
             @Override public boolean mayPickup(Player player) {
-                return drive == null || (stillValid(player) && drive.saveDisk());
+                return stillValid(player) && (drive == null || drive.saveDisk());
             }
             @Override public int getMaxStackSize() { return 1; }
         });
@@ -25,7 +31,8 @@ public final class DiskDriveMenu extends AbstractContainerMenu {
     }
 
     @Override public boolean stillValid(Player player) {
-        return drive == null || (player.mayBuild() && !player.isSpectator() && drive.accessible(player));
+        return drive == null ? getSlot(0).container.stillValid(player)
+                : player.mayBuild() && !player.isSpectator() && drive.accessible(player);
     }
 
     @Override public ItemStack quickMoveStack(Player player, int index) {

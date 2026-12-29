@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "whw",
+    "dcp",
+    "wCw"
+  ],
+  "key": {
+    "w": "#minecraft:planks",
+    "c": "#c:chests",
+    "h": "minecraft:hopper",
+    "d": "minecraft:dropper",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_1"
+  },
+  "result": {
+    "id": "opencomputers:inventory_upgrade"
+  }
+}

@@ -16,6 +16,9 @@ public final class RobotCargoImpl {
     }
 
     public static ServerPlayer createPlayer(ServerLevel level, GameProfile profile) {
-        return new FakePlayer(level, profile);
+        return new FakePlayer(level, profile) {
+            // Simulated players do not receive vanilla player ticks.
+            @Override public float getAttackStrengthScale(float partialTick) { return 1; }
+        };
     }
 }

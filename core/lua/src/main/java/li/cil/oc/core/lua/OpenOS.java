@@ -65,10 +65,17 @@ public final class OpenOS {
     }
 
     public static Component<MemoryFileSystem> installer(Map<String, byte[]> extraFiles) throws Exception {
-        var disk = disk(FloppyDisk.CAPACITY);
+        return software("OpenOS Installer",disk(FloppyDisk.CAPACITY),extraFiles);
+    }
+
+    public static Component<MemoryFileSystem> software(String label, Map<String, byte[]> files) throws Exception {
+        return software(label,new MemoryFileSystem(FloppyDisk.CAPACITY),files);
+    }
+
+    private static Component<MemoryFileSystem> software(String label, MemoryFileSystem disk, Map<String, byte[]> extraFiles) throws Exception {
         var fs = new Component<>(MemoryFileSystem.TYPE, disk);
         CallContext installer = (name, args) -> false;
-        fs.invoke("setLabel", installer, "OpenOS Installer");
+        fs.invoke("setLabel", installer, label);
         for (var file : extraFiles.entrySet()) write(fs, installer, file.getKey(), file.getValue());
         return FloppyDisk.readOnly(disk);
     }

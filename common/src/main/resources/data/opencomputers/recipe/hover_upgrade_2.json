@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "eCe",
+    "gig",
+    "ePe"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "g": "#c:nuggets/gold",
+    "e": "minecraft:end_stone",
+    "C": "opencomputers:microchip_2",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:hover_upgrade_2"
+  }
+}

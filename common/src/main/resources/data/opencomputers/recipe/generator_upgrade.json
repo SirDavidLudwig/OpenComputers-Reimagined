@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "i i",
+    "CpC",
+    "iPi"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_1",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:generator_upgrade"
+  }
+}

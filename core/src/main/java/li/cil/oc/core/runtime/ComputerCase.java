@@ -84,7 +84,7 @@ public record ComputerCase(int tier, Cpu cpu, List<Ram> memory, Map<Slot, Part> 
         int limit = server && tier < 3 ? tier + 1 : tier;
         if (memory.size() > (server ? Math.min(tier + 1, 4) : 2)) throw new IllegalArgumentException("Too much RAM");
         if (buses.size() > (server ? Math.min(tier, 3) : 0)
-                || buses.stream().anyMatch(t -> t < 1 || t > Math.min(limit, 3)))
+                || buses.stream().anyMatch(t -> t < 1 || t > 4 || Math.min(t, 3) > limit))
             throw new IllegalArgumentException("Invalid component buses");
         if (cpu.ordinal() > limit) throw new IllegalArgumentException("CPU exceeds case tier");
         if (memory.stream().anyMatch(r -> r.ordinal() / 2 >= limit))

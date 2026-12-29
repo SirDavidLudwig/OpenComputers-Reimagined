@@ -26,6 +26,7 @@ public record Analyzer(UUID address, Component message) {
         var clipboard = new AnalyzerAddress.Clipboard();
         clipboard.register();
         InteractionEvent.RIGHT_CLICK_BLOCK.register((player, hand, pos, face) -> {
+            if (li.cil.oc.world.item.UtilityItem.inspect(player,hand,pos,face)) return EventResult.interruptTrue();
             if (!player.getItemInHand(hand).is(OCItems.ANALYZER.get()) || player.isSpectator()) return EventResult.pass();
             var level = player.level();
             if (!level.isLoaded(pos) || !(level.getBlockState(pos).getBlock() instanceof CableBlock
@@ -42,6 +43,29 @@ public record Analyzer(UUID address, Component message) {
         });
     }
 
+    public static void debug(ServerPlayer player,BlockPos pos,Direction face) {
+        var grid=LevelComputers.grid(player.level());
+        var old=grid.debuggers.remove(player);
+        if (old!=null) old.remove();
+        var block=grid.blocks.get(pos);
+        var port=block==null ? grid.cables.port(pos) : block.active && block.port!=null ? block.port(face) : null;
+        if (port==null) {
+            player.sendSystemMessage(Component.literal("Debugger disconnected"));
+            return;
+        }
+        var report=inspect(player.level(),pos,face);
+        if (report!=null) player.sendSystemMessage(report.message);
+        if (!player.isCreative()) return;
+        var probe=grid.network.addComputer(UUID.randomUUID(),(event,args)->{
+            li.cil.oc.OpenComputers.LOGGER.info("[Network debugger {}] {}",pos,event);
+            return true;
+        });
+        grid.debuggers.put(player,probe);
+        probe.connect(port);
+        player.sendSystemMessage(Component.literal("Debugger → "+port.address()+" • "+probe.components().size()+" components"));
+        probe.components().forEach((id,name)->li.cil.oc.OpenComputers.LOGGER.info("[Network debugger {}] {} {}",pos,name,id));
+    }
+
     static Analyzer inspect(Level level, BlockPos pos, Direction face) {
         var grid = LevelComputers.grid(level);
         var block = grid.blocks.get(pos);
@@ -52,8 +76,8 @@ public record Analyzer(UUID address, Component message) {
         if (block instanceof ComputerCaseEntity pc) {
             id = pc.address();
             var cpu = pc.parts.getItem(CaseSocket.CPU.ordinal());
-            int limit = cpu.getItem() instanceof HardwareItem chip && chip.type == HardwareItem.Type.CPU
-                    ? Cpu.values()[chip.model].maxComponents : 0;
+            int limit = cpu.getItem() instanceof HardwareItem chip && chip.processor()
+                    ? Cpu.values()[chip.tier()].maxComponents : 0;
             var session = pc.session();
             line(message, pc.powered() ? "running" : "stopped");
             line(message, "components", session == null ? 0 : session.machine.componentCount(), limit);

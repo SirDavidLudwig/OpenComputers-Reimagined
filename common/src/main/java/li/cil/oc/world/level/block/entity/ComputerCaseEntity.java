@@ -57,7 +57,7 @@ import static net.minecraft.core.component.DataComponents.CUSTOM_DATA;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
 
 public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, ExtendedMenuDataProvider<Integer> {
-    private static final int CAPACITY = 500;
+    int capacity() { return 500; }
     private static final int MAX_IMAGE = 24 * 1024 * 1024;
     private UUID checkpoint;
     UUID address = UUID.randomUUID();
@@ -89,6 +89,11 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
         }
     };
 
+    public static ComputerCaseEntity create(BlockPos pos, BlockState state) {
+        return state.is(li.cil.oc.world.level.block.OCBlocks.MICROCONTROLLER.get())
+                ? new MicrocontrollerEntity(pos,state) : new ComputerCaseEntity(pos,state);
+    }
+
     public ComputerCaseEntity(BlockPos pos, BlockState state) {
         super(OCBlockEntityTypes.COMPUTER_CASE.get(), pos, state);
     }
@@ -103,8 +108,11 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
     public SimpleContainer inventory() { return parts; }
 
     @Override ComponentNetwork.Node createPort() {
-        var node = grid.network.addNode(li.cil.oc.core.network.Visibility.NONE);
-        node.addBuffer().configure(CAPACITY, reserve, unlimited());
+        return poweredPort(grid.network.addNode(li.cil.oc.core.network.Visibility.NONE));
+    }
+
+    ComponentNetwork.Node poweredPort(ComponentNetwork.Node node) {
+        node.addBuffer().configure(capacity(), reserve, unlimited());
         return node;
     }
 
@@ -198,10 +206,15 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
     void updateStandby() {
         clearStandby();
         if (port == null || powered() || isRemoved()) return;
+        var cards = new java.util.ArrayList<ItemStack>();
         for (var socket : CaseSocket.values()) {
+            if (socket.kind!=li.cil.oc.core.runtime.ComputerCase.Kind.CARD) continue;
             var stack = parts.getItem(socket.ordinal());
-            if (!(stack.getItem() instanceof HardwareItem item) || !socket.accepts(stack, tier(), this instanceof ServerBlade)
-                    || item.type != HardwareItem.Type.MODEM && item.type != HardwareItem.Type.WIRELESS
+            if (socket.accepts(stack,tier(),this instanceof ServerBlade)) cards.add(stack);
+        }
+        if (this instanceof RobotComputer robot) cards.addAll(robot.bays.getItems());
+        for (var stack : cards) {
+            if (!(stack.getItem() instanceof HardwareItem item) || item.type != HardwareItem.Type.MODEM && item.type != HardwareItem.Type.WIRELESS
                     && item.type != HardwareItem.Type.LINKED) continue;
             var data = stack.getOrDefault(CUSTOM_DATA, CustomData.EMPTY).copyTag();
             if (!data.contains("oc_wake")) continue;
@@ -317,6 +330,7 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
                 supply(session.machine);
                 uptime = session.boot(folder());
             }
+            session.sampleRadios();
             saveDue |= uptime % 100 == 0;
             if (!session.machine.executing()) {
                 awaitExecution();
@@ -422,7 +436,7 @@ public class ComputerCaseEntity extends RedstoneEntity implements RuntimeHost, E
         if (level != null && level.isClientSide()) return;
         shutdown();
         reserve = input.getDoubleOr("energy", 0);
-        if (!Double.isFinite(reserve) || reserve < 0 || reserve > CAPACITY) reserve = 0;
+        if (!Double.isFinite(reserve) || reserve < 0 || reserve > capacity()) reserve = 0;
         address = input.read("address", UUIDUtil.CODEC).orElseGet(UUID::randomUUID);
         checkpoint = input.read("checkpoint", UUIDUtil.CODEC).orElse(null);
         if (!(this instanceof ServerBlade)) {

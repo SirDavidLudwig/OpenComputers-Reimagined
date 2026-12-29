@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gAg",
+    "dCp",
+    "gPg"
+  ],
+  "key": {
+    "g": "#c:ingots/gold",
+    "d": "minecraft:dropper",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_2",
+    "P": "opencomputers:printed_circuit_board",
+    "A": "opencomputers:analyzer"
+  },
+  "result": {
+    "id": "opencomputers:inventory_controller_upgrade"
+  }
+}

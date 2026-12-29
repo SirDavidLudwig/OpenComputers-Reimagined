@@ -81,11 +81,11 @@ public enum CaseSocket {
         if (!(stack.getItem() instanceof HardwareItem item) || item.tier() > limit(tier, blade) || stack.getCount() != 1)
             return false;
         return switch (item.type) {
-            case CPU -> this == CPU;
+            case CPU, APU -> this == CPU;
             case RAM -> this == RAM1 || this == RAM2 || this == RAM3 || this == RAM4;
             case BUS -> this == BUS1 || this == BUS2 || this == BUS3;
             case SERVER, RACK_DRIVE, TERMINAL_SERVER, REMOTE -> false;
-            case GPU, MODEM, WIRELESS, LINKED, REDSTONE -> kind == Kind.CARD;
+            case GPU, DATA, INTERNET, DEBUG, MODEM, WIRELESS, LINKED, REDSTONE -> kind == Kind.CARD;
             case HDD -> kind == Kind.DRIVE;
             case EEPROM -> this == EEPROM;
             case FLOPPY, INSTALLER -> this == FLOPPY;

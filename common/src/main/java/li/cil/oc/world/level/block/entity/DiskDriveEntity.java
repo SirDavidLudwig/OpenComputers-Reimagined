@@ -74,6 +74,15 @@ public class DiskDriveEntity extends WiredEntity implements ExtendedMenuDataProv
 
     public SimpleContainer inventory() { return slot; }
 
+    @Override protected void applyImplicitComponents(net.minecraft.core.component.DataComponentGetter components) {
+        super.applyImplicitComponents(components);
+        if (this instanceof RackDrive || !slot.isEmpty()) return;
+        var contents=components.get(net.minecraft.core.component.DataComponents.CONTAINER);
+        if (contents==null || contents.size()!=1) return;
+        var disk=contents.copyOne();
+        if (accepts(disk) && disk.getCount()==1) slot.setItem(0,disk);
+    }
+
     public void markActivity() { activityUntil = level.getGameTime() + 8; }
     public boolean isActive() { return level.getGameTime() < activityUntil; }
 
@@ -104,7 +113,7 @@ public class DiskDriveEntity extends WiredEntity implements ExtendedMenuDataProv
             if (grid.network.contains(id)) throw new IOException("Disk in use");
             Component<MemoryFileSystem> filesystem;
             if (((HardwareItem) inserted.getItem()).type == HardwareItem.Type.INSTALLER) {
-                filesystem = CaseMedia.installer();
+                filesystem = CaseMedia.installer(inserted);
             } else {
                 media = new DiskFile(CaseMedia.folder(level), id, FloppyDisk.CAPACITY, fresh);
                 floppy = new FloppyDisk(BlockDevice.wrap(media.bytes));
@@ -209,7 +218,7 @@ public class DiskDriveEntity extends WiredEntity implements ExtendedMenuDataProv
         var tag = new CompoundTag();
         if (accepts(slot.getItem(0))) {
             var item = (HardwareItem) slot.getItem(0).getItem();
-            tag.putString("disk", item.type == HardwareItem.Type.INSTALLER ? "openos_disk" : "floppy_disk");
+            tag.putString("disk", BuiltInRegistries.ITEM.getKey(item).getPath());
         }
         return tag;
     }

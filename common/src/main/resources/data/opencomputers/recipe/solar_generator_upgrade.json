@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ggg",
+    "ClC",
+    "iPi"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "g": "minecraft:glass",
+    "l": "minecraft:lapis_block",
+    "C": "opencomputers:microchip_3",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:solar_generator_upgrade"
+  }
+}

@@ -1,10 +1,15 @@
 package li.cil.oc.world.level.block.entity;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.PoseStack;
+import li.cil.oc.client.renderer.blockentity.HologramRenderer;
 import li.cil.oc.client.gui.screens.inventory.CaseScreen;
 import li.cil.oc.client.gui.screens.inventory.DiskDriveScreen;
 import li.cil.oc.client.gui.screens.inventory.RelayScreen;
 import li.cil.oc.client.gui.screens.inventory.TerminalScreen;
+import li.cil.oc.client.gui.screens.inventory.WorkshopScreen;
+import li.cil.oc.world.inventory.RobotMenu;
+import li.cil.oc.world.inventory.WorkshopMenu;
 import li.cil.oc.client.renderer.blockentity.ScreenRenderer;
 import li.cil.oc.network.protocol.common.custom.CaseFrame;
 import li.cil.oc.world.inventory.CaseMenu;
@@ -19,7 +24,10 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -27,6 +35,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
@@ -68,6 +77,37 @@ public class CaseClientTest implements FabricClientGameTest {
             var connection = world.getConnection();
             connection.waitForChunksDownload();
             context.runOnClient(mc -> {
+                var book = BuiltInRegistries.ITEM.getValue(Identifier.parse("opencomputers:manual")).getDefaultInstance();
+                mc.player.setItemInHand(InteractionHand.MAIN_HAND,book);
+                book.getItem().use(mc.level,mc.player,InteractionHand.MAIN_HAND);
+                var screen = mc.gui.screen();
+                if (screen == null || !screen.getClass().getSimpleName().equals("ManualScreen")
+                        || screen.children().stream().filter(Button.class::isInstance).count()<4)
+                    throw new AssertionError("Manual navigation missing");
+                var search=screen.children().stream().filter(net.minecraft.client.gui.components.EditBox.class::isInstance)
+                        .map(net.minecraft.client.gui.components.EditBox.class::cast).findFirst().orElseThrow();
+                search.setValue("geolyzer");
+                var link=screen.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                        .filter(b->b.getMessage().getString().startsWith("Geolyzers")).findFirst().orElseThrow();
+                link.onPress(null);
+                if (screen.children().stream().noneMatch(c->c instanceof Button b && b.getMessage().getString().equals("Contents")))
+                    throw new AssertionError("Chapter did not open");
+                screen.onClose();
+                mc.player.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+                var drone = new DroneEntity(li.cil.oc.world.entity.OCEntityTypes.DRONE.get(),mc.level);
+                // Local debug inspection serializes the client entity without a server computer.
+                var registries = mc.level.registryAccess();
+                var reporter = net.minecraft.util.ProblemReporter.DISCARDING;
+                var output = net.minecraft.world.level.storage.TagValueOutput.createWithContext(reporter,registries);
+                drone.saveWithoutId(output);
+                var data = output.buildResult();
+                if (data.contains("computer")) throw new AssertionError("Client serialized private hardware");
+                drone.load(net.minecraft.world.level.storage.TagValueInput.create(reporter,registries,data));
+                var renderer = mc.getEntityRenderDispatcher().getRenderer(drone);
+                if (renderer == null || mc.getResourceManager().getResource(Identifier.parse("opencomputers:textures/model/drone.png")).isEmpty())
+                    throw new AssertionError("Missing drone renderer or texture");
+                if (drone.getInterpolation()==net.minecraft.world.entity.InterpolationHandler.NO_OP)
+                    throw new AssertionError("Drone flight cannot interpolate");
                 int[] palette = {0xffababab, 0xffffff66, 0xff66ffff, 0xffc354cd};
                 for (var block : OCBlocks.CASES) {
                     var state = block.get().defaultBlockState();
@@ -96,6 +136,8 @@ public class CaseClientTest implements FabricClientGameTest {
                 });
                 if (colors.size() != 16) throw new AssertionError("Missing cable colors");
             });
+            checkHologram(context, world);
+            checkPrint(context, world);
             checkRack(context, world);
             var sounds = new java.util.concurrent.ConcurrentHashMap<String, net.minecraft.client.resources.sounds.SoundInstance>();
             net.minecraft.client.sounds.SoundEventListener listener = (sound, event, range, relative) -> {
@@ -151,7 +193,7 @@ public class CaseClientTest implements FabricClientGameTest {
             context.waitFor(mc -> mc.level.getBlockEntity(external) instanceof RackEntity rack
                     && rack.openness(0,1) == 1 && rack.openness(1,1) == 0);
             context.takeScreenshot("server");
-            clickPower(context, "gui.opencomputers.start");
+            clickButton(context, "gui.opencomputers.start");
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu board && !board.error().isEmpty());
             context.waitTicks(5);
             if (!sounds.containsKey("tone_640")) throw new AssertionError("Missing server failure sound");
@@ -191,6 +233,120 @@ public class CaseClientTest implements FabricClientGameTest {
                     .setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY));
             context.waitFor(mc -> mc.gui.screen() == null);
             world.getServer().runOnServer(server -> connection.getServerLevel().removeBlock(external, false));
+            world.getServer().runOnServer(server -> {
+                var player = connection.getServerPlayer();
+                var tablet = WorkshopEntity.samplePortable(false);
+                player.setItemInHand(InteractionHand.MAIN_HAND,tablet);
+                tablet.use(connection.getServerLevel(),player,InteractionHand.MAIN_HAND);
+            });
+            context.waitFor(mc -> mc.gui.screen() instanceof TerminalScreen
+                    && mc.player.containerMenu instanceof TerminalMenu menu && menu.remote);
+            awaitText(context, "/home #");
+            context.getInput().typeChars("echo tablet");
+            context.getInput().pressKey(InputConstants.KEY_RETURN);
+            awaitText(context, "tablet\n/home #");
+            world.getServer().runOnServer(server -> connection.getServerPlayer()
+                    .setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY));
+            context.waitFor(mc -> mc.gui.screen() == null);
+            var originalMode = world.getServer().computeOnServer(server -> connection.getServerPlayer().gameMode());
+            for (var block : java.util.List.of(OCBlocks.ASSEMBLER.get(), OCBlocks.DISASSEMBLER.get())) {
+                world.getServer().runOnServer(server -> {
+                    var level = connection.getServerLevel();
+                    var player = connection.getServerPlayer();
+                    player.setGameMode(GameType.SURVIVAL);
+                    level.setBlockAndUpdate(external, block.defaultBlockState());
+                    block.defaultBlockState().useWithoutItem(level, player,
+                            new BlockHitResult(player.position(), Direction.NORTH, external, false));
+                });
+                context.waitFor(mc -> mc.gui.screen() instanceof WorkshopScreen);
+                context.waitTicks(2);
+                context.runOnClient(mc -> {
+                    if (mc.gui.screen().children().stream().anyMatch(c -> c instanceof Button b && b.active))
+                        throw new AssertionError("Start enabled for an empty machine");
+                });
+                world.getServer().runOnServer(server -> {
+                    var menu = (WorkshopMenu)connection.getServerPlayer().containerMenu;
+                    if (menu.reverse) {
+                        if (menu.slots.size() != 37) throw new AssertionError("Expected a single recycling slot");
+                        menu.getSlot(0).set(part("robot"));
+                    } else {
+                        menu.getSlot(10).set(part("computer_case_3"));
+                        menu.getSlot(11).set(part("screen_1"));
+                        menu.getSlot(12).set(part("keyboard"));
+                        menu.getSlot(0).set(part("cpu_3"));
+                        menu.getSlot(1).set(part("ram_6"));
+                        menu.getSlot(2).set(part("ram_6"));
+                        menu.getSlot(3).set(part("graphics_card_1"));
+                        menu.getSlot(6).set(part("hard_drive_3"));
+                        menu.getSlot(8).set(part("eeprom"));
+                    }
+                });
+                if (block == OCBlocks.ASSEMBLER.get()) {
+                    context.waitFor(mc -> mc.gui.screen().children().stream().anyMatch(c -> c instanceof Button b && b.active));
+                    clickButton(context, "gui.opencomputers.workshop.start");
+                } else context.runOnClient(mc -> {
+                    if (mc.gui.screen().children().stream().anyMatch(Button.class::isInstance))
+                        throw new AssertionError("Disassembler should run automatically");
+                });
+                context.waitFor(mc -> mc.player.containerMenu instanceof WorkshopMenu m && m.progress() > 0);
+                context.waitTicks(3);
+                context.takeScreenshot(block == OCBlocks.ASSEMBLER.get() ? "assembler" : "disassembler");
+                if (block == OCBlocks.ASSEMBLER.get()) {
+                    clickButton(context, "gui.opencomputers.workshop.cancel");
+                    context.waitFor(mc -> mc.player.containerMenu instanceof WorkshopMenu m && m.progress() == 0);
+                    world.getServer().runOnServer(server -> {
+                        var player = connection.getServerPlayer();
+                        player.setGameMode(GameType.CREATIVE);
+                        for (int i = 14; i < 20; i++)
+                            player.containerMenu.getSlot(i).set(part(i < 17 ? "inventory_upgrade" : "battery_upgrade_3"));
+                        player.containerMenu.getSlot(9).set(part("openos_disk"));
+                    });
+                    context.waitFor(mc -> mc.player.isCreative() && mc.player.containerMenu.getSlot(19).hasItem());
+                    context.waitTicks(2);
+                    context.takeScreenshot("creative-assembler");
+                    clickButton(context, "gui.opencomputers.workshop.start");
+                    context.waitFor(mc -> mc.player.containerMenu instanceof WorkshopMenu m && m.progress() == 0
+                            && m.getSlot(13).getItem().is(OCBlocks.ROBOT.get().asItem()) && !m.getSlot(0).hasItem());
+                }
+                context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                context.waitFor(mc -> mc.gui.screen() == null);
+                world.getServer().waitFor(server -> connection.getServerPlayer().containerMenu
+                        == connection.getServerPlayer().inventoryMenu);
+                if (block == OCBlocks.ASSEMBLER.get()) {
+                    world.getServer().runOnServer(server -> {
+                        var level = connection.getServerLevel();
+                        var machine = (WorkshopEntity)level.getBlockEntity(external);
+                        var packed = machine.slots.removeItem(13, 1);
+                        level.setBlockAndUpdate(external, OCBlocks.ROBOT.get().defaultBlockState());
+                        var robot = (RobotEntity)level.getBlockEntity(external);
+                        robot.applyComponentsFromItemStack(packed);
+                        robot.cargo().setItem(63, new ItemStack(Items.DIAMOND));
+                        robot.getBlockState().useWithoutItem(level, connection.getServerPlayer(),
+                                new BlockHitResult(Vec3.atCenterOf(external), Direction.NORTH, external, false));
+                    });
+                    context.waitFor(mc -> mc.player.containerMenu instanceof RobotMenu m && m.cargoSize == 64
+                            && m.energy() == 80000 && m.capacity() == 80000 && m.getSlot(63).hasItem());
+                    context.runOnClient(mc -> {
+                        var gui = mc.gui.screen();
+                        for (int i = 0; i < 12; i++) gui.mouseScrolled(gui.width/2.0 + 60, gui.height/2.0 + 50, 0, -1);
+                        var last = mc.player.containerMenu.getSlot(63);
+                        if (!last.isActive() || !last.getItem().is(Items.DIAMOND))
+                            throw new AssertionError("Expanded inventory did not scroll to final slot");
+                    });
+                    context.waitTicks(3);
+                    context.takeScreenshot("expanded-robot");
+                    context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+                    context.waitFor(mc -> mc.gui.screen() == null);
+                    world.getServer().waitFor(server -> connection.getServerPlayer().containerMenu
+                            == connection.getServerPlayer().inventoryMenu);
+                }
+                world.getServer().runOnServer(server -> {
+                    var level = connection.getServerLevel();
+                    if (level.getBlockEntity(external) instanceof WorkshopEntity machine) machine.slots.clearContent();
+                    level.removeBlock(external, false);
+                });
+            }
+            world.getServer().runOnServer(server -> connection.getServerPlayer().setGameMode(originalMode));
             sounds.clear();
             world.getServer().runOnServer(server -> {
                 var level = connection.getServerLevel();
@@ -286,7 +442,7 @@ public class CaseClientTest implements FabricClientGameTest {
                     throw new AssertionError("CPU architecture missing from client tooltip");
             });
             context.takeScreenshot("case");
-            clickPower(context, "gui.opencomputers.start");
+            clickButton(context, "gui.opencomputers.start");
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && menu.powered());
             context.waitTicks(3);
             context.runOnClient(mc -> {
@@ -426,7 +582,7 @@ public class CaseClientTest implements FabricClientGameTest {
             context.waitFor(mc -> mc.gui.screen() instanceof CaseScreen && mc.player.containerMenu instanceof CaseMenu menu
                     && menu.powered());
             context.waitTicks(2);
-            clickPower(context, "gui.opencomputers.stop");
+            clickButton(context, "gui.opencomputers.stop");
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && !menu.powered());
             context.waitFor(mc -> !mc.getSoundManager().isActive(sounds.get("computer_running")));
             world.getServer().runOnServer(server -> {
@@ -448,7 +604,7 @@ public class CaseClientTest implements FabricClientGameTest {
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && !menu.powered()
                     && menu.getSlot(0).hasItem() && menu.getSlot(9).hasItem());
             context.waitTicks(2);
-            clickPower(context, "gui.opencomputers.start");
+            clickButton(context, "gui.opencomputers.start");
             context.waitFor(mc -> mc.player.containerMenu instanceof CaseMenu menu && menu.powered());
             context.getInput().pressKey(InputConstants.KEY_ESCAPE);
             use(context, world, 1);
@@ -540,6 +696,118 @@ public class CaseClientTest implements FabricClientGameTest {
         checkDisplay(screenshot(context, "world-display-" + pitch.getName()));
     }
 
+    private static void checkProjection(SurveyEntity projector) {
+        var renderer = new HologramRenderer();
+        var state = renderer.createRenderState();
+        var pose = new PoseStack();
+        var probe = new SubmitNodeStorage() {
+            int additive, stable, flicker;
+
+            @Override public void submitCustomGeometry(PoseStack stack, RenderType type, CustomGeometryRenderer geometry) {
+                if (type == RenderTypes.lightning()) additive++;
+                var matrix = stack.last().pose();
+                var bottom = matrix.transformPosition(16,0,16,new org.joml.Vector3f());
+                var top = matrix.transformPosition(32,16,32,new org.joml.Vector3f());
+                if (bottom.x < 0 || bottom.y < 0.5f || bottom.z < 0 || top.x > 1 || top.y > 1.5f || top.z > 1)
+                    throw new AssertionError("Scan left the projector footprint");
+                float delta = Math.max(bottom.distance(0,0.5f,0),top.distance(1,1.5f,1));
+                if (delta < 0.00001f) stable++;
+                else if (delta < 0.1f) flicker++;
+            }
+        };
+        for (int i = 0; i < 4096; i++) {
+            renderer.extractRenderState(projector,state,0,Vec3.ZERO,null);
+            renderer.submit(state,pose,probe,null);
+        }
+        if (probe.additive != 4096 || probe.stable + probe.flicker != 4096 || probe.flicker < 1 || probe.flicker > 410)
+            throw new AssertionError("Expected additive one-block scan with occasional flicker, got "
+                    + probe.additive + " additive, " + probe.stable + " stable, " + probe.flicker + " flickering");
+    }
+
+    private static void plotTerrain(SurveyEntity display, boolean compact) {
+        var probe = display.grid.network.addComputer(java.util.UUID.randomUUID(), (n,a) -> true);
+        try {
+            probe.connect(display.port);
+            var id = display.port.address();
+            probe.invoke(id,"clear");
+            probe.invoke(id,"setPaletteColor",1,0x00edff);
+            probe.invoke(id,"setPaletteColor",2,0x39ff91);
+            probe.invoke(id,"setPaletteColor",3,0xffbc37);
+            if (compact) {
+                for (int x = 17; x <= 32; x++) for (int z = 17; z <= 32; z++) {
+                    int height = Math.max(1, (int)(15 - 1.5*Math.hypot(x-24,z-24) + Math.sin(x) + Math.cos(z)));
+                    probe.invoke(id,"fill",x,z,height,height > 10 ? 3 : height > 6 ? 2 : 1);
+                }
+            } else {
+                for (int x = 1; x <= 48; x++) for (int z = 1; z <= 48; z++) {
+                    int height = (int)(23 - Math.hypot(x-25,z-22) + 3*Math.sin(x*0.35) + 2*Math.cos(z*0.4));
+                    if (height > 0) probe.invoke(id,"fill",x,z,height,height > 16 ? 3 : height > 9 ? 2 : 1);
+                }
+            }
+        } catch (Exception e) { throw new AssertionError(e); }
+        finally { probe.remove(); }
+    }
+
+    private static void checkPrint(ClientGameTestContext context, TestSingleplayerContext world) {
+        var pos = context.computeOnClient(mc -> mc.player.blockPosition().south(3).above());
+        world.getServer().runOnServer(server -> {
+            var level = world.getConnection().getServerLevel();
+            var model = new PrintModel();
+            model.add(new li.cil.oc.core.component.Arguments(0,0,0,16,8,16,"minecraft:white_concrete",false,0xff00ff));
+            model.light = 8;
+            level.setBlockAndUpdate(pos,OCBlocks.PRINT.get().defaultBlockState());
+            level.getBlockEntity(pos).applyComponentsFromItemStack(model.item());
+        });
+        context.getInput().lookAt(pos);
+        context.waitFor(mc -> mc.level.getBlockEntity(pos) instanceof PrintEntity p && p.boxes().size()==1);
+        context.waitTicks(5);
+        var image = screenshot(context,"print");
+        int purple = 0;
+        for (int y=image.getHeight()/3; y<image.getHeight()*2/3; y++)
+            for (int x=image.getWidth()/3; x<image.getWidth()*2/3; x++) {
+                int rgb = image.getRGB(x,y);
+                int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+                if (r > g+50 && b > g+50) purple++;
+            }
+        if (purple < 150) throw new AssertionError("Missing tinted print " + purple);
+        world.getServer().runOnServer(server -> world.getConnection().getServerLevel().removeBlock(pos,false));
+    }
+
+    private static void checkHologram(ClientGameTestContext context, TestSingleplayerContext world) {
+        var pos = context.computeOnClient(mc -> mc.player.blockPosition().south(4).east(2));
+        world.getServer().runOnServer(server -> {
+            var level = world.getConnection().getServerLevel();
+            level.setBlockAndUpdate(pos,OCBlocks.HOLOGRAM_2.get().defaultBlockState());
+            level.setBlockAndUpdate(pos.below(),OCBlocks.GEOLYZER.get().defaultBlockState());
+            plotTerrain((SurveyEntity)level.getBlockEntity(pos),false);
+        });
+        context.getInput().lookAt(pos);
+        context.waitFor(mc -> mc.level.getBlockEntity(pos) instanceof SurveyEntity s && s.projection() != null);
+        context.waitTicks(5);
+        var image = screenshot(context,"hologram");
+        context.runOnClient(mc -> checkProjection((SurveyEntity)mc.level.getBlockEntity(pos)));
+        int cyan = 0, gold = 0;
+        for (int y = image.getHeight()/4; y < image.getHeight()*2/3; y++)
+            for (int x = image.getWidth()/3; x < image.getWidth()*2/3; x++) {
+                int rgb = image.getRGB(x,y);
+                int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+                if (b > r + 90 && g > r + 90) cyan++;
+                if (r > b + 90 && g > b + 45) gold++;
+            }
+        if (cyan < 250 || gold < 100) throw new AssertionError("Missing holographic terrain " + cyan + "/" + gold);
+        world.getServer().runOnServer(server ->
+                plotTerrain((SurveyEntity)world.getConnection().getServerLevel().getBlockEntity(pos),true));
+        context.waitFor(mc -> mc.level.getBlockEntity(pos) instanceof SurveyEntity s && s.projection() != null
+                && s.projection().get(16,0,16) == 1 && s.projection().get(15,0,16) == 0);
+        context.waitTicks(3);
+        context.takeScreenshot("compact-hologram");
+        world.getServer().runOnServer(server -> {
+            var level = world.getConnection().getServerLevel();
+            level.removeBlock(pos,false);
+            level.setBlockAndUpdate(pos.below(),net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState());
+        });
+    }
+
     private static void checkRobot(ClientGameTestContext context, TestSingleplayerContext world) {
         var pos = context.computeOnClient(mc -> mc.player.blockPosition().south(2).above());
         world.getServer().runOnServer(server -> {
@@ -555,6 +823,8 @@ public class CaseClientTest implements FabricClientGameTest {
                 ComputerCaseGameTest.firmware(pc, """
                         component.invoke(component.list("robot")(), "setLightColor", 0x33aaff)
                         computer.beep(880, 0.1)
+                        while computer.pullSignal() ~= "mine" do end
+                        assert(component.invoke(component.list("robot")(), "swing", 1))
                         while true do computer.pullSignal() end
                         """);
             } catch (Exception e) { throw new AssertionError(e); }
@@ -577,6 +847,21 @@ public class CaseClientTest implements FabricClientGameTest {
         }
         if (blue < 40) throw new AssertionError("Missing robot light, blue pixels " + blue);
         if (cyan < 30) throw new AssertionError("Missing equipped diamond pickaxe, cyan pixels " + cyan);
+        var target = pos.above();
+        world.getServer().runOnServer(server -> {
+            var level = world.getConnection().getServerLevel();
+            level.setBlockAndUpdate(target, net.minecraft.world.level.block.Blocks.IRON_BLOCK.defaultBlockState());
+            ((RobotEntity)level.getBlockEntity(pos)).computer().session().machine.signal("mine");
+        });
+        context.getInput().lookAt(target);
+        context.waitFor(mc -> {
+            var cracks = mc.level.destructionProgress().get(target.asLong());
+            return cracks != null && !cracks.isEmpty() && cracks.last().getProgress() >= 6;
+        });
+        context.waitTicks(1);
+        context.takeScreenshot("robot-mining");
+        context.waitFor(mc -> mc.level.isEmptyBlock(target) && !mc.level.destructionProgress().containsKey(target.asLong()));
+        context.getInput().lookAt(pos);
         world.getServer().runOnServer(server -> {
             var level = world.getConnection().getServerLevel();
             var pc = ((RobotEntity)level.getBlockEntity(pos)).computer();
@@ -592,7 +877,7 @@ public class CaseClientTest implements FabricClientGameTest {
             if (!(mc.player.containerMenu instanceof TerminalMenu menu) || menu.slots.size() != 67)
                 throw new AssertionError("Missing combined robot inventory screen");
         });
-        clickPower(context, "gui.opencomputers.start");
+        clickButton(context, "gui.opencomputers.start");
         awaitText(context, "/home #");
         checkTextInput(context, true);
         context.getInput().typeChars("lua");
@@ -629,7 +914,7 @@ public class CaseClientTest implements FabricClientGameTest {
                     .findFirst().orElseThrow();
             if (button.getY() + 103 > gui.height) throw new AssertionError("Robot panel clipped at GUI scale");
         });
-        clickPower(context, "gui.opencomputers.stop");
+        clickButton(context, "gui.opencomputers.stop");
         context.waitFor(mc -> mc.player.containerMenu instanceof TerminalMenu menu && menu.display() == null);
         context.getInput().pressKey(InputConstants.KEY_ESCAPE);
         context.waitFor(mc -> mc.gui.screen() == null);
@@ -744,14 +1029,15 @@ public class CaseClientTest implements FabricClientGameTest {
             throw new AssertionError("Missing or inverted in-world GPU fill and OpenOS text: " + green + ", " + yellow);
     }
 
-    private static void clickPower(ClientGameTestContext context, String action) {
+    private static void clickButton(ClientGameTestContext context, String action) {
         var cursor = context.computeOnClient(mc -> {
             var window = mc.getWindow();
             var gui = mc.gui.screen();
             boolean robot = mc.player.containerMenu instanceof TerminalMenu;
-            double x = robot ? (gui.width - 256) / 2 + 14 :
+            boolean workshop = mc.player.containerMenu instanceof WorkshopMenu;
+            double x = workshop ? (gui.width - 176) / 2 + 138 : robot ? (gui.width - 256) / 2 + 14 :
                     (gui.width - 176) / 2 + (((CaseMenu) mc.player.containerMenu).blade ? 57 : 79);
-            double y = robot ? Math.min((gui.height - 256) / 2, gui.height - 256) + 162 : (gui.height - 166) / 2 + 42;
+            double y = workshop ? (gui.height - 186) / 2 + 60 : robot ? Math.min((gui.height - 256) / 2, gui.height - 256) + 162 : (gui.height - 166) / 2 + 42;
             if (!(gui.getChildAt(x, y).orElseThrow() instanceof Button button)
                     || !button.getMessage().getString().equals(net.minecraft.network.chat.Component.translatable(action).getString()))
                 throw new AssertionError("Expected clickable " + action);

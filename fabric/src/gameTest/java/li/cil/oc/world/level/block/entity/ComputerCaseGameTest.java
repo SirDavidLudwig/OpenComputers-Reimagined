@@ -26,6 +26,7 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -3166,6 +3167,232 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void testRobotEquipmentRecovery(GameTestHelper test) {
+        test.setBlock(POS, OCBlocks.ASSEMBLER.get());
+        var machine = test.getBlockEntity(POS, WorkshopEntity.class);
+        int i = 0;
+        for (var name : java.util.List.of("cpu_1", "ram_6", "ram_6", "graphics_card_3",
+                "wireless_network_card_2", "graphics_card_2", "hard_drive_3", "hard_drive_2", "eeprom",
+                "openos_disk", "computer_case_3", "screen_1", "keyboard")) machine.slots.setItem(i++, item(name));
+        test.assertFalse(machine.command(0), "Ignored CPU complexity limit");
+        machine.slots.removeItem(9, 1);
+        test.assertTrue(machine.command(0), "Could not build at the complexity limit");
+        for (i = 0; i < 5000; i++) machine.tick();
+        var robot = machine.slots.removeItem(13, 1);
+        test.setBlock(POS, OCBlocks.ROBOT.get());
+        var chassis = test.getBlockEntity(POS, RobotEntity.class);
+        chassis.applyComponentsFromItemStack(robot);
+        chassis.computer().inventory().setItem(9, item("openos_disk"));
+        var level = test.getLevel();
+        var pos = test.absolutePos(POS);
+        level.destroyBlock(pos, true);
+        var drop = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                new net.minecraft.world.phys.AABB(pos)).getFirst().getItem();
+        test.setBlock(POS, OCBlocks.DISASSEMBLER.get());
+        machine = test.getBlockEntity(POS, WorkshopEntity.class);
+        machine.slots.setItem(13, drop.copy());
+        test.assertTrue(machine.command(0), "Adding a floppy made the robot unrecoverable");
+        test.succeed();
+    }
+
+    @GameTest
+    public void testDisassemblerRouting(GameTestHelper test) {
+        test.setBlock(POS, OCBlocks.DISASSEMBLER.get());
+        var machine = test.getBlockEntity(POS, WorkshopEntity.class);
+        var player = near(test);
+        var menu = machine.createMenu(1, player.getInventory(), player);
+        test.assertTrue(menu.slots.size() == 37 && menu.getSlot(0).mayPlace(item("robot")), "Missing single robot input");
+        test.setBlock(POS.east(), OCBlocks.ASSEMBLER.get());
+        var builder = test.getBlockEntity(POS.east(), WorkshopEntity.class);
+        test.setBlock(POS.above(), Blocks.CHEST);
+        var chest = (net.minecraft.world.Container)test.getLevel().getBlockEntity(test.absolutePos(POS.above()));
+        builder.slots.setItem(10, item("computer_case"));
+        menu.getSlot(1).set(new ItemStack(OCBlocks.ROBOT.get(), 2));
+        menu.quickMoveStack(player, 1);
+        test.assertTrue(menu.getSlot(1).getItem().getCount() == 1 && menu.getSlot(0).hasItem(), "Shift-click lost a robot");
+        for (int i = 0; i < 79; i++) machine.tick();
+        test.assertTrue(menu.getSlot(0).hasItem() && chest.isEmpty(), "Returned parts too early");
+        machine.tick();
+        test.assertTrue(!menu.getSlot(0).hasItem() && chest.countItem(item("computer_case_3").getItem()) == 1,
+                "Did not release the case after 80 powered ticks");
+        var level = test.getLevel();
+        var pos = machine.getBlockPos();
+        var saved = machine.saveWithFullMetadata(level.registryAccess());
+        level.removeBlockEntity(pos);
+        level.setBlockEntity(BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, level.registryAccess()));
+        machine = test.getBlockEntity(POS, WorkshopEntity.class);
+        for (int i = 0; i < 160; i++) machine.tick();
+        test.assertTrue(machine.slots.isEmpty() && builder.slots.getItem(10).is(item("computer_case").getItem())
+                && chest.countItem(item("computer_case_3").getItem()) == 1, "Plain chassis not recovered or replaced a case");
+        test.assertTrue(builder.slots.getItem(11).is(item("screen_1").getItem())
+                && builder.slots.getItem(12).is(item("keyboard").getItem()), "Assembler did not receive built-in hardware");
+        test.succeed();
+    }
+
+    @GameTest
+    public void testComponentSalvage(GameTestHelper test) {
+        test.setBlock(POS, OCBlocks.DISASSEMBLER.get());
+        var machine = test.getBlockEntity(POS, WorkshopEntity.class);
+        var input = WorkshopEntity.DEVICE;
+        var disk = item("hard_drive_1");
+        net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA, disk,
+                tag -> tag.putString("oc_id", UUID.randomUUID().toString()));
+        for (var rejected : new ItemStack[]{disk, item("cable"), item("disassembler"), new ItemStack(Items.CRAFTING_TABLE)}) {
+            machine.slots.setItem(input, rejected);
+            test.assertFalse(machine.command(0), "Unsafe recipe or stored data accepted");
+            test.assertTrue(machine.slots.getItem(input) == rejected, "Rejected item changed");
+        }
+        machine.slots.setItem(input, item("ram_1"));
+        test.setBlock(POS.east(), Blocks.CHEST);
+        var chest = (net.minecraft.world.Container)test.getLevel().getBlockEntity(test.absolutePos(POS.east()));
+        for (int i = 1; i < 320; i++) machine.tick();
+        test.assertTrue(machine.running() && !chest.isEmpty(), "Expected automatic, progressive salvage");
+        machine.tick();
+        test.assertTrue(!machine.running() && machine.slots.getItem(input).isEmpty(), "Failed to salvage");
+        test.assertTrue(chest.countItem(item("microchip_1").getItem()) == 2 &&
+                chest.countItem(Items.IRON_NUGGET) == 1 &&
+                chest.countItem(item("printed_circuit_board").getItem()) == 1, "Wrong recovered ingredients");
+        for (int i = 0; i < chest.getContainerSize(); i++) chest.setItem(i, new ItemStack(Items.STONE, 64));
+        machine.slots.setItem(input, item("ram_1"));
+        for (int i = 0; i < 320; i++) machine.tick();
+        var drops = test.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                new net.minecraft.world.phys.AABB(test.absolutePos(POS.above())));
+        test.assertTrue(drops.stream().mapToInt(e -> e.getItem().getCount()).sum() == 4
+                && chest.countItem(Items.STONE) == 27 * 64, "Overflow lost items or overwrote a full chest");
+        test.succeed();
+    }
+
+    @GameTest
+    public void testCreativeRobotAssembly(GameTestHelper test) {
+        test.setBlock(POS, OCBlocks.ASSEMBLER.get());
+        var machine = test.getBlockEntity(POS, WorkshopEntity.class);
+        machine.battery().configure(100, 0, false);
+        var player = test.makeMockPlayer(GameType.CREATIVE);
+        player.setPos(Vec3.atCenterOf(test.absolutePos(POS)));
+        var menu = machine.createMenu(1, player.getInventory(), player);
+        menu.getSlot(10).set(item("computer_case_3"));
+        menu.getSlot(11).set(item("screen_1"));
+        menu.getSlot(12).set(item("keyboard"));
+        menu.getSlot(0).set(item("cpu_3"));
+        menu.getSlot(1).set(item("ram_6"));
+        menu.getSlot(14).set(item("crafting_upgrade"));
+        test.assertFalse(menu.clickMenuButton(player, 0), "Creative bypassed missing EEPROM");
+        menu.getSlot(8).set(item("eeprom"));
+        test.assertTrue(menu.clickMenuButton(player, 0), "Creative start rejected");
+        var robot = menu.getSlot(13).getItem();
+        test.assertTrue(!machine.running() && robot.is(OCBlocks.ROBOT.get().asItem()),
+                "Creative assembly did not produce a robot immediately");
+        var parts = robot.get(DataComponents.CONTAINER).itemCopies().toList();
+        test.assertTrue(parts.get(13).is(item("crafting_upgrade").getItem()) && !menu.getSlot(14).hasItem()
+                && !menu.getSlot(0).hasItem(), "Creative assembly lost or duplicated parts");
+        test.assertFalse(menu.clickMenuButton(player, 0), "Duplicate start overwrote the output");
+        test.assertTrue(menu.getSlot(13).getItem() == robot && machine.battery().stored() == 0, "Output or power changed");
+        var output = menu.getSlot(13).remove(1);
+        test.setBlock(POS, OCBlocks.DISASSEMBLER.get());
+        var reverse = test.getBlockEntity(POS, WorkshopEntity.class);
+        var recycler = reverse.createMenu(2, player.getInventory(), player);
+        test.setBlock(POS.east(), OCBlocks.ASSEMBLER.get());
+        recycler.getSlot(0).setByPlayer(output);
+        reverse.tick();
+        test.assertTrue(!reverse.running() && reverse.slots.isEmpty()
+                && test.getBlockEntity(POS.east(), WorkshopEntity.class).slots.getItem(14).is(item("crafting_upgrade").getItem()),
+                "Creative disassembly did not immediately return upgrades");
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotAssembly(GameTestHelper test) {
+        var level = test.getLevel();
+        var pos = test.absolutePos(POS);
+        var player = near(test);
+        var placer = test.makeMockServerPlayerInLevel();
+        try {
+            placer.setPos(Vec3.atCenterOf(pos).add(0,0,2));
+            String diskId = UUID.randomUUID().toString();
+            var robot = ItemStack.EMPTY;
+            for (String name : new String[]{"assembler", "disassembler"}) {
+                var block = BuiltInRegistries.BLOCK.getValue(OpenComputers.id(name));
+                test.assertTrue(block != Blocks.AIR && block.asItem() != Items.AIR, "Missing " + name);
+                test.setBlock(POS, block);
+                var entity = test.getBlockEntity(POS, WorkshopEntity.class);
+                var menu = entity.createMenu(1, player.getInventory(), player);
+                test.assertFalse(menu.clickMenuButton(player, 0), "Started empty");
+                if (robot.isEmpty()) {
+                    menu.getSlot(10).set(item("computer_case"));
+                    test.assertFalse(menu.getSlot(0).mayPlace(item("cpu_3")), "Tier bypass");
+                    menu.getSlot(0).set(item("cpu_1"));
+                    menu.getSlot(1).set(item("ram_1"));
+                    menu.getSlot(8).set(item("eeprom"));
+                    var disk = item("hard_drive_1");
+                    net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA, disk,
+                            tag -> tag.putString("oc_id", diskId));
+                    menu.getSlot(6).set(disk);
+                    menu.getSlot(11).set(item("screen_1"));
+                    menu.getSlot(12).set(item("keyboard"));
+                    test.assertTrue(menu.clickMenuButton(player, 0), "Cannot start " + name);
+                } else {
+                    test.setBlock(POS.east(), OCBlocks.ASSEMBLER.get());
+                    menu.getSlot(0).set(robot);
+                    entity.battery().configure(100, 0, false);
+                    entity.tick();
+                    test.assertTrue(entity.running(), "Robot disassembly did not start");
+                    test.assertTrue(ItemStack.matches(menu.getSlot(0).getItem(), robot),
+                            "Unpowered Disassembler dismantled the robot");
+                }
+                test.assertFalse(menu.clickMenuButton(player, 0), "Duplicate start");
+                test.assertFalse(menu.getSlot(0).mayPickup(player), "Unlocked during work");
+                entity.battery().configure(100, 0, false);
+                entity.tick();
+                test.assertTrue(entity.stalled(), "Worked without power");
+                if (robot.isEmpty()) test.assertTrue(menu.clickMenuButton(player, 1) && menu.clickMenuButton(player, 0), "Cannot cancel and restart");
+                else test.assertFalse(menu.clickMenuButton(player, 1), "Cancelled a partially disassembled robot");
+                entity.battery().configure(100, 100, false);
+                entity.tick();
+                test.assertTrue(entity.battery().stored() == (robot.isEmpty() ? 50 : 75), "Incorrect work cost");
+                var saved = entity.saveWithFullMetadata(level.registryAccess());
+                level.removeBlockEntity(pos);
+                level.setBlockEntity(BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, level.registryAccess()));
+                entity = test.getBlockEntity(POS, WorkshopEntity.class);
+                test.assertTrue(entity.running() && !menu.stillValid(player), "Failed to restore job");
+                menu = entity.createMenu(2, player.getInventory(), player);
+                var ticker = entity.getBlockState().getTicker(level, OCBlockEntityTypes.WORKSHOP.get());
+                for (int tick = 0; tick < 7000 && entity.running(); tick++) ticker.tick(level, pos, entity.getBlockState(), entity);
+                if (robot.isEmpty()) {
+                    robot = menu.getSlot(13).remove(1);
+                    test.assertTrue(robot.is(item("robot").getItem()) && !menu.getSlot(0).hasItem(), "Assembly failed");
+                    level.removeBlock(pos, false);
+                    test.setBlock(POS.below(), Blocks.STONE);
+                    placer.setItemInHand(InteractionHand.MAIN_HAND, robot);
+                    robot.useOn(new UseOnContext(placer, InteractionHand.MAIN_HAND, new BlockHitResult(
+                            Vec3.atBottomCenterOf(pos), Direction.UP, pos.below(), false)));
+                    var pc = test.getBlockEntity(POS, RobotEntity.class).computer();
+                    test.assertTrue(pc.tier() == 1 && pc.inventory().getItem(0).is(item("cpu_1").getItem()), "Lost assembled hardware");
+                    pc.power().configure(20000, 7654, false);
+                    var data = level.getBlockEntity(pos).saveWithFullMetadata(level.registryAccess());
+                    level.removeBlockEntity(pos);
+                    level.setBlockEntity(BlockEntity.loadStatic(pos, level.getBlockState(pos), data, level.registryAccess()));
+                    level.destroyBlock(pos, true);
+                    var drops = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                            new net.minecraft.world.phys.AABB(pos)).stream().map(net.minecraft.world.entity.item.ItemEntity::getItem).toList();
+                    test.assertTrue(drops.size() == 1 && drops.getFirst().has(DataComponents.CONTAINER), "Duplicate or missing robot drop");
+                    robot = drops.getFirst().copy();
+                    test.assertTrue(robot.get(DataComponents.CUSTOM_DATA).copyTag().getDoubleOr("oc_energy", 0) == 7654,
+                            "Mining recharged the battery");
+                } else {
+                    var returned = test.getBlockEntity(POS.east(), WorkshopEntity.class).slots;
+                    test.assertTrue(diskId.equals(returned.getItem(6).get(DataComponents.CUSTOM_DATA).copyTag()
+                            .getStringOr("oc_id", "")), "Lost disk identity");
+                    test.assertTrue(!menu.getSlot(0).hasItem() && returned.getItem(0).is(item("cpu_1").getItem())
+                            && returned.getItem(10).is(item("computer_case").getItem()), "Missing recovered parts");
+                }
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(placer);
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void testRobotPlacement(GameTestHelper test) {
         var block = BuiltInRegistries.BLOCK.getValue(OpenComputers.id("robot"));
         test.assertTrue(block != Blocks.AIR && block.asItem() != Items.AIR, "Missing robot chassis");
@@ -3368,6 +3595,65 @@ public class ComputerCaseGameTest {
     }
 
     @GameTest
+    public void testRobotMining(GameTestHelper test) throws Exception {
+        test.setBlock(POS, OCBlocks.ROBOT.get());
+        var chassis = test.getBlockEntity(POS, RobotEntity.class);
+        var pc = (RobotComputer)chassis.computer();
+        equip(menu(pc, near(test)));
+        var pick = new ItemStack(Items.IRON_PICKAXE);
+        pc.cargo.setItem(27, pick);
+        var level = test.getLevel();
+        var target = pc.getBlockPos().above();
+        firmware(pc, """
+                local r = component.proxy(component.list("robot")())
+                r.setLightColor(0x111111)
+                local ok = r.swing(1)
+                r.setLightColor(ok and 0x123456 or 0x654321)
+                while true do computer.pullSignal() end
+                """);
+        for (int pass = 0; pass < 5; pass++) {
+            level.setBlockAndUpdate(target, Blocks.STONE.defaultBlockState());
+            pc.swingEnd = 0;
+            pc.toggle();
+            for (int tick = 0; tick < 80 && pc.swingEnd == 0; tick++) step(pc);
+            test.assertTrue(pc.swingEnd > 0 && level.getBlockState(target).is(Blocks.STONE),
+                    "First swing removed stone before the mining animation");
+            int damage = pick.getDamageValue();
+            if (pass == 0) {
+                // A grounded iron pick contributes 6 / (1.5 * 30) per tick.
+                for (int tick = 2; tick <= 7; tick++) {
+                    step(pc);
+                    test.assertTrue(level.getBlockState(target).is(Blocks.STONE) && !pick.isDamaged()
+                            && pc.cargo.countItem(Items.COBBLESTONE) == 0, "Broke early on tick " + tick);
+                }
+                step(pc);
+                test.assertTrue(level.isEmptyBlock(target) && pick.getDamageValue() == 1
+                        && pc.cargo.countItem(Items.COBBLESTONE) == 1, "Wrong mining time, cost or drops");
+            } else if (pass == 1) level.setBlockAndUpdate(target, Blocks.DIRT.defaultBlockState());
+            else if (pass == 2) pc.cargo.setItem(27, ItemStack.EMPTY);
+            else if (pass == 3) pc.toggle();
+            else {
+                var pos = pc.getBlockPos();
+                var saved = chassis.saveWithFullMetadata(level.registryAccess());
+                level.removeBlockEntity(pos);
+                level.setBlockEntity(BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, level.registryAccess()));
+                pc = (RobotComputer)test.getBlockEntity(POS, RobotEntity.class).computer();
+                pick = pc.cargo.getItem(27);
+            }
+            for (int i = 0; i < 30; i++) step(pc);
+            if (pass > 0) test.assertTrue(level.getBlockState(target).is(pass == 1 ? Blocks.DIRT : Blocks.STONE)
+                    && pick.getDamageValue() == damage && pc.cargo.countItem(Items.COBBLESTONE) == 1,
+                    "Interrupted swing changed the world or the tool");
+            if (pass != 3) {
+                test.assertTrue(pc.robot.lightColor() == (pass == 0 ? 0x123456 : 0x654321), "Wrong Lua mining result " + pc.error());
+                pc.toggle();
+            }
+            pc.cargo.setItem(27, pick);
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void testRobotCargo(GameTestHelper test) throws Exception {
         var level = test.getLevel();
         test.setBlock(POS, OCBlocks.ROBOT.get());
@@ -3407,6 +3693,7 @@ public class ComputerCaseGameTest {
                             && chassis.swing(4) == 45 && chassis.swing(8) == 0;
                 }
             }
+            test.assertTrue(((RobotComputer)pc).cargo.countItem(Items.COBBLESTONE) == 1, "Missing mined cobblestone");
             test.assertTrue(swung, "Mining did not animate the equipped tool");
             test.assertTrue(placed && pc.getBlockPos().equals(pos.above()) && cargo.stillValid(player)
                     && cargo.getSlot(0).getItem().getCount() == 1 && cargo.getSlot(27).getItem().isDamaged()
@@ -3494,6 +3781,740 @@ public class ComputerCaseGameTest {
         test.succeed();
     }
 
+    private static RobotComputer upgraded(GameTestHelper test, String... upgrades) {
+        test.setBlock(POS, OCBlocks.ASSEMBLER.get());
+        var assembler = test.getBlockEntity(POS, WorkshopEntity.class);
+        var viewer = near(test);
+        var menu = assembler.createMenu(1, viewer.getInventory(), viewer);
+        menu.getSlot(10).set(item("computer_case_3"));
+        menu.getSlot(11).set(item("screen_1"));
+        menu.getSlot(12).set(item("keyboard"));
+        menu.getSlot(0).set(item("cpu_3"));
+        menu.getSlot(1).set(item("ram_4"));
+        menu.getSlot(8).set(item("eeprom"));
+        for (int i = 0; i < upgrades.length; i++) {
+            var part = item(upgrades[i]);
+            test.assertTrue(!part.isEmpty() && menu.getSlot(14 + i).mayPlace(part), "Missing upgrade " + upgrades[i]);
+            menu.getSlot(14 + i).set(part);
+        }
+        test.assertTrue(assembler.command(0), "Upgrades rejected");
+        for (int i = 0; i < 7500 && assembler.running(); i++) assembler.tick();
+        var robot = assembler.slots.removeItem(13, 1);
+        test.setBlock(POS, OCBlocks.ROBOT.get());
+        var chassis = test.getBlockEntity(POS, RobotEntity.class);
+        chassis.applyComponentsFromItemStack(robot);
+        test.assertTrue(chassis.assembled(), "Missing frame");
+        return (RobotComputer)chassis.computer();
+    }
+
+    @GameTest
+    public void geoscanOverRadio(GameTestHelper test) {
+        var robot = upgraded(test,"geolyzer");
+        var player = near(test);
+        equip(menu(robot,player));
+        robot.parts.setItem(4,item("wireless_network_card_1"));
+        var sender = robot.terminal.createMenu(1,player.getInventory(),player);
+        var base = POS.east(3);
+        var pc = place(test,base,"computer_case_3");
+        var display = terminal(test,base.above(),player,2);
+        keyboard(test,base.above(2));
+        equip(menu(pc,player));
+        pc.parts.setItem(4,item("wireless_network_card_1"));
+        test.setBlock(POS.east(2),OCBlocks.GEOLYZER.get());
+        test.setBlock(POS.east(2).above(),OCBlocks.HOLOGRAM_2.get());
+        var projector = test.getBlockEntity(POS.east(2).above(),SurveyEntity.class);
+        test.setBlock(POS.above(2),Blocks.OBSIDIAN);
+        pc.toggle();
+        robot.toggle();
+        await(test,pc,"OpenOS",500);
+        await(test,robot,"OpenOS",500);
+        command(display,player,"geoscan 40");
+        await(test,pc,"Hardness",500);
+        projector.tick();
+        test.assertTrue(projector.projection() != null && projector.projection().get(22,14,24) == 3,
+                "Local scan missed obsidian");
+        command(display,player,"geoscan receive");
+        for (int i = 0; i < 60; i++) step(pc);
+        command(sender,player,"geoscan send 40");
+        await(test,robot,"Scan broadcast",500);
+        await(test,pc,"Waiting for a scan",500);
+        test.assertTrue(projector.projection().get(24,14,24) == 3 && projector.projection().get(22,14,24) == 0,
+                "Robot scan did not replace local map " + text(pc));
+        test.succeed();
+    }
+
+    @GameTest
+    public void robotGeolyzer(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "geolyzer");
+        var start = pc.getBlockPos();
+        var level = test.getLevel();
+        level.setBlockAndUpdate(start.relative(pc.front()), Blocks.DIAMOND_ORE.defaultBlockState());
+        level.setBlockAndUpdate(start.above(2), Blocks.GOLD_BLOCK.defaultBlockState());
+        firmware(pc, """
+                local g = component.proxy(assert(component.list("geolyzer")()))
+                local r = component.proxy(component.list("robot")())
+                assert(g.analyze(3).name == "minecraft:diamond_ore")
+                assert(r.move(1))
+                assert(g.analyze(1).name == "minecraft:gold_block")
+                assert(not g.canSeeSky() and not g.isSunVisible())
+                local col = g.scan(0,0)
+                assert(#col == 64 and col[34] > 2.9 and col[34] < 3.1)
+                assert(r.turn(true))
+                r.setLightColor(0x137abc)
+                while true do computer.pullSignal() end
+                """);
+        pc.toggle();
+        for (int i = 0; i < 150 && pc.robot.lightColor() != 0x137abc; i++) step(pc);
+        test.assertTrue(pc.robot.lightColor() == 0x137abc, "Mobile Geolyzer failed " + pc.error());
+        test.succeed();
+    }
+
+    @GameTest
+    public void geolyzer(GameTestHelper test) throws Exception {
+        var block = BuiltInRegistries.BLOCK.getValue(OpenComputers.id("geolyzer"));
+        test.assertTrue(block != Blocks.AIR && block.asItem() != Items.AIR, "Missing Geolyzer");
+        test.setBlock(POS, block);
+        var geo = test.getBlockEntity(POS, WiredEntity.class);
+        var id = geo.port.address();
+        var probe = geo.grid.network.addComputer(UUID.randomUUID(), (n,a) -> true);
+        try {
+            probe.connect(geo.port);
+            test.assertTrue(probe.type(id).name().equals("geolyzer"), "Geolyzer not visible");
+            test.setBlock(POS.above(), Blocks.DIAMOND_ORE);
+            test.setBlock(POS.above().east(), Blocks.STONE);
+            test.setBlock(POS.above().south(), Blocks.SHORT_GRASS);
+            test.setBlock(POS.above(2), Blocks.OBSIDIAN);
+            geo.battery().configure(100,20,false);
+            var info = (java.util.Map<?,?>)probe.invoke(id,"analyze",1)[0];
+            test.assertTrue("minecraft:diamond_ore".equals(info.get("name"))
+                    && ((Number)info.get("hardness")).doubleValue() == 3, "Wrong block analysis");
+            for (var invalid : new Integer[][]{{33,0}, {0,0,0,4,4,5}, {0,0,0,0,1,1}, {1,0,0,Integer.MAX_VALUE,2,2}}) {
+                try {
+                    probe.invoke(id,"scan",(Object[])invalid);
+                    test.fail("Invalid scan accepted");
+                } catch (IllegalArgumentException expected) {}
+            }
+            var scan = (java.util.List<?>)probe.invoke(id,"scan",0,0,1,2,2,2,true)[0];
+            test.assertTrue(scan.size() == 64 && ((Number)scan.get(0)).doubleValue() > 2.9
+                    && ((Number)scan.get(1)).doubleValue() < 1.7 && ((Number)scan.get(1)).doubleValue() > 1.3
+                    && ((Number)scan.get(2)).doubleValue() == 0 && ((Number)scan.get(4)).doubleValue() > 49,
+                    "Incorrect x, z, y ordering, noise or replaceable filter");
+            test.assertTrue(geo.battery().stored() == 0 && probe.invoke(id,"scan",0,0)[0] == null
+                    && probe.invoke(id,"analyze",0)[0] == null, "Scanning ignored power");
+            var level = test.getLevel();
+            var pos = geo.getBlockPos();
+            var save = geo.saveWithFullMetadata(level.registryAccess());
+            level.removeBlockEntity(pos);
+            level.setBlockEntity(BlockEntity.loadStatic(pos,level.getBlockState(pos),save,level.registryAccess()));
+            test.assertTrue(id.equals(test.getBlockEntity(POS,WiredEntity.class).port.address()), "Geolyzer changed address");
+        } finally { probe.remove(); }
+        test.succeed();
+    }
+
+    @GameTest
+    public void projectTerrain(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        for (int tier = 1; tier <= 2; tier++) {
+            var block = BuiltInRegistries.BLOCK.getValue(OpenComputers.id("hologram_" + tier));
+            test.assertTrue(block != Blocks.AIR && block.asItem() != Items.AIR, "Missing projector");
+            test.setBlock(POS, block);
+            test.setBlock(POS.below(), BuiltInRegistries.BLOCK.getValue(OpenComputers.id("geolyzer")));
+            test.setBlock(POS.below().east(),Blocks.STONE);
+            var geo = test.getBlockEntity(POS.below(),WiredEntity.class);
+            var projector = test.getBlockEntity(POS,SurveyEntity.class);
+            var pos = projector.getBlockPos();
+            var probe = geo.grid.network.addComputer(UUID.randomUUID(), (n,a) -> true);
+            try {
+                probe.connect(geo.port);
+                var id = projector.port.address();
+                test.assertTrue(probe.type(id).name().equals("hologram") && probe.invoke(id,"maxDepth")[0].equals(tier),
+                        "Wrong projector tier or disconnected");
+                var column = (java.util.List<?>)probe.invoke(geo.port.address(),"scan",1,0)[0];
+                int color = tier == 1 ? 1 : 3;
+                if (((Number)column.get(32)).doubleValue() > 1) probe.invoke(id,"set",24,32,24,color);
+                probe.invoke(id,"setPaletteColor",color,0x11ccff);
+                probe.invoke(id,"setScale",1.5);
+                var save = projector.saveWithFullMetadata(level.registryAccess());
+                level.removeBlockEntity(pos);
+                level.setBlockEntity(BlockEntity.loadStatic(pos,level.getBlockState(pos),save,level.registryAccess()));
+                projector = test.getBlockEntity(POS,SurveyEntity.class);
+                test.assertTrue(id.equals(projector.port.address()) && probe.invoke(id,"get",24,32,24)[0].equals(color)
+                        && probe.invoke(id,"getPaletteColor",color)[0].equals(0x11ccff)
+                        && probe.invoke(id,"getScale")[0].equals(1.5), "Lost terrain, settings or address");
+                projector.battery().configure(100,0,false);
+                var ticker = projector.getBlockState().getTicker(level,OCBlockEntityTypes.SURVEY.get());
+                for (int i = 0; i < 10; i++) ticker.tick(level,pos,projector.getBlockState(),projector);
+                test.assertTrue(!projector.getUpdateTag(level.registryAccess()).getBooleanOr("visible",true)
+                        && probe.invoke(id,"get",24,32,24)[0].equals(color), "No power should hide, not erase");
+                projector.battery().configure(100,50,false);
+                for (int i = 0; i < 10; i++) ticker.tick(level,pos,projector.getBlockState(),projector);
+                test.assertTrue(projector.getUpdateTag(level.registryAccess()).getBooleanOr("visible",false)
+                        && projector.battery().stored() < 50, "Projector did not resume");
+            } finally { probe.remove(); }
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void projectorMount(GameTestHelper test) {
+        var level = test.getLevel();
+        var block = OCBlocks.HOLOGRAM_1.get().defaultBlockState();
+        var geo = OCBlocks.GEOLYZER.get().defaultBlockState();
+        test.setBlock(POS,block);
+        var pos = test.absolutePos(POS);
+        test.assertTrue(block.getShape(level,pos).max(Direction.Axis.Y) == 0.5, "Projector must be half height");
+        for (var face : Direction.values())
+            test.assertTrue(CableBlock.connects(block,face,geo) == (face == Direction.DOWN), "Wrong port " + face);
+        var player = near(test);
+        player.setItemInHand(InteractionHand.MAIN_HAND,item("wrench"));
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos),Direction.UP,pos,false);
+        player.getMainHandItem().useOn(new UseOnContext(player,InteractionHand.MAIN_HAND,hit));
+        test.assertTrue(level.getBlockState(pos).getValue(FACING) == Direction.EAST,"Scrench did not rotate the projection");
+        test.succeed();
+    }
+
+    private static void checkUpgrades(GameTestHelper test, RobotComputer pc, String script) throws Exception {
+        int previous = pc.robot.lightColor();
+        firmware(pc, """
+                local function get(t) return component.proxy(assert(component.list(t,true)(),t)) end
+                local r = get("robot")
+                """ + script + """
+                r.setLightColor((r.getLightColor()+1)%16777216)
+                while true do computer.pullSignal() end
+                """);
+        pc.toggle();
+        for (int i = 0; i < 350 && pc.robot.lightColor() == previous; i++) step(pc);
+        test.assertTrue(pc.robot.lightColor() != previous, "Robot failed " + pc.error());
+    }
+
+    @GameTest
+    public void testRobotMotion(GameTestHelper test) throws Exception {
+        var pc = upgraded(test,"motion_sensor");
+        var cow = test.spawn(net.minecraft.world.entity.EntityTypes.COW, POS.east());
+        cow.setCustomName(net.minecraft.network.chat.Component.literal("Scout"));
+        String scan = """
+                local m=get("motion_sensor")
+                assert(m.setSensitivity(0.1)==%s and m.getSensitivity()==0.2)
+                repeat
+                  local event,address,x,y,z,name=computer.pullSignal()
+                until event=="motion" and address==m.address and x>0 and name=="Scout"
+                """;
+        checkUpgrades(test,pc,scan.formatted("0.4"));
+        pc.toggle();
+        checkUpgrades(test,pc,scan.formatted("0.2"));
+        test.succeed();
+    }
+
+    @GameTest
+    public void testWiredMotion(GameTestHelper test) throws Exception {
+        var block = BuiltInRegistries.BLOCK.getValue(OpenComputers.id("motion_sensor"));
+        test.assertTrue(block != Blocks.AIR && block.asItem() != Items.AIR, "Missing motion sensor");
+        test.setBlock(POS,block);
+        var sensor = test.getBlockEntity(POS,SurveyEntity.class);
+        var signals = new java.util.ArrayList<Object[]>();
+        var probe = sensor.grid.network.addComputer(UUID.randomUUID(),(n,a) -> {
+            if (n.equals("motion") && a[4].equals("Scout")) signals.add(a);
+            return true;
+        });
+        try {
+            probe.connect(sensor.port);
+            var cow = test.spawn(net.minecraft.world.entity.EntityTypes.COW,POS.east(2));
+            cow.setCustomName(net.minecraft.network.chat.Component.literal("Scout"));
+            cow.setInvisible(true);
+            for (int i=0; i<10; i++) sensor.tick();
+            cow.setInvisible(false);
+            test.setBlock(POS.east(),Blocks.STONE);
+            test.setBlock(POS.east().above(),Blocks.STONE);
+            for (int i=0; i<10; i++) sensor.tick();
+            test.assertTrue(signals.isEmpty(),"Detected invisible or hidden mob");
+            test.setBlock(POS.east(),Blocks.AIR);
+            test.setBlock(POS.east().above(),Blocks.AIR);
+            for (int i=0; i<20; i++) sensor.tick();
+            test.assertTrue(signals.size()==1 && signals.getFirst()[0].equals(sensor.port.address().toString()),"Wrong motion signal");
+            cow.setPos(cow.position().add(-1,0,0));
+            for (int i=0; i<10; i++) sensor.tick();
+            test.assertTrue(signals.size()==2,"Missed movement");
+        } finally { probe.remove(); }
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotNavigation(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "navigation_upgrade", "sign_upgrade", "chunkloader_upgrade");
+        var level = test.getLevel();
+        var pos = pc.getBlockPos().relative(pc.front());
+        level.setBlockAndUpdate(pos.below(), Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(pos, Blocks.OAK_SIGN.defaultBlockState());
+        checkUpgrades(test, pc, """
+                local nav,s,l=get("navigation"),get("sign"),get("chunkloader")
+                local x,y,z=nav.getPosition()
+                assert(x==0 and z==0 and nav.getRange()==64 and #nav.findWaypoints(16)==0)
+                assert(s.setValue("hello\\nrobot") and s.getValue()=="hello\\nrobot\\n\\n")
+                local facing=nav.getFacing()
+                assert(r.turn(true) and nav.getFacing()~=facing and not s.getValue())
+                assert(r.move(1))
+                local _,ny=nav.getPosition()
+                assert(ny==y+1)
+                l.setActive(false)
+                assert(not l.isActive() and l.setActive(true) and l.isActive() and not l.setActive(true))
+                """);
+        var chunk = net.minecraft.world.level.ChunkPos.containing(pc.getBlockPos());
+        test.assertTrue(pc.grid.loaders.containsKey(chunk),"No ticket");
+        pc.toggle();
+        test.assertTrue(!pc.grid.loaders.containsKey(chunk),"Leaked ticket");
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotFlight(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "hover_upgrade_1", "angel_upgrade");
+        test.assertTrue(pc.relocate(pc.getBlockPos().above(20),Direction.UP),"Flight setup");
+        pc.cargo.setItem(0,new ItemStack(Items.STONE));
+        checkUpgrades(test, pc, """
+                for i=1,12 do assert(r.move(1)) end
+                assert(r.place(1) and r.count()==0)
+                """);
+        test.assertTrue(test.getLevel().getBlockState(pc.getBlockPos().above()).is(Blocks.STONE), "Angel failed");
+        test.getLevel().removeBlock(pc.getBlockPos().above(),false);
+        test.getLevel().removeBlock(pc.getBlockPos(),false);
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotFlightLimit(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "piston_upgrade");
+        var pos = pc.getBlockPos();
+        var level = test.getLevel();
+        pc.cargo.setItem(0,new ItemStack(Items.COBBLESTONE));
+        pos = pos.above(20);
+        test.assertTrue(pc.relocate(pos,Direction.UP),"Flight setup");
+        level.setBlockAndUpdate(pos.below(),Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(pos.above(),Blocks.OBSIDIAN.defaultBlockState());
+        checkUpgrades(test, pc, """
+                assert(not r.place(3) and r.count()==1)
+                local p=get("piston")
+                assert(not p.isSticky() and not p.push(1))
+                """);
+        level.removeBlock(pos.above(),false);
+        var up = li.cil.oc.core.device.Robot.Direction.UP;
+        for (int i=0;i<8;i++) test.assertTrue(pc.cargo.move(up), "Early ceiling");
+        test.assertTrue(!pc.cargo.move(up) && pc.cargo.move(li.cil.oc.core.device.Robot.Direction.DOWN), "Flight limit");
+        level.removeBlock(pc.getBlockPos(),false);
+        level.removeBlock(pos.below(),false);
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotStickyPiston(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "sticky_piston_upgrade", "hover_upgrade_2");
+        var level = test.getLevel();
+        var pos = pc.getBlockPos().above();
+        level.setBlockAndUpdate(pos,Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(pos.above(),Blocks.DIRT.defaultBlockState());
+        checkUpgrades(test, pc, """
+                local p=get("piston")
+                assert(p.isSticky() and not p.pull(1) and p.push(1) and p.pull(1))
+                """);
+        test.assertTrue(level.getBlockState(pos).is(Blocks.STONE) && level.getBlockState(pos.above()).isAir()
+                && level.getBlockState(pos.above(2)).is(Blocks.DIRT),"Piston lost blocks");
+        test.succeed();
+    }
+
+    private static RobotComputer reloadRobot(GameTestHelper test, RobotComputer pc) {
+        pc.toggle();
+        var level = test.getLevel();
+        var pos = pc.getBlockPos();
+        var saved = level.getBlockEntity(pos).saveWithFullMetadata(level.registryAccess());
+        level.removeBlockEntity(pos);
+        level.setBlockEntity(BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, level.registryAccess()));
+        return (RobotComputer)test.getBlockEntity(POS, RobotEntity.class).computer();
+    }
+
+    @GameTest
+    public void testRobotDatabases(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "database_upgrade_1","database_upgrade_2","database_upgrade_3",
+                "inventory_controller_upgrade","geolyzer");
+        pc.cargo.setItem(0,new ItemStack(Items.DIAMOND,3));
+        test.getLevel().setBlockAndUpdate(pc.getBlockPos().above(),Blocks.STONE.defaultBlockState());
+        checkUpgrades(test,pc,"""
+                local db={}
+                for a in component.list("database") do
+                  local d=component.proxy(a)
+                  db[d.size()]=d
+                end
+                local i,d=get("inventory_controller"),db[9]
+                assert(not i.storeInternal(1,d.address,9) and i.compareToDatabase(1,d.address,9,true))
+                assert(d.get(9).name=="minecraft:diamond" and r.count()==3)
+                local hash=d.computeHash(9)
+                assert(#hash==64 and d.indexOf(hash)==9 and not d.copy(9,25,db[25].address))
+                assert(db[25].clone(db[81].address)==25 and db[81].indexOf(hash)==25)
+                assert(d.clear(9) and not d.get(9) and not d.clear(9))
+                assert(not get("geolyzer").store(1,d.address,1) and d.get(1).name=="minecraft:stone")
+                """);
+        checkUpgrades(test,reloadRobot(test,pc),"""
+                local n=0
+                for a in component.list("database") do
+                  local d=component.proxy(a)
+                  if d.size()==9 then assert(d.get(1).name=="minecraft:stone" and not d.get(9))
+                  else assert(d.get(25).name=="minecraft:diamond") end
+                  n=n+1
+                end
+                assert(n==3 and r.count()==3)
+                """);
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotTanks(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "tank_upgrade","tank_upgrade","tank_controller_upgrade");
+        var level = test.getLevel();
+        var pos = pc.getBlockPos();
+        level.setBlockAndUpdate(pos.above(),Blocks.WATER.defaultBlockState());
+        level.setBlockAndUpdate(pos.below(),Blocks.CAULDRON.defaultBlockState());
+        pc.cargo.setItem(0,new ItemStack(Items.WATER_BUCKET));
+        pc.cargo.setItem(1,new ItemStack(Items.LAVA_BUCKET));
+        checkUpgrades(test,pc,"""
+                local t=get("tank_controller")
+                assert(r.tankCount()==2 and r.tankSpace()==16000 and r.selectTank()==1)
+                assert(t.getTankLevelInSlot()==1000 and t.drain() and r.tankLevel()==1000)
+                assert(t.getTankCapacity(0)==1000 and r.fill(0) and t.getTankLevel(0)==1000)
+                assert(t.getFluidInTank(0,1).name=="minecraft:water" and r.drain(0))
+                assert(r.tankLevel()==1000 and not r.drain(0))
+                r.select(2)
+                assert(not t.drain() and r.tankLevel()==1000)
+                assert(r.compareFluid(1) and r.drain(1) and r.tankLevel()==2000)
+                assert(r.transferFluidTo(2,500) and r.compareFluidTo(2))
+                assert(t.getFluidInInternalTank(2).amount==500 and not r.fill(1,500))
+                assert(r.fill(1) and r.tankLevel()==500)
+                assert(r.selectTank(2)==2 and r.transferFluidTo(1) and r.tankLevel()==0)
+                assert(t.drain() and r.transferFluidTo(1) and t.getFluidInInternalTank().name=="minecraft:water")
+                """);
+        test.assertTrue(pc.cargo.getItem(0).is(Items.BUCKET) && pc.cargo.getItem(1).is(Items.BUCKET)
+                && level.getBlockState(pos.above()).is(Blocks.WATER),"Fluid loss");
+        var loaded = reloadRobot(test,pc);
+        checkUpgrades(test,loaded,"""
+                r.select(1)
+                assert(r.selectTank()==2 and r.tankLevel(1)==1000)
+                assert(get("tank_controller").getFluidInInternalTank(1).name=="minecraft:lava")
+                assert(get("tank_controller").fill() and r.tankLevel()==0)
+                """);
+        test.assertTrue(loaded.cargo.getItem(0).is(Items.WATER_BUCKET),"Lost saved fluid");
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotTrading(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "trading_upgrade");
+        var trader = test.spawn(net.minecraft.world.entity.EntityTypes.VILLAGER,POS.east());
+        var offer = new net.minecraft.world.item.trading.MerchantOffer(new net.minecraft.world.item.trading.ItemCost(Items.EMERALD,2),
+                new ItemStack(Items.BREAD,3),1,1,0);
+        trader.getOffers().clear();
+        trader.getOffers().add(offer);
+        pc.cargo.setItem(0,new ItemStack(Items.EMERALD,3));
+        for (int i = 1; i < pc.cargo.size(); i++) pc.cargo.setItem(i,new ItemStack(Items.STONE,64));
+        checkUpgrades(test,pc,"""
+                local t=get("trading")
+                for _,v in ipairs(t.getTrades()) do
+                  if v.output.name=="minecraft:bread" and v.input.size==2 then
+                    local ok,why=t.trade(v.id)
+                    assert(not ok and why=="no space")
+                  end
+                end
+                """);
+        test.assertTrue(offer.getUses()==0 && pc.cargo.countItem(Items.EMERALD)==3, "Charged for failed trade");
+        pc.toggle();
+        pc.cargo.setItem(1,ItemStack.EMPTY);
+        checkUpgrades(test,pc,"""
+                local t=get("trading")
+                for _,v in ipairs(t.getTrades()) do
+                  if v.output.name=="minecraft:bread" and v.input.size==2 then
+                    assert(t.trade(v.id) and not t.trade(v.id) and r.count()==1)
+                    break
+                  end
+                end
+                """);
+        test.assertTrue(offer.isOutOfStock() && pc.cargo.countItem(Items.BREAD)==3, "Trade failed");
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotUpgrades(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "inventory_upgrade", "inventory_controller_upgrade", "crafting_upgrade",
+                "battery_upgrade_3", "tractor_beam_upgrade", "experience_upgrade");
+        test.assertTrue(pc.cargo.size() == 43 && pc.power().capacity() == 40000, "Wrong inventory or battery");
+        var pos = pc.getBlockPos();
+        var level = test.getLevel();
+        level.setBlockAndUpdate(pos.above(), Blocks.CHEST.defaultBlockState());
+        var chest = (net.minecraft.world.Container)level.getBlockEntity(pos.above());
+        chest.setItem(5, new ItemStack(Items.DIAMOND, 5));
+        pc.cargo.setItem(0, new ItemStack(Items.OAK_PLANKS, 2));
+        pc.cargo.setItem(4, new ItemStack(Items.OAK_PLANKS, 2));
+        pc.cargo.setItem(12, new ItemStack(Items.IRON_AXE));
+        pc.cargo.setItem(13, new ItemStack(Items.EXPERIENCE_BOTTLE));
+        var loose = new net.minecraft.world.entity.item.ItemEntity(level, pos.getX()+2, pos.getY(), pos.getZ(), new ItemStack(Items.GOLD_INGOT));
+        loose.setNoPickUpDelay();
+        level.addFreshEntity(loose);
+        firmware(pc, """
+                local function get(t) return component.proxy(assert(component.list(t)(), t)) end
+                local r, inv = get("robot"), get("inventory_controller")
+                assert(r.inventorySize() == 43 and inv.getInventorySize(1) == 27)
+                assert(inv.getStackInSlot(1,6).size == 5 and inv.getStackInInternalSlot(13).name == "minecraft:iron_axe")
+                r.select(13)
+                assert(inv.equip() and r.durability() == 1)
+                assert(inv.getInventoryName(1) == "minecraft:chest")
+                assert(inv.getAllStacks(1)[6].name == "minecraft:diamond")
+                r.select(43)
+                assert(inv.suckFromSlot(1,6,3)==3 and r.count()==3)
+                assert(inv.dropIntoSlot(1,7,1) and r.count()==2)
+                r.select(16)
+                local ok, n = get("crafting").craft(8)
+                assert(ok and n == 8 and r.count()==8)
+                r.select(14)
+                local xp = get("experience")
+                assert(xp.consume() and xp.level() > 0)
+                assert(get("tractor_beam").suck())
+                r.setLightColor(0xabcdef)
+                while true do computer.pullSignal() end
+                """);
+        pc.toggle();
+        for (int i = 0; i < 180; i++) step(pc);
+        test.assertTrue(pc.powered() && pc.robot.lightColor() == 0xabcdef && pc.cargo.getItem(43).is(Items.IRON_AXE)
+                && pc.cargo.getItem(15).is(Items.STICK) && pc.cargo.getItem(42).getCount() == 2
+                && chest.getItem(6).getCount() == 1 && !loose.isAlive(), "Upgrade callbacks failed " + pc.error());
+        pc.toggle();
+        var saved = level.getBlockEntity(pos).saveWithFullMetadata(level.registryAccess());
+        level.removeBlockEntity(pos);
+        level.setBlockEntity(BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, level.registryAccess()));
+        var loaded = (RobotComputer)test.getBlockEntity(POS, RobotEntity.class).computer();
+        test.assertTrue(loaded.cargo.size() == 43 && loaded.cargo.getItem(43).is(Items.IRON_AXE)
+                && loaded.cargo.getItem(42).getCount() == 2, "Upgrade inventory did not survive a reload");
+        level.destroyBlock(pos, true);
+        var packed = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                new net.minecraft.world.phys.AABB(pos)).stream().map(net.minecraft.world.entity.item.ItemEntity::getItem)
+                .filter(stack -> stack.is(OCBlocks.ROBOT.get().asItem())).findFirst().orElseThrow();
+        test.setBlock(POS, OCBlocks.DISASSEMBLER.get());
+        var machine = test.getBlockEntity(POS, WorkshopEntity.class);
+        machine.slots.setItem(13, packed.copy());
+        test.setBlock(POS.east(), OCBlocks.ASSEMBLER.get());
+        for (int i = 0; i < 2000; i++) machine.tick();
+        var returned = test.getBlockEntity(POS.east(), WorkshopEntity.class).slots;
+        test.assertTrue(returned.getItem(14).is(item("inventory_upgrade").getItem())
+                && returned.getItem(19).has(DataComponents.CUSTOM_DATA), "Lost installed upgrades or XP");
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotItemInventory(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "inventory_controller_upgrade");
+        var box = new ItemStack(Items.SHULKER_BOX);
+        pc.cargo.setItem(0, box);
+        pc.cargo.setItem(1, new ItemStack(Items.OAK_PLANKS, 5));
+        pc.cargo.setItem(2, new ItemStack(Items.SPRUCE_PLANKS));
+        pc.cargo.setItem(3, new ItemStack(Items.SHULKER_BOX));
+        test.setBlock(POS.above(), Blocks.CHEST);
+        var chest = (net.minecraft.world.Container)test.getLevel().getBlockEntity(pc.getBlockPos().above());
+        chest.setItem(0, new ItemStack(Items.OAK_PLANKS));
+        chest.setItem(1, new ItemStack(Items.SPRUCE_PLANKS));
+        firmware(pc, """
+                local r = component.proxy(component.list("robot")())
+                local i = component.proxy(component.list("inventory_controller")())
+                assert(i.getItemInventorySize(1) == 27 and i.getItemInventorySize(2) == 0)
+                r.select(2)
+                assert(i.isEquivalentTo(3) and not i.isEquivalentTo(1))
+                assert(i.areStacksEquivalent(1,1,2) and i.getSlotMaxStackSize(1,1) == 64 and i.getSlotMaxStackSize(1,3) == 0)
+                assert(i.dropIntoItemInventory(1,27,3) == 3 and r.count() == 2)
+                assert(i.suckFromItemInventory(1,27,1) == 1 and r.count() == 3)
+                r.select(4)
+                assert(i.dropIntoItemInventory(1,1) == 0 and r.count() == 1)
+                r.setLightColor(0xabcdef)
+                while true do computer.pullSignal() end
+                """);
+        pc.toggle();
+        for (int i = 0; i < 140; i++) step(pc);
+        test.assertTrue(pc.robot.lightColor() == 0xabcdef && pc.cargo.count(1) == 3
+                && box.get(DataComponents.CONTAINER).itemCopies().toList().get(26).getCount() == 2,
+                "Item inventory transfer failed " + pc.error());
+        pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotCraftingCapacity(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "crafting_upgrade");
+        for (int i = 0; i < pc.cargo.size(); i++) pc.cargo.setItem(i, new ItemStack(Items.STONE, 64));
+        for (int i : new int[]{0,1,2,4,5,6,8,9,10}) pc.cargo.setItem(i, new ItemStack(Items.IRON_INGOT, 2));
+        firmware(pc, """
+                local craft = component.proxy(component.list("crafting")()).craft
+                local r = component.proxy(component.list("robot")())
+                assert(not craft(1) and r.count() == 2)
+                r.select(27)
+                assert(r.drop(1))
+                local ok, n = craft(1)
+                assert(ok and n == 1 and r.count(1) == 1)
+                r.setLightColor(0xabcdef)
+                while true do computer.pullSignal() end
+                """);
+        pc.toggle();
+        for (int i = 0; i < 90; i++) step(pc);
+        test.assertTrue(pc.robot.lightColor() == 0xabcdef && pc.cargo.getItem(26).is(Items.IRON_BLOCK)
+                && pc.cargo.countItem(Items.IRON_INGOT) == 9, "Craft was not atomic " + pc.error());
+        pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotPowerUpgrades(GameTestHelper test) throws Exception {
+        test.setTime(6000);
+        var pc = upgraded(test, "generator_upgrade", "solar_generator_upgrade", "battery_upgrade_1");
+        var old = OCConfig.UNLIMITED_POWER.get();
+        try {
+            OCConfig.UNLIMITED_POWER.set(false);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+            pc.power().configure(30000, 500, false);
+            pc.cargo.setItem(0, new ItemStack(Items.COAL, 3));
+            firmware(pc, """
+                    local g = component.proxy(component.list("generator")())
+                    assert(g.insert(3))
+                    assert(g.count() >= 2)
+                    assert(g.remove(1))
+                    component.proxy(component.list("robot")()).setLightColor(0xabcdef)
+                    while true do computer.pullSignal() end
+                    """);
+            pc.toggle();
+            for (int i = 0; i < 120; i++) step(pc);
+            test.assertTrue(pc.powered() && pc.robot.lightColor() == 0xabcdef && pc.power().stored() > 500
+                    && pc.cargo.count(0) == 1, "No generator power " + pc.error());
+            pc.toggle();
+            var level = test.getLevel();
+            var pos = pc.getBlockPos();
+            var saved = level.getBlockEntity(pos).saveWithFullMetadata(level.registryAccess());
+            double stored = pc.power().stored();
+            level.removeBlockEntity(pos);
+            level.setBlockEntity(BlockEntity.loadStatic(pos, level.getBlockState(pos), saved, level.registryAccess()));
+            pc = (RobotComputer)test.getBlockEntity(POS, RobotEntity.class).computer();
+            pc.upgrades.tick();
+            test.assertTrue(pc.power().stored() == stored + 5, "Missing solar or generator power after reload "+(pc.power().stored()-stored)+" bright="+level.isBrightOutside()+" sky="+level.canSeeSky(pos.above())+" rain="+level.isRainingAt(pos.above())+" above="+level.getBlockState(pos.above()));
+            stored = pc.power().stored();
+            level.setBlockAndUpdate(pos.above(), Blocks.STONE.defaultBlockState());
+            pc.upgrades.tick();
+            test.assertTrue(pc.power().stored() == stored + 4, "Covered solar panel still generating power");
+            var charger = BuiltInRegistries.BLOCK.getValue(OpenComputers.id("charger"));
+            test.assertTrue(charger != Blocks.AIR, "Missing charger");
+            test.setBlock(POS.east(), charger);
+            var source = test.getBlockEntity(POS.east(), PowerEntity.class);
+            source.battery().charge(150);
+            double before = pc.power().stored();
+            source.tickPower();
+            test.assertTrue(pc.power().stored() == before + 100 && source.battery().stored() == 50, "Charger transfer");
+        } finally {
+            OCConfig.UNLIMITED_POWER.set(old);
+            OCConfig.SPEC.resetCaches(ModConfigSpec.RestartType.GAME);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotInventoryActions(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        test.setBlock(POS, OCBlocks.ROBOT.get());
+        var pc = (RobotComputer)test.getBlockEntity(POS, RobotEntity.class).computer();
+        var pos = pc.getBlockPos();
+        var r = new Component<>(li.cil.oc.core.device.Robot.TYPE, pc.robot);
+        li.cil.oc.core.component.CallContext context = (n,a) -> true;
+        level.setBlockAndUpdate(pos.above(), Blocks.CHEST.defaultBlockState());
+        var chest = (net.minecraft.world.Container)level.getBlockEntity(pos.above());
+        pc.cargo.setItem(2, new ItemStack(Items.CHEST, 6));
+        r.invoke("select", context, 3);
+        test.assertTrue(Boolean.TRUE.equals(r.invoke("compare", context, 1)[0]), "Cannot compare a chest");
+        test.assertTrue(Boolean.TRUE.equals(r.invoke("drop", context, 1, 4)[0]) && chest.countItem(Items.CHEST) == 4
+                && pc.cargo.count(2) == 2, "Failed to insert into a chest");
+        test.assertTrue(Integer.valueOf(3).equals(r.invoke("suck", context, 1, 3)[0]) && pc.cargo.count(2) == 5
+                && chest.countItem(Items.CHEST) == 1, "Partial extraction lost items");
+        chest.setItem(0, new ItemStack(Items.CHEST, 63));
+        test.assertTrue(Boolean.TRUE.equals(r.invoke("drop", context, 1, 3)[0]) && chest.countItem(Items.CHEST) == 66
+                && pc.cargo.count(2) == 2, "Stopped at the first partial stack");
+        test.assertTrue(Integer.valueOf(3).equals(r.invoke("suck", context, 1, 3)[0]), "Could not refill cargo");
+        for (int i = 0; i < chest.getContainerSize(); i++) chest.setItem(i, new ItemStack(Items.STONE, 64));
+        test.assertTrue(Boolean.FALSE.equals(r.invoke("drop", context, 1)[0]) && pc.cargo.count(2) == 5,
+                "Full chest ate the stack");
+        test.assertTrue(Boolean.TRUE.equals(r.invoke("drop", context, 3, 2)[0]), "World drop failed");
+        var dropped = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                new net.minecraft.world.phys.AABB(pos.north())).getFirst();
+        test.assertTrue(Boolean.FALSE.equals(r.invoke("suck", context, 3)[0]), "Ignored pickup delay");
+        dropped.setNoPickUpDelay();
+        dropped.setTarget(UUID.randomUUID());
+        test.assertTrue(Boolean.FALSE.equals(r.invoke("suck", context, 3, 1)[0]) && dropped.getItem().getCount() == 2,
+                "Ignored pickup ownership");
+        dropped.setTarget(null);
+        test.assertTrue(Integer.valueOf(1).equals(r.invoke("suck", context, 3, 1)[0])
+                && dropped.getItem().getCount() == 1 && pc.cargo.count(2) == 4, "World pickup lost items");
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotToolsAndCombat(GameTestHelper test) throws Exception {
+        var level = test.getLevel();
+        test.setBlock(POS, OCBlocks.ROBOT.get());
+        var pc = (RobotComputer)test.getBlockEntity(POS, RobotEntity.class).computer();
+        var pos = pc.getBlockPos();
+        var r = new Component<>(li.cil.oc.core.device.Robot.TYPE, pc.robot);
+        li.cil.oc.core.component.CallContext context = (n,a) -> true;
+        level.setBlockAndUpdate(pos.north(), Blocks.DIRT.defaultBlockState());
+        pc.cargo.setItem(27, new ItemStack(Items.IRON_HOE));
+        test.assertTrue(Boolean.TRUE.equals(r.invoke("use", context, 3, 1)[0])
+                && level.getBlockState(pos.north()).is(Blocks.FARMLAND)
+                && (double)r.invoke("durability", context)[0] < 1, "Hoe was not used");
+        level.removeBlock(pos.north(), false);
+        var mob = net.minecraft.world.entity.EntityTypes.COW.create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+        mob.setPos(Vec3.atBottomCenterOf(pos.north()));
+        level.addFreshEntity(mob);
+        pc.cargo.setItem(27, new ItemStack(Items.IRON_SWORD));
+        float before = mob.getHealth();
+        test.assertTrue(Boolean.TRUE.equals(r.invoke("swing", context, 3)[0]) && mob.getHealth() <= before - 5
+                && pc.cargo.getItem(27).isDamaged(), "Equipped weapon did not hit " + mob.getHealth());
+        mob.discard();
+        var sword = pc.cargo.getItem(27);
+        sword.setDamageValue(sword.getMaxDamage() - 1);
+        for (int i = 0; i < 2; i++) {
+            var next = net.minecraft.world.entity.EntityTypes.COW.create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            next.setPos(Vec3.atBottomCenterOf(pos.north()));
+            level.addFreshEntity(next);
+            test.assertTrue(Boolean.TRUE.equals(r.invoke("swing", context, 3)[0]) && pc.cargo.getItem(27).isEmpty(),
+                    "Sword did not break");
+            if (i == 1) test.assertTrue(next.getHealth() == next.getMaxHealth() - 1, "Retained broken sword damage");
+            next.discard();
+        }
+        pc.cargo.setItem(27, new ItemStack(Items.BOW));
+        test.assertFalse(Boolean.TRUE.equals(r.invoke("use", context, 3, null, false, 1)[0]), "Shot with no arrows");
+        pc.cargo.setItem(5, new ItemStack(Items.ARROW, 2));
+        test.assertTrue(Boolean.TRUE.equals(r.invoke("use", context, 3, null, false, 1)[0])
+                && pc.cargo.count(5) == 1 && pc.cargo.getItem(27).isDamaged(), "Bow did not consume one arrow");
+        test.succeed();
+    }
+
+    @GameTest
+    public void testRobotProtectedMob(GameTestHelper test) throws Exception {
+        test.setBlock(POS, OCBlocks.ROBOT.get());
+        var pc = (RobotComputer)test.getBlockEntity(POS, RobotEntity.class).computer();
+        var r = new Component<>(li.cil.oc.core.device.Robot.TYPE, pc.robot);
+        li.cil.oc.core.component.CallContext context = (n,a) -> true;
+        var cow = net.minecraft.world.entity.EntityTypes.COW.create(test.getLevel(), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+        cow.setPos(Vec3.atBottomCenterOf(pc.getBlockPos().north()));
+        test.getLevel().addFreshEntity(cow);
+        var id = cow.getUUID();
+        net.fabricmc.fabric.api.event.player.AttackEntityCallback.EVENT.register((p,l,h,e,hit) ->
+                id.equals(e.getUUID()) ? InteractionResult.FAIL : InteractionResult.PASS);
+        net.fabricmc.fabric.api.event.player.UseEntityCallback.EVENT.register((p,l,h,e,hit) ->
+                id.equals(e.getUUID()) ? InteractionResult.FAIL : InteractionResult.PASS);
+        pc.cargo.setItem(27, new ItemStack(Items.BUCKET));
+        test.assertTrue(Boolean.FALSE.equals(r.invoke("use", context, 3)[0])
+                && pc.cargo.getItem(27).is(Items.BUCKET), "Milked protected cow");
+        pc.cargo.setItem(27, new ItemStack(Items.IRON_SWORD));
+        test.assertTrue(Boolean.FALSE.equals(r.invoke("swing", context, 3)[0])
+                && cow.getHealth() == cow.getMaxHealth() && !pc.cargo.getItem(27).isDamaged(), "Hit protected cow");
+        test.succeed();
+    }
+
     @GameTest
     public void testRobotTerrain(GameTestHelper test) throws Exception {
         var level = test.getLevel();
@@ -3540,6 +4561,1315 @@ public class ComputerCaseGameTest {
                     && pc.getBlockPos().equals(pos), "Destroyed obstacle " + block);
             if (block == Blocks.TORCH) test.assertTrue(detected.kind().equals("passable"), "Wrong torch detection");
         }
+        test.succeed();
+    }
+
+    private static WiredEntity machineBlock(GameTestHelper test, BlockPos pos, String name) {
+        var block = BuiltInRegistries.BLOCK.getValue(OpenComputers.id(name));
+        test.assertTrue(block != Blocks.AIR && block.asItem() != Items.AIR, "Missing " + name);
+        test.setBlock(pos, block);
+        return test.getBlockEntity(pos, WiredEntity.class);
+    }
+
+    @GameTest
+    public void waypointNavigation(GameTestHelper test) throws Exception {
+        var pc = upgraded(test, "navigation_upgrade");
+        var beacon = machineBlock(test, POS.east(2), "waypoint");
+        var probe = pc.grid.network.addComputer(UUID.randomUUID(), (n,a) -> true);
+        try {
+            probe.connect(beacon.port);
+            var id = beacon.port.address();
+            probe.invoke(id, "setLabel", "123456789012345678901234567890123");
+            test.assertTrue(probe.invoke(id, "getLabel")[0].equals("12345678901234567890123456789012"), "Label limit");
+            probe.invoke(id, "setLabel", "dock");
+            test.setBlock(POS.east(2).above(), Blocks.REDSTONE_BLOCK);
+            checkUpgrades(test, pc, """
+                    local nav=get("navigation")
+                    local w=nav.findWaypoints(4)[1]
+                    assert(#nav.findWaypoints(1)==0 and w.address=="%s" and w.label=="dock")
+                    assert(w.redstone==15 and w.position[1]==2 and w.position[3]==-1)
+                    """.formatted(id));
+        } finally { probe.remove(); }
+        test.succeed();
+    }
+
+    @GameTest
+    public void splitNetwork(GameTestHelper test) throws Exception {
+        var gate = machineBlock(test, POS, "net_splitter");
+        var device = machineBlock(test, POS.east(), "geolyzer");
+        var probe = gate.grid.network.addComputer(UUID.randomUUID(), (n,a) -> true);
+        try {
+            probe.connect(gate.port);
+            var id = gate.port.address();
+            test.assertTrue(!probe.components().containsValue("geolyzer"), "Default side leaks");
+            test.assertTrue((boolean)probe.invoke(id,"open",5)[0] && probe.components().containsValue("geolyzer"), "Open");
+            test.assertTrue(!(boolean)probe.invoke(id,"open",5)[0], "Reopened");
+            test.setBlock(POS.above(), Blocks.REDSTONE_BLOCK);
+            test.assertTrue(!probe.canReach(device.port.address()), "Failed to invert");
+            probe.invoke(id,"setSides",java.util.Map.of(5.0,true));
+            test.assertTrue(probe.canReach(device.port.address()), "Cannot configure inverted side");
+            test.setBlock(POS.above(), Blocks.AIR);
+            test.assertTrue(!probe.canReach(device.port.address()), "Lost settings");
+        } finally { probe.remove(); }
+        test.succeed();
+    }
+
+    @GameTest
+    public void carpetPower(GameTestHelper test) {
+        var cell = (PowerEntity)machineBlock(test, POS, "carpeted_capacitor");
+        machineBlock(test, POS.east(), "capacitor");
+        cell.grid.flush();
+        test.assertTrue(cell.battery().capacity()==2400, "Mixed capacitor bank");
+        test.spawn(net.minecraft.world.entity.EntityTypes.SHEEP, POS.above());
+        for (int i=0; i<20; i++) cell.tickPower();
+        test.assertTrue(cell.battery().stored()==0, "Single sheep charged");
+        test.spawn(net.minecraft.world.entity.EntityTypes.SHEEP, POS.above());
+        for (int i=0; i<20; i++) cell.tickPower();
+        test.assertTrue(cell.battery().stored()==3, "Pair did not charge");
+        test.succeed();
+    }
+
+    @GameTest
+    public void transposerRouting(GameTestHelper test) throws Exception {
+        var bridge = machineBlock(test, POS, "transposer");
+        var probe = bridge.grid.network.addComputer(UUID.randomUUID(), (n,a) -> true);
+        try {
+            probe.connect(bridge.port);
+            var id = bridge.port.address();
+            test.setBlock(POS.west(), Blocks.BARREL);
+            test.setBlock(POS.east(), Blocks.BARREL);
+            var source = (net.minecraft.world.Container)test.getLevel().getBlockEntity(bridge.getBlockPos().west());
+            var sink = (net.minecraft.world.Container)test.getLevel().getBlockEntity(bridge.getBlockPos().east());
+            source.setItem(0,new ItemStack(Items.APPLE,10));
+            sink.setItem(2,new ItemStack(Items.APPLE,61));
+            test.assertTrue(probe.invoke(id,"getInventorySize",4)[0].equals(27), "Missing inventory");
+            test.assertTrue(probe.invoke(id,"transferItem",4,5,8,1,3)[0].equals(3)
+                    && source.getItem(0).getCount()==7 && sink.getItem(2).getCount()==64, "Partial transfer");
+            test.assertTrue(probe.invoke(id,"transferItem",4,5,1,1,3)[0].equals(0)
+                    && source.getItem(0).getCount()==7, "Full destination ate items");
+            test.setBlock(POS.above(),Blocks.FURNACE);
+            test.assertTrue(probe.invoke(id,"transferItem",4,1)[0].equals(0)
+                    && source.getItem(0).getCount()==7, "Inserted through furnace output");
+            test.setBlock(POS.north(),Blocks.LAVA_CAULDRON);
+            test.setBlock(POS.south(),Blocks.CAULDRON);
+            test.assertTrue(!(boolean)probe.invoke(id,"transferFluid",2,3,500)[0]
+                    && probe.invoke(id,"getTankLevel",2)[0].equals(1000), "Lost partial bucket");
+            test.assertTrue(probe.invoke(id,"transferFluid",2,3)[1].equals(1000)
+                    && probe.invoke(id,"getTankLevel",2)[0].equals(0)
+                    && probe.invoke(id,"getTankLevel",3)[0].equals(1000), "Fluid balance");
+        } finally { probe.remove(); }
+        test.succeed();
+    }
+
+    @GameTest
+    public void adapterNeighbors(GameTestHelper test) throws Exception {
+        test.setBlock(POS.east(), Blocks.NOTE_BLOCK);
+        test.setBlock(POS.above(), Blocks.BARREL);
+        var adapter = machineBlock(test, POS, "adapter");
+        var probe = adapter.grid.network.addComputer(UUID.randomUUID(), (n,a) -> true);
+        try {
+            probe.connect(adapter.port);
+            var note = probe.components().entrySet().stream().filter(e -> e.getValue().equals("note_block")).findFirst().orElseThrow().getKey();
+            test.assertTrue((boolean)probe.invoke(note,"setPitch",25)[0] && probe.invoke(note,"getPitch")[0].equals(25), "Wrong pitch");
+            test.setBlock(POS.east(),Blocks.AIR);
+            test.assertTrue(!probe.components().containsKey(note),"Ghost driver");
+            var player = near(test);
+            var upgrade = item("inventory_controller_upgrade");
+            var pos = adapter.getBlockPos();
+            var hit = new BlockHitResult(Vec3.atCenterOf(pos),Direction.NORTH,pos,false);
+            adapter.getBlockState().useItemOn(upgrade, test.getLevel(),player,InteractionHand.MAIN_HAND,hit);
+            var controller = probe.components().entrySet().stream().filter(e -> e.getValue().equals("inventory_controller")).findFirst().orElseThrow().getKey();
+            test.assertTrue(upgrade.isEmpty() && probe.invoke(controller,"getInventorySize",1)[0].equals(27), "Adapter controller");
+            adapter.getBlockState().useWithoutItem(test.getLevel(),player,hit);
+            test.assertTrue(!probe.components().containsKey(controller), "Ghost upgrade");
+        } finally { probe.remove(); }
+        test.succeed();
+    }
+
+    @GameTest
+    public void microcontrollerAssembly(GameTestHelper test) throws Exception {
+        test.setBlock(POS, OCBlocks.ASSEMBLER.get());
+        var bench = test.getBlockEntity(POS, WorkshopEntity.class);
+        var frame = item("microcontroller_case_1");
+        test.assertTrue(WorkshopEntity.accepts(10,frame,ItemStack.EMPTY), "Missing microcontroller assembly");
+        test.assertTrue(!WorkshopEntity.accepts(6,item("hard_drive_1"),frame)
+                && !WorkshopEntity.accepts(11,item("screen_1"),frame)
+                && !WorkshopEntity.accepts(2,item("ram_1"),frame)
+                && !WorkshopEntity.accepts(15,item("piston_upgrade"),frame), "Invalid sockets");
+        bench.slots.setItem(10,frame);
+        bench.slots.setItem(0,item("cpu_1"));
+        bench.slots.setItem(1,item("ram_2"));
+        bench.slots.setItem(3,item("redstone_card"));
+        bench.slots.setItem(14,item("piston_upgrade"));
+        test.assertTrue(!bench.command(0,true),"Assembled without EEPROM");
+        bench.slots.setItem(8,item("eeprom"));
+        test.assertTrue(bench.command(0,true),"Creative assembly");
+        var packed = bench.slots.removeItemNoUpdate(13);
+        test.assertTrue(packed.is(item("microcontroller").getItem()) && bench.canDisassemble(packed),"Recovery");
+        var pc = (ComputerCaseEntity)machineBlock(test,POS,"microcontroller");
+        pc.applyComponentsFromItemStack(packed);
+        var external = machineBlock(test,POS.east(),"geolyzer");
+        var probe = pc.grid.network.addComputer(UUID.randomUUID(),(n,a) -> true);
+        try {
+            probe.connect(external.port);
+            var id = probe.components().entrySet().stream().filter(e -> e.getValue().equals("microcontroller")).findFirst().orElseThrow().getKey();
+            firmware(pc,"""
+                    assert(not next(component.list("geolyzer",true)))
+                    local m=component.proxy(assert(component.list("microcontroller",true)()))
+                    assert(m.isRunning() and m.isSideOpen(5) and m.setSideOpen(5,false))
+                    assert(component.list("piston",true)())
+                    component.invoke(assert(component.list("redstone",true)()),"setOutput",1,12)
+                    while true do computer.pullSignal() end
+                    """);
+            test.assertTrue((boolean)probe.invoke(id,"start")[0],"Remote start");
+            for (int i=0; i<100 && pc.signal(Direction.UP)!=12; i++) step(pc);
+            test.assertTrue(pc.signal(Direction.UP)==12 && !(boolean)probe.invoke(id,"isSideOpen",5)[0]
+                    && !probe.components().containsValue("piston"),"Isolation or firmware failed " + pc.error());
+            test.assertTrue((boolean)probe.invoke(id,"stop")[0] && !pc.powered(),"Remote stop");
+        } finally { probe.remove(); }
+        test.succeed();
+    }
+
+    private static void printTicks(WiredEntity printer, int count) {
+        var level = printer.getLevel();
+        var state = printer.getBlockState();
+        var ticker = state.getTicker(level,(net.minecraft.world.level.block.entity.BlockEntityType<BlockEntity>)printer.getType());
+        for (int i=0; i<count; i++) ticker.tick(level,printer.getBlockPos(),state,printer);
+    }
+
+    @GameTest
+    public void printerJob(GameTestHelper test) throws Exception {
+        var printer = machineBlock(test,POS,"printer");
+        var level = test.getLevel();
+        var probe = printer.grid.network.addComputer(UUID.randomUUID(),(n,a) -> true);
+        try {
+            probe.connect(printer.port);
+            var id = printer.port.address();
+            test.assertTrue(probe.invoke(id,"commit")[0]==null,"Empty print");
+            probe.invoke(id,"setLabel","Blue step");
+            probe.invoke(id,"setButtonMode",true);
+            probe.invoke(id,"setRedstoneEmitter",9);
+            probe.invoke(id,"setLightLevel",6);
+            probe.invoke(id,"setCollidable",true,false);
+            probe.invoke(id,"addShape",0,0,0,16,4,16,"minecraft:stone",false,0x4050ff);
+            probe.invoke(id,"addShape",0,0,0,16,2,16,"minecraft:stone",true);
+            test.assertTrue((boolean)probe.invoke(id,"commit",1)[0],"Could not commit");
+            printTicks(printer,120);
+            var inv = (net.minecraft.world.Container)printer;
+            test.assertTrue(inv.isEmpty(),"Printed for free");
+            var player = near(test);
+            var menu = ((MenuProvider)printer).createMenu(1,player.getInventory(),player);
+            test.assertTrue(menu.getSlot(0).mayPlace(item("chamelium")) && menu.getSlot(2).mayPlace(item("ink_cartridge"))
+                    && !menu.getSlot(3).mayPlace(item("chamelium")), "Printer slot restrictions");
+            inv.setItem(0,item("chamelium").copyWithCount(2));
+            inv.setItem(2,item("ink_cartridge"));
+            printTicks(printer,40);
+            test.assertTrue(probe.invoke(id,"status")[0].equals("busy"),"No print in progress");
+            probe.invoke(id,"reset");
+            var pos = printer.getBlockPos();
+            var saved = printer.saveWithFullMetadata(level.registryAccess());
+            level.removeBlockEntity(pos);
+            level.setBlockEntity(BlockEntity.loadStatic(pos,level.getBlockState(pos),saved,level.registryAccess()));
+            printer = test.getBlockEntity(POS,WiredEntity.class);
+            inv = (net.minecraft.world.Container)printer;
+            printTicks(printer,220);
+            var result = inv.removeItemNoUpdate(3);
+            test.assertTrue(result.is(item("print").getItem()) && result.getCount()==1
+                    && result.getHoverName().getString().equals("Blue step")
+                    && inv.getItem(2).is(item("empty_ink_cartridge").getItem()), "Lost print or cartridge");
+            var at = pos.east();
+            level.setBlockAndUpdate(at,BuiltInRegistries.BLOCK.getValue(OpenComputers.id("print")).defaultBlockState());
+            level.getBlockEntity(at).applyComponentsFromItemStack(result);
+            var state = level.getBlockState(at);
+            test.assertTrue(state.getCollisionShape(level,at).bounds().maxY==0.25 && state.getLightEmission()==6,"Printed bounds");
+            state.useWithoutItem(level,player,new BlockHitResult(Vec3.atCenterOf(at),Direction.UP,at,false));
+            state = level.getBlockState(at);
+            test.assertTrue(state.getCollisionShape(level,at).isEmpty() && level.getSignal(at,Direction.NORTH)==9,"Active print");
+            state.tick(level,at,level.getRandom());
+            test.assertTrue(level.getSignal(at,Direction.NORTH)==0,"Button stuck");
+        } finally { probe.remove(); }
+        test.succeed();
+    }
+
+    @GameTest
+    public void bareMicrocontroller(GameTestHelper test) {
+        test.setBlock(POS, OCBlocks.ASSEMBLER.get());
+        var bench = test.getBlockEntity(POS,WorkshopEntity.class);
+        bench.slots.setItem(10,item("microcontroller_case_2"));
+        bench.slots.setItem(0,item("cpu_1"));
+        bench.slots.setItem(1,item("ram_2"));
+        bench.slots.setItem(8,item("eeprom"));
+        test.assertTrue(bench.command(0,true),"Bare assembly");
+        var packed = bench.slots.removeItemNoUpdate(13);
+        test.assertTrue(bench.canDisassemble(packed),"Lost empty upgrade slots");
+        var pc = (ComputerCaseEntity)machineBlock(test,POS,"microcontroller");
+        pc.applyComponentsFromItemStack(packed);
+        test.assertTrue(pc.inventory().getItem(0).is(item("cpu_1").getItem()) && pc.tier()==2,"Lost packed CPU");
+        var level = test.getLevel();
+        var pos = pc.getBlockPos();
+        var saved = pc.saveWithFullMetadata(level.registryAccess());
+        level.removeBlockEntity(pos);
+        level.setBlockEntity(BlockEntity.loadStatic(pos,level.getBlockState(pos),saved,level.registryAccess()));
+        pc = test.getBlockEntity(POS,ComputerCaseEntity.class);
+        test.assertTrue(pc.tier()==2 && pc.inventory().getItem(8).is(item("eeprom").getItem()),"Lost frame on load");
+        test.succeed();
+    }
+
+    @GameTest
+    public void microcontrollerUpgrades(GameTestHelper test) throws Exception {
+        var bench = (WorkshopEntity)machineBlock(test,POS,"assembler");
+        var frame = item("microcontroller_case_creative");
+        test.assertTrue(!WorkshopEntity.accepts(3,item("graphics_card_1"),frame)
+                && !WorkshopEntity.accepts(14,item("database_upgrade_1"),frame), "Unsupported microcontroller upgrade");
+        bench.slots.setItem(10,frame);
+        bench.slots.setItem(0,item("cpu_3"));
+        bench.slots.setItem(1,item("ram_4"));
+        bench.slots.setItem(8,item("eeprom"));
+        bench.slots.setItem(3,item("redstone_card"));
+        bench.slots.setItem(14,item("transposer"));
+        bench.slots.setItem(15,item("battery_upgrade_1"));
+        bench.slots.setItem(16,item("chunkloader_upgrade"));
+        bench.slots.setItem(17,item("solar_generator_upgrade"));
+        test.assertTrue(bench.command(0,true),"Cannot assemble automation controller");
+        var packed = bench.slots.removeItemNoUpdate(13);
+        var pc = (ComputerCaseEntity)machineBlock(test,POS,"microcontroller");
+        pc.applyComponentsFromItemStack(packed);
+        test.setBlock(POS.east(),Blocks.BARREL);
+        test.setBlock(POS.west(),Blocks.BARREL);
+        var level = test.getLevel();
+        var src = (net.minecraft.world.Container)level.getBlockEntity(pc.getBlockPos().east());
+        var dst = (net.minecraft.world.Container)level.getBlockEntity(pc.getBlockPos().west());
+        src.setItem(0,new ItemStack(Items.APPLE,3));
+        firmware(pc,"""
+                local t=component.proxy(assert(component.list("transposer",true)()))
+                assert(component.list("chunkloader",true)())
+                assert(t.transferItem(5,4,2)==2)
+                component.invoke(assert(component.list("redstone",true)()),"setOutput",1,12)
+                while true do computer.pullSignal() end
+                """);
+        pc.toggle();
+        for (int i=0; i<100 && pc.signal(Direction.UP)!=12; i++) step(pc);
+        test.assertTrue(pc.power().capacity()==10500 && src.countItem(Items.APPLE)==1 && dst.countItem(Items.APPLE)==2
+                && pc.signal(Direction.UP)==12,"Microcontroller transposer failed "+pc.error());
+        pc.toggle();
+        test.succeed();
+    }
+
+    @GameTest
+    public void splitterSideRoundTrip(GameTestHelper test) throws Exception {
+        var gate = machineBlock(test,POS,"net_splitter");
+        var probe = gate.grid.network.addComputer(UUID.randomUUID(),(n,a)->true);
+        try {
+            probe.connect(gate.port);
+            var id = gate.port.address();
+            probe.invoke(id,"open",4);
+            var sides = probe.invoke(id,"getSides")[0];
+            probe.invoke(id,"close",4);
+            probe.invoke(id,"setSides",sides);
+            test.assertTrue(sides.equals(probe.invoke(id,"getSides")[0]),"Lost side on round trip");
+        } finally { probe.remove(); }
+        test.succeed();
+    }
+
+    @GameTest
+    public void microcontrollerLiveSave(GameTestHelper test) throws Exception {
+        var pc = (ComputerCaseEntity)machineBlock(test,POS,"microcontroller");
+        pc.applyComponentsFromItemStack(WorkshopEntity.sampleController());
+        firmware(pc,"""
+                local m=component.proxy(assert(component.list("microcontroller",true)()))
+                local rs=component.proxy(assert(component.list("redstone",true)()))
+                m.setSideOpen(5,false)
+                rs.setOutput(1,8)
+                while true do
+                  local event=computer.pullSignal()
+                  if event=="resume_test" then
+                    assert(m.isRunning() and not m.isSideOpen(5))
+                    rs.setOutput(1,13)
+                  end
+                end
+                """);
+        pc.toggle();
+        for (int i=0; i<100 && pc.signal(Direction.UP)!=8; i++) step(pc);
+        test.assertTrue(pc.signal(Direction.UP)==8,"Firmware never started");
+        var id = pc.port.address();
+        pc = reload(test,pc);
+        test.assertTrue(pc.port.address().equals(id),"Changed internal controller address");
+        pc.session().machine.signal("resume_test");
+        for (int i=0; i<100 && pc.signal(Direction.UP)!=13; i++) step(pc);
+        test.assertTrue(pc.signal(Direction.UP)==13,"Stale controller proxy " + pc.error());
+        test.succeed();
+    }
+
+    @GameTest
+    public void integratedGraphics(GameTestHelper test) throws Exception {
+        test.assertTrue(CaseSocket.BUS1.accepts(item("component_bus_creative"),2,true)
+                && !CaseSocket.BUS1.accepts(item("component_bus_creative"),1,true), "Creative bus slot");
+        test.assertTrue(!CaseSocket.CPU.accepts(item("apu_1"),1) && CaseSocket.CPU.accepts(item("apu_1"),2)
+                && !CaseSocket.CPU.accepts(item("apu_2"),2) && CaseSocket.CPU.accepts(item("apu_creative"),3), "APU tiers");
+        var pc = upgraded(test);
+        pc.parts.setItem(0,item("apu_2"));
+        pc.parts.setItem(3,item("network_card"));
+        checkUpgrades(test,pc,"""
+                assert(get("gpu").totalMemory()==4000 and get("gpu").maxDepth()==1 and get("modem"))
+                """);
+        pc.toggle();
+        pc.parts.setItem(0,item("cpu_3"));
+        checkUpgrades(test,pc,"assert(not component.list('gpu')())\n");
+        test.succeed();
+    }
+
+    @GameTest
+    public void apuSocket(GameTestHelper test) {
+        test.assertTrue(CaseSocket.CPU.accepts(item("apu_1"),2)
+                && !WorkshopEntity.accepts(0,item("apu_1"),item("microcontroller_case_creative")), "APU socket");
+        test.succeed();
+    }
+
+    @GameTest
+    public void dataCards(GameTestHelper test) throws Exception {
+        var pc = upgraded(test);
+        for (int tier=1; tier<=3; tier++) {
+            var card = item("data_card_"+tier);
+            test.assertTrue(CaseSocket.CARD1.accepts(card,tier) && (tier == 1 || !CaseSocket.CARD1.accepts(card,tier-1)), "Data card tier "+tier);
+            pc.parts.setItem(3,card);
+            checkUpgrades(test,pc,"""
+                    local d=get("data")
+                    local tier=%d
+                    local msg=string.char(0,255,16,0)
+                    assert(d.getLimit()==1048576 and d.decode64(d.encode64(msg))==msg)
+                    assert(d.inflate(d.deflate(msg))==msg and #d.crc32(msg)==4)
+                    assert(#d.md5(msg)==16 and #d.sha256(msg)==32)
+                    if tier>=2 then
+                      local k,iv=d.random(16),d.random(16)
+                      assert(d.decrypt(d.encrypt(msg,k,iv),k,iv)==msg and d.md5(msg,k)~=d.md5(msg))
+                      assert(not pcall(d.random,1025))
+                    else assert(not d.random) end
+                    if tier==3 then
+                      local pub,key=d.generateKeyPair(256)
+                      assert(pub.isPublic() and not key.isPublic())
+                      local copy=d.deserializeKey(pub.serialize(),pub.keyType())
+                      local sig=d.ecdsa(msg,key)
+                      assert(d.ecdsa(msg,copy,sig) and not d.ecdsa(msg.."!",pub,sig))
+                      local p2,k2=d.generateKeyPair(256)
+                      assert(d.ecdh(key,p2)==d.ecdh(k2,pub))
+                    else assert(not d.ecdsa) end
+                    """.formatted(tier));
+            pc.toggle();
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void diagnosticCard(GameTestHelper test) throws Exception {
+        var pc = upgraded(test);
+        pc.parts.setItem(3,item("debug_card"));
+        checkUpgrades(test,pc,"""
+                local d=get("debug")
+                assert(d.getX()==%d and d.getY()==%d and d.getZ()==%d)
+                assert(d.isModLoaded("opencomputers") and not d.isModLoaded("nonexistent"))
+                assert(not d.runCommand and not d.getPlayer and #d.getWorlds()>0)
+                """.formatted(pc.getBlockPos().getX(),pc.getBlockPos().getY(),pc.getBlockPos().getZ()));
+        test.succeed();
+    }
+
+    @GameTest
+    public void internetDisabledByDefault(GameTestHelper test) throws Exception {
+        var pc = upgraded(test);
+        pc.parts.setItem(3,item("internet_card"));
+        checkUpgrades(test,pc,"""
+                local i=get("internet")
+                assert(not i.isHttpEnabled() and not i.isTcpEnabled())
+                local h,why=i.request("https://example.invalid/")
+                assert(not h and why and not i.connect("example.invalid",80))
+                """);
+        test.succeed();
+    }
+
+    @GameTest
+    public void advancedRedstone(GameTestHelper test) throws Exception {
+        var pc = upgraded(test);
+        pc.parts.setItem(3,item("redstone_card_2"));
+        checkUpgrades(test,pc,"""
+                local rs=get("redstone")
+                rs.setOutput(3,9)
+                assert(rs.getOutput(3)==9)
+                assert(rs.setBundledOutput(3,15,201)==0 and rs.getBundledOutput(3)[15]==201)
+                assert(rs.getBundledInput(3,15)==0 and not pcall(rs.getBundledInput,3,16))
+                assert(rs.setWirelessFrequency(123)==0 and rs.getWirelessFrequency()==123)
+                assert(not rs.setWirelessOutput(true) and rs.getWirelessOutput())
+                """);
+        pc.parts.removeItem(3,1);
+        test.assertTrue(pc.redstone.output(3)==0,"Advanced redstone output leaked");
+        test.succeed();
+    }
+
+    @GameTest
+    public void pairedRedstoneCards(GameTestHelper test) throws Exception {
+        test.setBlock(POS, OCBlocks.CASES.get(2).get());
+        test.setBlock(POS.above(), OCBlocks.CASES.get(2).get());
+        var sender = test.getBlockEntity(POS,ComputerCaseEntity.class);
+        var receiver = test.getBlockEntity(POS.above(),ComputerCaseEntity.class);
+        for (var pc : java.util.List.of(sender,receiver)) {
+            pc.parts.setItem(0,item("cpu_3"));
+            pc.parts.setItem(1,item("ram_4"));
+            pc.parts.setItem(3,item("redstone_card_2"));
+        }
+        firmware(sender,"""
+                local rs=component.proxy(component.list("redstone")())
+                rs.setWirelessFrequency(765)
+                rs.setWirelessOutput(true)
+                rs.setBundledOutput(1,{[1]=25,[2]=300})
+                while true do computer.pullSignal() end
+                """);
+        firmware(receiver,"""
+                local rs=component.proxy(component.list("redstone")())
+                assert(not rs.getWirelessInput())
+                rs.setWirelessFrequency(765)
+                assert(rs.getWirelessInput() and rs.getBundledInput(0,1)==25 and rs.getBundledInput(0,2)==255)
+                rs.setOutput(3,6)
+                repeat
+                  local name,addr,side,old,new,color=computer.pullSignal()
+                until name=="redstone_changed" and side==0 and color==1 and old==25 and new==0
+                assert(not rs.getWirelessInput())
+                rs.setOutput(3,12)
+                while true do computer.pullSignal() end
+                """);
+        sender.toggle();
+        for(int i=0;i<60;i++) step(sender);
+        receiver.toggle();
+        for(int i=0;i<60;i++) step(receiver);
+        test.assertTrue(receiver.redstone.output(3)==6,"Missing advanced signals "+sender.error()+receiver.error());
+        sender.parts.removeItem(3,1);
+        for(int i=0;i<60;i++) step(receiver);
+        test.assertTrue(receiver.redstone.output(3)==12,"Unplugged card still transmitting "+receiver.error());
+        test.succeed();
+    }
+
+    @GameTest
+    public void relayProcessor(GameTestHelper test) {
+        test.setBlock(POS,OCBlocks.RELAY.get());
+        var block = test.getBlockEntity(POS,RelayEntity.class);
+        block.grid.flush();
+        test.assertTrue(RelayEntity.accepts(0,item("apu_1")),"Missing relay APU support");
+        block.parts.setItem(0,item("apu_1"));
+        test.assertTrue(block.relay().delay()==2,"Relay should use the CPU tier");
+        test.succeed();
+    }
+
+    @GameTest
+    public void swapProcessor(GameTestHelper test) throws Exception {
+        var pc = upgraded(test);
+        checkUpgrades(test,pc,"assert(not component.list('gpu')())\n");
+        pc.parts.setItem(0,item("apu_2"));
+        test.assertTrue(!pc.powered(),"Swapping CPU for APU kept running");
+        test.succeed();
+    }
+
+    @GameTest
+    public void bundledTables(GameTestHelper test) throws Exception {
+        var pc = upgraded(test);
+        pc.parts.setItem(3,item("redstone_card_2"));
+        checkUpgrades(test,pc,"""
+                local rs=get("redstone")
+                local prev=rs.setBundledOutput({[0]={[2]=12},[3]={[0]=1}})
+                assert(prev[0][2]==0 and rs.getBundledOutput()[0][2]==12 and rs.getBundledOutput(3,0)==1)
+                assert(not pcall(rs.setBundledOutput,{[0]={[2]=0},[1]={[16]=0}}))
+                assert(rs.getBundledOutput(0,2)==12)
+                """);
+        test.succeed();
+    }
+
+    @GameTest
+    public void redstoneCheckpoint(GameTestHelper test) throws Exception {
+        test.setBlock(POS,OCBlocks.CASES.get(2).get());
+        var pc = test.getBlockEntity(POS,ComputerCaseEntity.class);
+        pc.parts.setItem(0,item("cpu_3"));
+        pc.parts.setItem(1,item("ram_4"));
+        pc.parts.setItem(3,item("redstone_card_2"));
+        firmware(pc,"""
+                local rs=component.proxy(component.list("redstone")())
+                rs.setWirelessFrequency(8181)
+                rs.setWirelessOutput(true)
+                rs.setBundledOutput(1,2,130)
+                while true do computer.pullSignal() end
+                """);
+        pc.toggle();
+        for(int i=0;i<60;i++) step(pc);
+        pc = reload(test,pc);
+        var radio = pc.session().machine.node();
+        var id = radio.components().entrySet().stream().filter(e->e.getValue().equals("redstone")).findFirst().orElseThrow().getKey();
+        test.assertTrue((boolean)radio.invoke(id,"getWirelessOutput")[0]
+                && (int)radio.invoke(id,"getBundledOutput",1,2)[0]==130,"Live outputs lost");
+        pc.toggle();
+        firmware(pc,"while true do computer.pullSignal() end");
+        pc.toggle();
+        for(int i=0;i<20;i++) step(pc);
+        pc = reload(test,pc);
+        radio = pc.session().machine.node();
+        test.assertTrue((int)radio.invoke(id,"getWirelessFrequency")[0]==8181
+                && !(boolean)radio.invoke(id,"getWirelessOutput")[0]
+                && (int)radio.invoke(id,"getBundledOutput",1,2)[0]==0,"Old outputs returned after cold boot");
+        test.succeed();
+    }
+
+    private static ItemStack portable(GameTestHelper test,String shell,String cpu,String... upgrades) {
+        test.setBlock(POS,OCBlocks.ASSEMBLER.get());
+        var bench = test.getBlockEntity(POS,WorkshopEntity.class);
+        var base = item(shell);
+        test.assertTrue(WorkshopEntity.accepts(10,base,ItemStack.EMPTY),"Unsupported "+shell);
+        bench.slots.setItem(10,base);
+        bench.slots.setItem(0,item(cpu));
+        bench.slots.setItem(1,item(shell.startsWith("tablet") ? "ram_4" : "ram_2"));
+        bench.slots.setItem(8,item("eeprom"));
+        for(int i=0;i<upgrades.length;i++) bench.slots.setItem(14+i,item(upgrades[i]));
+        test.assertTrue(bench.command(0,true),"Could not assemble "+shell);
+        var result = bench.slots.removeItem(13,1);
+        test.assertTrue(!result.isEmpty() && result.is(item(shell.split("_")[0]).getItem()),"Wrong device");
+        return result;
+    }
+
+    @GameTest
+    public void droneAssembly(GameTestHelper test) {
+        var device = portable(test,"drone_case_1","cpu_1","inventory_upgrade","leash_upgrade");
+        var base = item("drone_case_1");
+        test.assertTrue(!WorkshopEntity.accepts(0,item("apu_1"),base)
+                && !WorkshopEntity.accepts(9,item("openos_disk"),base)
+                && !WorkshopEntity.accepts(3,item("graphics_card_1"),base)
+                && !WorkshopEntity.accepts(3,item("network_card"),base)
+                && WorkshopEntity.accepts(3,item("wireless_network_card_2"),base)
+                && !WorkshopEntity.accepts(16,item("leash_upgrade"),base)
+                && !WorkshopEntity.accepts(14,item("leash_upgrade"),item("computer_case_3")),"Drone sockets");
+        test.setBlock(POS.east(),OCBlocks.DISASSEMBLER.get());
+        var recycler = test.getBlockEntity(POS.east(),WorkshopEntity.class);
+        recycler.slots.setItem(13,device);
+        test.assertTrue(recycler.command(0,true),"Drone not reversible");
+        var bench = test.getBlockEntity(POS,WorkshopEntity.class);
+        test.assertTrue(bench.slots.getItem(15).is(item("leash_upgrade").getItem()) && bench.command(0,true),"Drone lost parts");
+        test.succeed();
+    }
+
+    @GameTest
+    public void tabletAssembly(GameTestHelper test) {
+        var tablet = portable(test,"tablet_case_2","apu_2","geolyzer");
+        var base = item("tablet_case_1");
+        test.assertTrue(WorkshopEntity.accepts(0,item("apu_1"),base)
+                && !WorkshopEntity.accepts(0,item("apu_2"),base)
+                && WorkshopEntity.accepts(6,item("hard_drive_2"),base)
+                && !WorkshopEntity.accepts(7,item("hard_drive_1"),base)
+                && !WorkshopEntity.accepts(14,item("inventory_upgrade"),base)
+                && !WorkshopEntity.accepts(11,item("screen_1"),base),"Tablet sockets");
+        test.setBlock(POS.east(),OCBlocks.DISASSEMBLER.get());
+        var recycler = test.getBlockEntity(POS.east(),WorkshopEntity.class);
+        recycler.slots.setItem(13,tablet);
+        test.assertTrue(recycler.command(0,true),"Tablet not reversible");
+        var bench = test.getBlockEntity(POS,WorkshopEntity.class);
+        test.assertTrue(bench.slots.getItem(0).is(item("apu_2").getItem())
+                && bench.slots.getItem(14).is(item("geolyzer").getItem()) && bench.command(0,true),"Tablet lost parts");
+        test.succeed();
+    }
+
+    private static void programDevice(ItemStack device, String script) throws Exception {
+        var contents = device.get(DataComponents.CONTAINER);
+        var parts = new net.minecraft.world.SimpleContainer(19);
+        contents.copyInto(parts.getItems());
+        var chip = new li.cil.oc.core.device.Eeprom();
+        new Component<>(li.cil.oc.core.device.Eeprom.TYPE,chip).invoke("set",(n,a)->true,script);
+        byte[] bytes = chip.snapshot();
+        net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA,parts.getItem(8),tag -> {
+            tag.putString("oc_id",UUID.randomUUID().toString());
+            tag.putByteArray("oc_chip",bytes);
+        });
+        device.set(DataComponents.CONTAINER,net.minecraft.world.item.component.ItemContainerContents.fromItems(parts.getItems()));
+    }
+
+    @GameTest
+    public void deployDrone(GameTestHelper test) throws Exception {
+        var device = portable(test,"drone_case_2","cpu_1","inventory_upgrade","geolyzer","leash_upgrade");
+        programDevice(device,"""
+                local d=component.proxy(component.list("drone")())
+                assert(d.inventorySize()==4 and component.list("leash")() and component.list("geolyzer")())
+                assert(d.setAcceleration(9)==2 and d.getMaxVelocity()==8)
+                assert(d.setStatusText("Flying home now")=="Flying hom")
+                d.move(1,0,0)
+                assert(d.getOffset()>0.8)
+                while d.getOffset()>0.02 do computer.pullSignal(.05) end
+                d.setStatusText("arrived")
+                while true do computer.pullSignal() end
+                """);
+        var level = test.getLevel();
+        var player = near(test);
+        player.setItemInHand(InteractionHand.MAIN_HAND,device);
+        var pos = test.absolutePos(POS);
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(0,.5,0),Direction.UP,pos,false);
+        device.getItem().useOn(new UseOnContext(player,InteractionHand.MAIN_HAND,hit));
+        var drones = level.getEntities((net.minecraft.world.entity.Entity)null,new net.minecraft.world.phys.AABB(pos).inflate(2),
+                e -> BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).equals(OpenComputers.id("drone")));
+        test.assertTrue(drones.size()==1 && player.getMainHandItem().isEmpty(),"Deployment failed");
+        var drone = (DroneEntity)drones.getFirst();
+        drone.computer.clock = () -> drone.computer.uptime()*50_000_000L;
+        player.setShiftKeyDown(true);
+        drone.interact(player,InteractionHand.MAIN_HAND,Vec3.ZERO);
+        for(int i=0;i<180;i++) { drone.tick(); drone.computer.awaitExecution(); }
+        test.assertTrue(drone.computer.powered(),"Drone failed "+drone.computer.error());
+        test.assertTrue(Math.abs(drone.getX()-pos.getX()-1.5)<0.03,"Drone did not reach its target "+drone.position());
+        drone.computer.power().configure(5000,2100,false);
+        test.setBlock(POS.east().above(2),OCBlocks.CHARGER.get());
+        var charger = test.getBlockEntity(POS.east().above(2),PowerEntity.class);
+        charger.battery().charge(150);
+        charger.tickPower();
+        test.assertTrue(drone.computer.power().stored()==2200 && charger.battery().stored()==50,"Drone did not charge");
+        player.setItemInHand(InteractionHand.MAIN_HAND,item("wrench"));
+        drone.interact(player,InteractionHand.MAIN_HAND,Vec3.ZERO);
+        test.assertTrue(drone.isRemoved(),"Scrench pickup failed");
+        test.succeed();
+    }
+
+    @GameTest
+    public void useTablet(GameTestHelper test) throws Exception {
+        var device = portable(test,"tablet_case_2","apu_2","geolyzer");
+        programDevice(device,"""
+                local t=component.proxy(component.list("tablet")())
+                assert(t.getYaw()==60 and t.getPitch()==10 and component.list("geolyzer")())
+                local gpu=component.proxy(component.list("gpu")())
+                assert(gpu.set(1,1,"Handheld"))
+                repeat local name,data=computer.pullSignal()
+                  if name=="tablet_use" then gpu.set(1,2,data.name) end
+                until false
+                """);
+        var player = test.makeMockServerPlayerInLevel();
+        player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL);
+        player.setPos(Vec3.atCenterOf(test.absolutePos(POS)));
+        player.setYRot(60);
+        player.setXRot(10);
+        player.setItemInHand(InteractionHand.MAIN_HAND,device);
+        device.getItem().use(test.getLevel(),player,InteractionHand.MAIN_HAND);
+        test.assertTrue(player.containerMenu instanceof TerminalMenu,"Tablet terminal missing");
+        var menu = (TerminalMenu)player.containerMenu;
+        test.assertTrue(menu.stillValid(player) && menu.hasKeyboard(),"Tablet lost keyboard");
+        var pc = LevelComputers.grid(test.getLevel()).tablets.get(device);
+        for (int i=0;i<35;i++) { pc.update(); pc.awaitExecution(); }
+        test.assertTrue(menu.screen.currentDisplay()!=null && text(menu.screen.currentDisplay()).contains("Handheld"),
+                "Tablet firmware did not run "+pc.error());
+        var pos = test.absolutePos(POS.below());
+        test.setBlock(POS.below(),Blocks.GOLD_BLOCK);
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(0,.5,0),Direction.UP,pos,false);
+        device.getItem().useOn(new UseOnContext(player,InteractionHand.MAIN_HAND,hit));
+        for (int i=0;i<35;i++) { pc.update(); pc.awaitExecution(); }
+        test.assertTrue(text(menu.screen.currentDisplay()).contains("minecraft:gold_block"),"No tablet_use scan");
+        player.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+        test.assertTrue(!menu.stillValid(player) && !menu.clickMenuButton(player,321),"Stale tablet access");
+        test.succeed();
+    }
+
+    @GameTest
+    public void tabletCharging(GameTestHelper test) throws Exception {
+        var device = portable(test,"tablet_case_1","apu_1");
+        programDevice(device,"while true do computer.pullSignal() end");
+        var player = test.makeMockServerPlayerInLevel();
+        player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL);
+        player.setPos(Vec3.atCenterOf(test.absolutePos(POS)));
+        player.setItemInHand(InteractionHand.MAIN_HAND,device);
+        device.getItem().use(test.getLevel(),player,InteractionHand.MAIN_HAND);
+        var pc = LevelComputers.grid(test.getLevel()).tablets.get(device);
+        pc.power().configure(10000,500,false);
+        test.setBlock(POS.east(),OCBlocks.CHARGER.get());
+        var charger = test.getBlockEntity(POS.east(),PowerEntity.class);
+        charger.battery().charge(50);
+        charger.tickPower();
+        test.assertTrue(pc.power().stored()==550 && charger.battery().stored()==0,"Tablet did not charge");
+        player.setShiftKeyDown(true);
+        device.getItem().use(test.getLevel(),player,InteractionHand.MAIN_HAND);
+        test.assertTrue(pc.isRemoved() && device.get(DataComponents.CUSTOM_DATA).copyTag().getDoubleOr("oc_energy",0)==550,
+                "Tablet lost charge at shutdown");
+        charger.battery().charge(50);
+        charger.tickPower();
+        test.assertTrue(device.get(DataComponents.CUSTOM_DATA).copyTag().getDoubleOr("oc_energy",0)==600,
+                "Stopped tablet did not charge");
+        test.succeed();
+    }
+
+    @GameTest
+    public void portableSamples(GameTestHelper test) {
+        var tab = BuiltInRegistries.CREATIVE_MODE_TAB.getValue(OpenComputers.id("main"));
+        var level = test.getLevel();
+        tab.buildContents(new net.minecraft.world.item.CreativeModeTab.ItemDisplayParameters(level.enabledFeatures(),false,level.registryAccess()));
+        var samples = tab.getDisplayItems();
+        var device = samples.stream().filter(s -> s.is(item("tablet").getItem())).findFirst().orElseThrow().copy();
+        var player = test.makeMockServerPlayerInLevel();
+        player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL);
+        player.setPos(Vec3.atCenterOf(test.absolutePos(POS)));
+        player.setItemInHand(InteractionHand.MAIN_HAND,device);
+        device.getItem().use(level,player,InteractionHand.MAIN_HAND);
+        var pc = LevelComputers.grid(level).tablets.get(device);
+        test.assertTrue(pc!=null,"Missing Creative tablet");
+        await(test,pc,"OpenOS",1200);
+        player.setShiftKeyDown(true);
+        device.getItem().use(level,player,InteractionHand.MAIN_HAND);
+        var drone = samples.stream().filter(s -> s.is(item("drone").getItem())).findFirst().orElseThrow().copy();
+        var parts = WorkshopEntity.portableParts(drone);
+        test.assertTrue(!parts.isEmpty(),"Missing Creative drone");
+        var entity = new DroneEntity(li.cil.oc.world.entity.OCEntityTypes.DRONE.get(),level);
+        entity.setPos(Vec3.atCenterOf(test.absolutePos(POS.above())));
+        entity.computer.install(parts,5000);
+        entity.computer.mount();
+        entity.computer.toggle();
+        for(int i=0;i<45;i++) step(entity.computer);
+        test.assertTrue(entity.computer.powered() && entity.computer.robot.lightColor()==0x00ffff,"Sample drone did not boot");
+        entity.discard();
+        test.succeed();
+    }
+
+    @GameTest
+    public void droneReload(GameTestHelper test) throws Exception {
+        var device = portable(test,"drone_case_2","cpu_1","inventory_upgrade","leash_upgrade");
+        programDevice(device,"""
+                local d=component.proxy(component.list("drone")())
+                assert(d.getV1elocity()==8 and not d.turn)
+                assert(d.setStatusText("0123456789xxx\\nsecond\\nthird")=="0123456789\\nsecond")
+                d.setAcceleration(0)
+                d.move(1.23,0,0)
+                assert(d.getOffset()==1.25)
+                d.setLightColor(123)
+                repeat until computer.pullSignal()=="resume"
+                assert(d.getStatusText()=="0123456789\\nsecond" and d.getAcceleration()==0 and d.getOffset()==1.25)
+                d.setLightColor(456)
+                while true do computer.pullSignal() end
+                """);
+        var level = test.getLevel();
+        var type = li.cil.oc.world.entity.OCEntityTypes.DRONE.get();
+        var first = new DroneEntity(type,level);
+        first.setPos(Vec3.atCenterOf(test.absolutePos(POS.above())));
+        first.computer.install(WorkshopEntity.portableParts(device),4321);
+        first.computer.mount();
+        first.computer.cargo.setItem(2,new ItemStack(Items.DIAMOND,3));
+        first.computer.toggle();
+        for (int i=0;i<75;i++) step(first.computer);
+        test.assertTrue(first.computer.robot.lightColor()==123,"Drone startup "+first.computer.error());
+        var output = net.minecraft.world.level.storage.TagValueOutput.createWithContext(ProblemReporter.DISCARDING,level.registryAccess());
+        first.saveWithoutId(output);
+        var power = first.computer.power().stored();
+        first.remove(net.minecraft.world.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK);
+        test.assertTrue(first.computer.port==null && first.computer.session()==null,"Leaked unloaded drone");
+        var second = new DroneEntity(type,level);
+        second.load(TagValueInput.create(ProblemReporter.DISCARDING,level.registryAccess(),output.buildResult()));
+        var pc = second.computer;
+        test.assertTrue(pc.cargo.size()==4 && pc.cargo.count(2)==3 && pc.power().stored()==power,"Drone lost contents");
+        second.tick();
+        pc.awaitExecution();
+        test.assertTrue(pc.session()!=null && pc.session().machine.signal("resume"),"Drone did not resume "+pc.error());
+        for(int i=0;i<60;i++) step(pc);
+        test.assertTrue(pc.robot.lightColor()==456,"Drone checkpoint "+pc.error());
+        second.discard();
+        test.succeed();
+    }
+
+    @GameTest
+    public void blockedDrone(GameTestHelper test) {
+        var device = portable(test,"drone_case_1","cpu_1");
+        var player = near(test);
+        player.setItemInHand(InteractionHand.MAIN_HAND,device);
+        var pos = test.absolutePos(POS);
+        test.setBlock(POS.above(),Blocks.STONE);
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(0,.5,0),Direction.UP,pos,false);
+        device.getItem().useOn(new UseOnContext(player,InteractionHand.MAIN_HAND,hit));
+        test.assertTrue(player.getMainHandItem()==device && !device.isEmpty()
+                && test.getLevel().getEntitiesOfClass(DroneEntity.class,new net.minecraft.world.phys.AABB(pos.above())).isEmpty(),
+                "Blocked deployment consumed or duplicated a drone");
+        test.succeed();
+    }
+
+    @GameTest
+    public void droneLeash(GameTestHelper test) throws Exception {
+        var device = portable(test,"drone_case_1","cpu_1","leash_upgrade");
+        programDevice(device,"""
+                local d=component.proxy(component.list("drone")())
+                local l=component.proxy(component.list("leash")())
+                assert(d.inventorySize()==0 and not d.suck(5))
+                assert(not l.leash(4))
+                assert(l.leash(5))
+                d.setLightColor(123)
+                while true do computer.pullSignal() end
+                """);
+        var level = test.getLevel();
+        var drone = new DroneEntity(li.cil.oc.world.entity.OCEntityTypes.DRONE.get(),level);
+        drone.setPos(Vec3.atCenterOf(test.absolutePos(POS.above())));
+        drone.computer.install(WorkshopEntity.portableParts(device),5000);
+        drone.computer.mount();
+        var player = test.makeMockServerPlayerInLevel();
+        player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL);
+        player.setPos(Vec3.atCenterOf(test.absolutePos(POS)));
+        drone.interact(player,InteractionHand.MAIN_HAND,Vec3.ZERO);
+        var menu = player.containerMenu;
+        test.assertTrue(menu.slots.size()==45 && !menu.getSlot(0).mayPlace(new ItemStack(Items.APPLE))
+                && menu.getSlot(8).mayPlace(new ItemStack(Items.STONE_PICKAXE)) && menu.getSlot(8).getMaxStackSize()==1,
+                "Drone tool slot");
+        var sheep = test.spawn(net.minecraft.world.entity.EntityTypes.SHEEP,POS.above().east());
+        drone.computer.toggle();
+        for (int i=0;i<45;i++) step(drone.computer);
+        test.assertTrue(sheep.getLeashHolder()==drone && drone.computer.robot.lightColor()==123,
+                "Could not leash sheep "+drone.computer.error());
+        drone.computer.toggle();
+        test.assertTrue(!sheep.isLeashed(),"Did not release sheep");
+        drone.discard();
+        test.assertTrue(!menu.stillValid(player),"Discarded cargo still accessible");
+        test.succeed();
+    }
+
+    @GameTest
+    public void tabletMedia(GameTestHelper test) {
+        var tablet = portable(test,"tablet_case_2","apu_2");
+        var player = test.makeMockServerPlayerInLevel();
+        player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL);
+        player.setItemInHand(InteractionHand.MAIN_HAND,tablet);
+        player.setShiftKeyDown(true);
+        tablet.getItem().use(test.getLevel(),player,InteractionHand.MAIN_HAND);
+        test.assertTrue(player.containerMenu instanceof DiskDriveMenu,"Missing tablet disk slot");
+        var menu = (DiskDriveMenu)player.containerMenu;
+        test.assertTrue(menu.stillValid(player) && menu.getSlot(0).mayPlace(item("openos_disk"))
+                && !menu.getSlot(0).mayPlace(item("hard_drive_1")),"Bad tablet media filter");
+        menu.getSlot(0).set(item("openos_disk"));
+        test.assertTrue(WorkshopEntity.portableParts(tablet).get(9).is(item("openos_disk").getItem()),"Lost tablet media");
+        test.assertTrue(menu.quickMoveStack(player,0).is(item("openos_disk").getItem())
+                && WorkshopEntity.portableParts(tablet).get(9).isEmpty(),"Tablet media duplicated");
+        player.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+        test.assertTrue(!menu.stillValid(player),"Stale tablet media menu");
+        test.succeed();
+    }
+
+    @GameTest
+    public void tabletBlockUse(GameTestHelper test) {
+        var tablet = portable(test,"tablet_case_1","apu_1");
+        var player = test.makeMockServerPlayerInLevel();
+        player.gameMode.changeGameModeForPlayer(GameType.SURVIVAL);
+        player.setPos(Vec3.atCenterOf(test.absolutePos(POS)));
+        player.setItemInHand(InteractionHand.MAIN_HAND,tablet);
+        var pos = test.absolutePos(POS.below());
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos).add(0,.5,0),Direction.UP,pos,false);
+        var use = new UseOnContext(player,InteractionHand.MAIN_HAND,hit);
+        test.assertTrue(tablet.getItem().useOn(use).consumesAction() && player.containerMenu instanceof TerminalMenu,
+                "Block use should open a stopped tablet exactly once");
+        var menu = player.containerMenu;
+        player.setShiftKeyDown(true);
+        test.assertTrue(tablet.getItem().useOn(use).consumesAction() && !menu.stillValid(player),
+                "Block use should stop tablet");
+        test.succeed();
+    }
+
+    @GameTest
+    public void droneToolProtection(GameTestHelper test) throws Exception {
+        var device = portable(test,"drone_case_2","cpu_1","generator_upgrade","inventory_controller_upgrade");
+        programDevice(device,"""
+                local d=component.proxy(component.list("drone")())
+                assert(d.inventorySize()==0)
+                assert(not component.proxy(component.list("generator")()).insert(1))
+                assert(not component.proxy(component.list("inventory_controller")()).equip())
+                d.setLightColor(654)
+                while true do computer.pullSignal() end
+                """);
+        var drone = new DroneEntity(li.cil.oc.world.entity.OCEntityTypes.DRONE.get(),test.getLevel());
+        drone.setPos(Vec3.atCenterOf(test.absolutePos(POS.above())));
+        var pc = drone.computer;
+        pc.install(WorkshopEntity.portableParts(device),2500);
+        pc.mount();
+        pc.cargo.setItem(0,new ItemStack(Items.DIAMOND_PICKAXE));
+        pc.toggle();
+        for(int i=0;i<45;i++) step(pc);
+        test.assertTrue(pc.robot.lightColor()==654 && pc.cargo.getItem(0).is(Items.DIAMOND_PICKAXE),
+                "No cargo slots should expose tool as inventory "+pc.error());
+        drone.discard();
+        test.succeed();
+    }
+
+    @GameTest
+    public void droneGenerator(GameTestHelper test) throws Exception {
+        var device = portable(test,"drone_case_1","cpu_1","generator_upgrade","inventory_upgrade");
+        programDevice(device,"""
+                assert(component.proxy(component.list("generator")()).insert(1))
+                component.proxy(component.list("drone")()).setLightColor(654)
+                while true do computer.pullSignal() end
+                """);
+        var drone = new DroneEntity(li.cil.oc.world.entity.OCEntityTypes.DRONE.get(),test.getLevel());
+        drone.setPos(Vec3.atCenterOf(test.absolutePos(POS.above())));
+        var pc = drone.computer;
+        pc.install(WorkshopEntity.portableParts(device),2500);
+        pc.mount();
+        pc.cargo.setItem(0,new ItemStack(Items.COAL));
+        pc.toggle();
+        for(int i=0;i<45;i++) step(pc);
+        test.assertTrue(pc.robot.lightColor()==654 && pc.cargo.getItem(0).isEmpty(),"Flying generator "+pc.error());
+        drone.discard();
+        test.succeed();
+    }
+
+    @GameTest
+    public void robotContainers(GameTestHelper test) throws Exception {
+        test.setBlock(POS,OCBlocks.ASSEMBLER.get());
+        var bench=test.getBlockEntity(POS,WorkshopEntity.class);
+        var player=near(test);
+        var base=item("computer_case_3");
+        var card=item("card_container_3");
+        var upgrade=item("upgrade_container_2");
+        test.assertTrue(!card.isEmpty() && WorkshopEntity.accepts(20,card,base)
+                && !WorkshopEntity.accepts(21,card,base) && WorkshopEntity.accepts(21,upgrade,base)
+                && !WorkshopEntity.accepts(20,upgrade,item("tablet_case_2")),"Missing robot containers");
+        bench.slots.setItem(10,base);
+        bench.slots.setItem(11,item("screen_1"));
+        bench.slots.setItem(12,item("keyboard"));
+        bench.slots.setItem(0,item("cpu_3"));
+        bench.slots.setItem(1,item("ram_4"));
+        bench.slots.setItem(8,item("eeprom"));
+        bench.slots.setItem(20,card);
+        bench.slots.setItem(21,upgrade);
+        test.assertTrue(bench.command(0,true),"Container assembly");
+        var packed=bench.slots.removeItem(13,1);
+        test.setBlock(POS,OCBlocks.ROBOT.get());
+        var chassis=test.getBlockEntity(POS,RobotEntity.class);
+        chassis.applyComponentsFromItemStack(packed);
+        var pc=(RobotComputer)chassis.computer();
+        var menu=pc.terminal.createMenu(1,player.getInventory(),player);
+        var a=menu.getSlot(28);
+        var b=menu.getSlot(29);
+        test.assertTrue(a.mayPlace(item("data_card_3")) && !a.mayPlace(item("geolyzer"))
+                && b.mayPlace(item("geolyzer")) && !b.mayPlace(item("tractor_beam_upgrade"))
+                && !menu.getSlot(30).mayPlace(item("floppy_disk")),"Wrong robot sockets");
+        a.set(item("data_card_3"));
+        b.set(item("geolyzer"));
+        firmware(pc,"assert(component.list('data')() and component.list('geolyzer')()) component.proxy(component.list('robot')()).setLightColor(987) while true do computer.pullSignal() end");
+        pc.toggle();
+        for (int n=0;n<50;n++) step(pc);
+        test.assertTrue(pc.robot.lightColor()==987 && !b.mayPickup(player),"Removable components "+pc.error());
+        pc=reloadRobot(test,pc);
+        menu=pc.terminal.createMenu(2,player.getInventory(),player);
+        test.assertTrue(menu.getSlot(28).getItem().is(item("data_card_3").getItem()) &&
+                menu.getSlot(29).getItem().is(item("geolyzer").getItem()),"Lost inserted hardware");
+        menu.getSlot(29).set(ItemStack.EMPTY);
+        pc.cargo.setItem(27,new ItemStack(Items.DIAMOND_PICKAXE));
+        menu.getSlot(29).set(item("inventory_upgrade"));
+        test.assertTrue(pc.cargo.size()==43 && pc.cargo.getItem(43).is(Items.DIAMOND_PICKAXE),"Lost tool on resize");
+        pc.cargo.setItem(40,new ItemStack(Items.DIAMOND));
+        menu=pc.terminal.createMenu(3,player.getInventory(),player);
+        test.assertTrue(!menu.getSlot(45).mayPickup(player),"Cannot shrink over cargo");
+        test.succeed();
+    }
+
+    @GameTest
+    public void swapFirmware(GameTestHelper test) throws Exception {
+        var tablet=portable(test,"tablet_case_2","apu_2");
+        programDevice(tablet,"return 123");
+        var level=test.getLevel();
+        var input=net.minecraft.world.item.crafting.CraftingInput.of(2,1,java.util.List.of(tablet,item("eeprom")));
+        var recipe=level.recipeAccess().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING,input,level);
+        test.assertTrue(recipe.isPresent(),"Missing EEPROM swap");
+        var updated=recipe.get().value().assemble(input);
+        var old=WorkshopEntity.portableParts(tablet).get(8);
+        test.assertTrue(!WorkshopEntity.portableParts(updated).get(8).has(DataComponents.CUSTOM_DATA)
+                && recipe.get().value().getRemainingItems(input).stream().anyMatch(s->ItemStack.isSameItemSameComponents(s,old)),
+                "Firmware not returned");
+        var copy=net.minecraft.world.item.crafting.CraftingInput.of(2,1,java.util.List.of(old,item("eeprom")));
+        var copies=level.recipeAccess().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING,copy,level).orElseThrow().value().assemble(copy);
+        var data=copies.get(DataComponents.CUSTOM_DATA).copyTag();
+        test.assertTrue(copies.getCount()==2 && data.contains("oc_chip") && !data.contains("oc_id"),"EEPROM identity cloned");
+        test.succeed();
+    }
+
+    @GameTest
+    public void remainingItems(GameTestHelper test) {
+        for(var name:"manual hover_boots debugger texture_picker mfu nanomachines present card_container_1 card_container_2 card_container_3 upgrade_container_1 upgrade_container_2 upgrade_container_3 oppm_disk network_disk plan9k_disk irc_disk openloader_disk builder_disk dig_disk maze_disk data_disk generator_disk".split(" "))
+            test.assertTrue(!item(name).isEmpty(),"Missing "+name);
+        test.succeed();
+    }
+
+    @GameTest
+    public void remoteAdapter(GameTestHelper test) throws Exception {
+        var adapter=(InterfaceEntity)machineBlock(test,POS,"adapter");
+        var link=item("mfu");
+        var player=near(test);
+        player.setShiftKeyDown(true);
+        player.setItemInHand(InteractionHand.MAIN_HAND,link);
+        test.setBlock(POS.east(2),Blocks.BARREL);
+        var pos=adapter.getBlockPos().east(2);
+        var hit=new BlockHitResult(Vec3.atCenterOf(pos),Direction.WEST,pos,false);
+        test.assertTrue(link.getItem().useOn(new UseOnContext(player,InteractionHand.MAIN_HAND,hit)).consumesAction()
+                && InterfaceEntity.accepts(link),"MFU link failed");
+        adapter.install(player,link);
+        adapter.refresh();
+        var probe=adapter.grid.network.addComputer(UUID.randomUUID(),(n,a)->true);
+        probe.connect(adapter.port);
+        var id=probe.components().entrySet().stream().filter(e->e.getValue().equals("barrel")).findFirst().orElseThrow().getKey();
+        test.assertTrue(probe.invoke(id,"getInventorySize")[0].equals(27),"Wrong remote target");
+        test.setBlock(POS.east(2),Blocks.AIR);
+        adapter.refresh();
+        test.assertTrue(!probe.components().containsKey(id),"Stale MFU driver");
+        probe.remove();
+        test.succeed();
+    }
+
+    @GameTest
+    public void softwareDisks(GameTestHelper test) throws Exception {
+        var drive=(DiskDriveEntity)machineBlock(test,POS,"disk_drive");
+        var probe=drive.grid.network.addComputer(UUID.randomUUID(),(n,a)->true);
+        probe.connect(drive.port);
+        for (var name:"oppm network plan9k irc openloader builder dig maze data generator".split(" ")) {
+            var disk=item(name+"_disk");
+            test.assertTrue(DiskDriveEntity.accepts(disk),"Missing software disk "+name);
+            drive.inventory().setItem(0,disk);
+            var id=probe.components().entrySet().stream().filter(e->e.getValue().equals("filesystem")).findFirst().orElseThrow().getKey();
+            test.assertTrue(probe.invoke(id,"getLabel")[0].equals(name) && (boolean)probe.invoke(id,"isReadOnly")[0]
+                    && (name.equals("oppm") ? (boolean)probe.invoke(id,"exists","usr/bin/oppm.lua")[0] :
+                    ((Number)probe.invoke(id,"spaceUsed")[0]).intValue()>0),"Invalid software disk "+name);
+            drive.inventory().removeItem(0,1);
+        }
+        probe.remove();
+        test.succeed();
+    }
+
+    @GameTest
+    public void hoverBoots(GameTestHelper test) {
+        var p=test.makeMockPlayer(GameType.SURVIVAL);
+
+        var boots=item("hover_boots");
+        test.assertTrue(boots.has(DataComponents.EQUIPPABLE),"Missing wearable boots");
+        p.setItemSlot(net.minecraft.world.entity.EquipmentSlot.FEET,boots);
+        p.setDeltaMovement(Vec3.ZERO);
+        p.jumpFromGround();
+        test.assertTrue(p.getDeltaMovement().y>.7 && boots.has(DataComponents.CUSTOM_DATA),"Missing charged jump");
+        p.setShiftKeyDown(true);
+        p.setDeltaMovement(Vec3.ZERO);
+        p.jumpFromGround();
+        test.assertTrue(p.getDeltaMovement().y<.6,"Crouching should disable boost");
+        test.succeed();
+    }
+
+    @GameTest
+    public void nanomachineRadio(GameTestHelper test) throws Exception {
+        var level=test.getLevel();
+        var p=test.makeMockServerPlayerInLevel();
+        p.gameMode.changeGameModeForPlayer(GameType.SURVIVAL);
+        p.setPos(Vec3.atCenterOf(test.absolutePos(POS.east(2))));
+        var stack=item("nanomachines");
+        test.assertTrue(!stack.isEmpty(),"Missing nanomachines");
+        p.setItemInHand(InteractionHand.MAIN_HAND,stack);
+        stack.getItem().finishUsingItem(stack,level,p);
+        test.assertTrue(stack.isEmpty(),"Did not consume nanomachines");
+        var pc=place(test,POS,"computer_case_3");
+        equip(menu(pc,near(test)));
+        pc.parts.setItem(4,item("wireless_network_card_2"));
+        firmware(pc,"""
+                local m=component.proxy(component.list("modem")())
+                m.open(104)
+                m.broadcast(1,"nanomachines","setResponsePort",104)
+                repeat
+                  local event,_,_,port,_,tag,cmd,value=computer.pullSignal()
+                  if event=="modem_message" and tag=="nanomachines" and port==104 and cmd=="port" and value==104 then
+                    component.proxy(component.list("eeprom")()).setLabel("radio ok")
+                  end
+                until false
+                """);
+        pc.toggle();
+        test.runAfterDelay(17,()->{
+            pc.awaitExecution();
+            test.assertTrue(pc.prepareChip() && pc.parts.getItem(8).get(DataComponents.CUSTOM_DATA).copyTag().getByteArray("oc_chip")
+                    .map(bytes->new String(bytes,java.nio.charset.StandardCharsets.ISO_8859_1).contains("radio ok")).orElse(false),"No nano response "+pc.error());
+            pc.toggle();
+            test.succeed();
+        });
+    }
+
+    @GameTest
+    public void mediaRecipes(GameTestHelper test) {
+        var level=test.getLevel();
+        java.util.function.BiFunction<ItemStack,ItemStack,ItemStack> craft=(a,b)->{
+            var in=net.minecraft.world.item.crafting.CraftingInput.of(2,1,java.util.List.of(a,b));
+            return level.recipeAccess().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING,in,level)
+                    .map(r->r.value().assemble(in)).orElse(ItemStack.EMPTY);
+        };
+        var disk=item("floppy_disk");
+        net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA,disk,t->t.putString("oc_id","original"));
+        var dyed=craft.apply(disk,new ItemStack(BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse("minecraft:red_dye"))));
+        test.assertTrue(!dyed.isEmpty() && dyed.get(DataComponents.CUSTOM_DATA).equals(disk.get(DataComponents.CUSTOM_DATA))
+                && !dyed.get(DataComponents.ITEM_MODEL).equals(disk.get(DataComponents.ITEM_MODEL)),"Floppy dye failed");
+        test.assertTrue(ItemStack.isSameItemSameComponents(craft.apply(dyed,ItemStack.EMPTY),item("floppy_disk")),"Format retained state");
+        var linked=craft.apply(item("linked_card"),item("linked_card"));
+        test.assertTrue(linked.getCount()==2 && !li.cil.oc.world.item.HardwareItem.channel(linked).equals(new UUID(0,0)),"Pairing failed");
+        var print=craft.apply(PrintModel.sample(),new ItemStack(Items.GLOWSTONE));
+        test.assertTrue(!print.isEmpty() && PrintModel.load(print.get(DataComponents.CUSTOM_DATA).copyTag()).light==4,"Glowstone failed");
+        test.assertTrue(craft.apply(item("openos_disk"),ItemStack.EMPTY).is(item("oppm_disk").getItem()),"Disk cycle");
+        test.succeed();
+    }
+
+    @GameTest
+    public void inspectTools(GameTestHelper test) throws Exception {
+        var target=machineBlock(test,POS,"adapter");
+        var player=near(test);
+        var pos=target.getBlockPos();
+        var hit=new BlockHitResult(Vec3.atCenterOf(pos),Direction.NORTH,pos,false);
+        for (var name:java.util.List.of("debugger","texture_picker")) {
+            var tool=item(name);
+            player.setItemInHand(InteractionHand.MAIN_HAND,tool);
+            test.assertTrue(tool.getItem().useOn(new UseOnContext(player,InteractionHand.MAIN_HAND,hit)).consumesAction(),"Inactive "+name);
+        }
+        var gift=item("present");
+        player.setItemInHand(InteractionHand.MAIN_HAND,gift);
+        gift.getItem().use(player.level(),player,InteractionHand.MAIN_HAND);
+        test.assertTrue(DiskDriveEntity.accepts(player.getMainHandItem()),"Missing gift");
+        test.succeed();
+    }
+
+    @GameTest
+    public void dungeonDisks(GameTestHelper test) {
+        var level=test.getLevel();
+        var table=level.getServer().reloadableRegistries().getLootTable(net.minecraft.world.level.storage.loot.BuiltInLootTables.SIMPLE_DUNGEON);
+        var params=new net.minecraft.world.level.storage.loot.LootParams.Builder(level)
+                .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN,Vec3.ZERO)
+                .create(net.minecraft.world.level.storage.loot.parameters.LootContextParamSets.CHEST);
+        for (int n=1;n<=128;n++) for (var stack:table.getRandomItems(params,n)) {
+            if (DiskDriveEntity.accepts(stack)) {
+                test.assertTrue(!stack.is(item("openos_disk").getItem()),"Wrong dungeon disk");
+                test.succeed();
+                return;
+            }
+        }
+        test.fail("No dungeon software");
+    }
+
+    @GameTest
+    public void beaconPrint(GameTestHelper test) throws Exception {
+        var level=test.getLevel();
+        var input=net.minecraft.world.item.crafting.CraftingInput.of(2,1,java.util.List.of(PrintModel.sample(),new ItemStack(Items.IRON_BLOCK)));
+        var recipe=level.recipeAccess().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING,input,level);
+        test.assertTrue(recipe.isPresent(),"Missing beacon print recipe");
+        var stack=recipe.orElseThrow().value().assemble(input);
+        var pos=test.absolutePos(POS);
+        for(int x=-1;x<=1;x++) for(int z=-1;z<=1;z++) level.setBlockAndUpdate(pos.offset(x,0,z),Blocks.IRON_BLOCK.defaultBlockState());
+        test.setBlock(POS,OCBlocks.PRINT.get());
+        var print=test.getBlockEntity(POS,PrintEntity.class);
+        var method=net.minecraft.world.level.block.entity.BeaconBlockEntity.class.getDeclaredMethod("updateBase",net.minecraft.world.level.Level.class,int.class,int.class,int.class);
+        method.setAccessible(true);
+        test.assertTrue((int)method.invoke(null,level,pos.getX(),pos.getY()+1,pos.getZ())==0,"Plain print powers beacon");
+        print.applyComponentsFromItemStack(stack);
+        test.assertTrue((int)method.invoke(null,level,pos.getX(),pos.getY()+1,pos.getZ())==1,"Upgraded print ignored");
+        test.succeed();
+    }
+
+    @GameTest
+    public void nanoLimits(GameTestHelper test) {
+        var p=test.makeMockServerPlayerInLevel();
+        p.gameMode.changeGameModeForPlayer(GameType.SURVIVAL);
+        p.getAbilities().instabuild=false;
+        var level=test.getLevel();
+        var stack=item("nanomachines");
+        stack.getItem().finishUsingItem(stack,level,p);
+        var grid=LevelComputers.grid(level);
+        var nano=grid.nanos.get(p);
+        test.assertTrue(nano!=null && nano.range()==2,"Nano range");
+        for (int n=1;n<=5;n++) {
+            int index=n;
+            test.runAfterDelay(n*2,()->nano.receive(li.cil.oc.core.device.Packet.create(UUID.randomUUID(),null,1,
+                    new li.cil.oc.core.component.Arguments("nanomachines","setInput",index,true),0),1));
+        }
+        test.runAfterDelay(13,()->{
+            var state=Nanomachines.STATE.get((dev.architectury.extensions.injected.InjectedAttachmentHolderExtension)p);
+            test.assertTrue(state.getIntOr("inputs",0)==15 && state.getDoubleOr("power",100000)<100000,"Bad input limit or drain");
+            test.succeed();
+        });
+    }
+
+    @GameTest
+    public void recolorHardware(GameTestHelper test) {
+        var level=test.getLevel();
+        var red=BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:red_dye")).getDefaultInstance();
+        java.util.function.BiFunction<ItemStack,ItemStack,ItemStack> craft=(a,b)->{
+            var in=net.minecraft.world.item.crafting.CraftingInput.of(2,1,java.util.List.of(a,b));
+            return level.recipeAccess().getRecipeFor(net.minecraft.world.item.crafting.RecipeType.CRAFTING,in,level)
+                    .map(r->r.value().assemble(in)).orElse(ItemStack.EMPTY);
+        };
+        test.assertTrue(craft.apply(item("cable"),red).is(item("red_cable").getItem()),"Dye a cable");
+        var boots=craft.apply(item("hover_boots"),red);
+        test.assertTrue(boots.has(DataComponents.DYED_COLOR) && boots.get(DataComponents.EQUIPPABLE).assetId().isPresent(),"Boot tint invisible");
+        var washed=craft.apply(boots,new ItemStack(Items.WATER_BUCKET));
+        test.assertTrue(!washed.isEmpty() && !washed.has(DataComponents.DYED_COLOR),"Wash boots");
+        test.succeed();
+    }
+
+    @GameTest
+    public void robotSocketStandby(GameTestHelper test) {
+        var robot=upgraded(test,"inventory_upgrade");
+        var parts=new java.util.ArrayList<>(WorkshopEntity.deviceParts(robot.packed()));
+        while (parts.size()<19) parts.add(ItemStack.EMPTY);
+        parts.add(item("card_container_3"));
+        parts.add(item("disk_drive"));
+        test.assertTrue(WorkshopEntity.accepts(21,item("disk_drive"),parts.get(10)),"Missing floppy container");
+        robot.install(parts,15000);
+        var player=near(test);
+        var menu=robot.terminal.createMenu(8,player.getInventory(),player);
+        var card=item("wireless_network_card_2");
+        var id=UUID.randomUUID();
+        net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA,card,tag->{
+            tag.putString("oc_id",id.toString());
+            tag.putString("oc_wake","ping");
+        });
+        menu.getSlot(44).set(card);
+        test.assertTrue(robot.grid.network.contains(id),"Expansion card standby");
+        menu.getSlot(44).set(ItemStack.EMPTY);
+        test.assertTrue(!robot.grid.network.contains(id),"Orphan standby");
+        test.assertTrue(menu.getSlot(45).mayPlace(item("openos_disk")),"No disk drive");
+        test.succeed();
+    }
+
+    @GameTest
+    public void placeRecoveredDrive(GameTestHelper test) {
+        var disk=item("network_disk");
+        var drive=item("disk_drive");
+        drive.set(DataComponents.CONTAINER,net.minecraft.world.item.component.ItemContainerContents.fromItems(java.util.List.of(disk)));
+        var placed=(DiskDriveEntity)machineBlock(test,POS,"disk_drive");
+        placed.applyComponentsFromItemStack(drive);
+        test.assertTrue(placed.inventory().getItem(0).is(disk.getItem()),"Lost media placing recovered container");
+        test.succeed();
+    }
+
+    @GameTest
+    public void hoverPower(GameTestHelper test) {
+        for (var mode:java.util.List.of(GameType.SURVIVAL,GameType.CREATIVE)) {
+            var p=test.makeMockPlayer(mode);
+            var boots=item("hover_boots");
+            net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA,boots,t->t.putDouble("oc_energy",0));
+            p.setItemSlot(net.minecraft.world.entity.EquipmentSlot.FEET,boots);
+            p.setDeltaMovement(Vec3.ZERO);
+            p.jumpFromGround();
+            test.assertTrue((p.getDeltaMovement().y>.7)==(mode==GameType.CREATIVE),"Power boundary");
+            var source=new li.cil.oc.core.runtime.EnergyBuffer();
+            source.configure(100,100,false);
+            test.assertTrue(li.cil.oc.world.item.HoverBoots.charge(p,20,source)==20 && source.stored()==80,"Charger transfer");
+            p.setDeltaMovement(Vec3.ZERO);
+            p.jumpFromGround();
+            test.assertTrue(p.getDeltaMovement().y>.7 && boots.get(DataComponents.CUSTOM_DATA).copyTag().getDoubleOr("oc_energy",-1)
+                    ==(mode==GameType.CREATIVE ? 20 : 10),"Jump consumption");
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void replaceRemoteInventory(GameTestHelper test) throws Exception {
+        var adapter=(InterfaceEntity)machineBlock(test,POS,"adapter");
+        var target=adapter.getBlockPos().east(2);
+        var link=item("mfu");
+        var player=near(test);
+        player.setShiftKeyDown(true);
+        player.setItemInHand(InteractionHand.MAIN_HAND,link);
+        var hit=new BlockHitResult(Vec3.atCenterOf(target),Direction.WEST,target,false);
+        test.setBlock(POS.east(2),Blocks.BARREL);
+        link.getItem().useOn(new UseOnContext(player,InteractionHand.MAIN_HAND,hit));
+        adapter.install(player,link);
+        var probe=adapter.grid.network.addComputer(UUID.randomUUID(),(n,a)->true);
+        probe.connect(adapter.port);
+        var id=probe.components().entrySet().stream().filter(e->e.getValue().equals("barrel")).findFirst().orElseThrow().getKey();
+        test.setBlock(POS.east(2),Blocks.AIR);
+        test.setBlock(POS.east(2),Blocks.BARREL);
+        adapter.refresh();
+        test.assertTrue(Integer.valueOf(27).equals(probe.invoke(id,"getInventorySize")[0]),"Stale barrel identity");
+        adapter.eject();
+        test.assertTrue(!probe.components().containsKey(id),"Remote driver survived ejection");
+        probe.remove();
         test.succeed();
     }
 }

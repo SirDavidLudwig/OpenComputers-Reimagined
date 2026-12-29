@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "EcE",
+    "CMC",
+    "EBE"
+  ],
+  "key": {
+    "E": "minecraft:end_stone",
+    "c": "minecraft:compass",
+    "C": "opencomputers:microchip_2",
+    "M": "opencomputers:microcontroller_case_2",
+    "B": "opencomputers:component_bus_3"
+  },
+  "result": {
+    "id": "opencomputers:drone_case_2"
+  }
+}

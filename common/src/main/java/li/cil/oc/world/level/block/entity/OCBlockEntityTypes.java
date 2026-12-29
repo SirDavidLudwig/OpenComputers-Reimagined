@@ -19,7 +19,7 @@ public final class OCBlockEntityTypes {
             DeferredRegister.create(MOD_ID, Registries.BLOCK_ENTITY_TYPE);
 
     public static final RegistrySupplier<BlockEntityType<ComputerCaseEntity>> COMPUTER_CASE =
-            register("computer_case", ComputerCaseEntity::new, OCBlocks.CASES);
+            register("computer_case", ComputerCaseEntity::create, java.util.stream.Stream.concat(OCBlocks.CASES.stream(), java.util.stream.Stream.of(OCBlocks.MICROCONTROLLER)).toList());
     public static final RegistrySupplier<BlockEntityType<ScreenEntity>> SCREEN =
             register("screen", ScreenEntity::new, OCBlocks.SCREENS);
     public static final RegistrySupplier<BlockEntityType<RedstoneEntity>> REDSTONE_IO =
@@ -28,6 +28,16 @@ public final class OCBlockEntityTypes {
             register("relay", RelayEntity::new, List.of(OCBlocks.RELAY));
     public static final RegistrySupplier<BlockEntityType<DiskDriveEntity>> DISK_DRIVE =
             register("disk_drive", DiskDriveEntity::new, List.of(OCBlocks.DISK_DRIVE));
+    public static final RegistrySupplier<BlockEntityType<InterfaceEntity>> INTERFACE =
+            register("interface", InterfaceEntity::new, List.of(OCBlocks.ADAPTER, OCBlocks.TRANSPOSER));
+    public static final RegistrySupplier<BlockEntityType<SurveyEntity>> SURVEY =
+            register("survey", SurveyEntity::new, List.of(OCBlocks.NET_SPLITTER, OCBlocks.WAYPOINT, OCBlocks.MOTION_SENSOR, OCBlocks.GEOLYZER, OCBlocks.HOLOGRAM_1, OCBlocks.HOLOGRAM_2));
+    public static final RegistrySupplier<BlockEntityType<PrinterEntity>> PRINTER =
+            register("printer", PrinterEntity::new, List.of(OCBlocks.PRINTER));
+    public static final RegistrySupplier<BlockEntityType<PrintEntity>> PRINT =
+            register("print", PrintEntity::new, List.of(OCBlocks.PRINT));
+    public static final RegistrySupplier<BlockEntityType<WorkshopEntity>> WORKSHOP =
+            register("workshop", WorkshopEntity::new, List.of(OCBlocks.ASSEMBLER, OCBlocks.DISASSEMBLER));
     public static final RegistrySupplier<BlockEntityType<RobotEntity>> ROBOT =
             register("robot", RobotEntity::new, List.of(OCBlocks.ROBOT));
     public static final RegistrySupplier<BlockEntityType<RackEntity>> RACK =
@@ -35,7 +45,7 @@ public final class OCBlockEntityTypes {
     public static final RegistrySupplier<BlockEntityType<RaidEntity>> RAID =
             register("raid", RaidEntity::new, List.of(OCBlocks.RAID));
     public static final RegistrySupplier<BlockEntityType<PowerEntity>> POWER =
-            register("power", PowerEntity::new, List.of(OCBlocks.CAPACITOR, OCBlocks.CONVERTER, OCBlocks.DISTRIBUTOR));
+            register("power", PowerEntity::new, List.of(OCBlocks.CHARGER, OCBlocks.CAPACITOR, OCBlocks.CARPETED_CAPACITOR, OCBlocks.CONVERTER, OCBlocks.DISTRIBUTOR));
     public static final RegistrySupplier<BlockEntityType<WiredEntity>> WIRE =
             register("wire", WiredEntity::new, List.of(OCBlocks.KEYBOARD));
 

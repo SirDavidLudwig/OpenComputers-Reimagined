@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gCg",
+    "pc ",
+    "gBg"
+  ],
+  "key": {
+    "g": "#c:ingots/gold",
+    "c": "minecraft:chest",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_2",
+    "B": "opencomputers:card_base"
+  },
+  "result": {
+    "id": "opencomputers:card_container_3"
+  }
+}

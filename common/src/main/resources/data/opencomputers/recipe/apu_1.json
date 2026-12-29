@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gCg",
+    "PBG",
+    "gCg"
+  ],
+  "key": {
+    "g": "minecraft:gold_nugget",
+    "C": "opencomputers:microchip_1",
+    "B": "opencomputers:component_bus_1",
+    "P": "opencomputers:cpu_2",
+    "G": "opencomputers:graphics_card_1"
+  },
+  "result": {
+    "id": "opencomputers:apu_1"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "CgC",
+    "PdP",
+    "obo"
+  ],
+  "key": {
+    "C": "opencomputers:microchip_3",
+    "g": "minecraft:glass",
+    "P": "opencomputers:printed_circuit_board",
+    "d": "minecraft:diamond",
+    "o": "minecraft:obsidian",
+    "b": "minecraft:blaze_powder"
+  },
+  "result": {
+    "id": "opencomputers:hologram_2"
+  }
+}

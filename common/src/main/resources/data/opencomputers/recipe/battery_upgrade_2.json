@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iCi",
+    "fgf",
+    "iCi"
+  ],
+  "key": {
+    "i": "#c:nuggets/iron",
+    "g": "#c:nuggets/gold",
+    "f": "minecraft:iron_bars",
+    "C": "opencomputers:capacitor"
+  },
+  "result": {
+    "id": "opencomputers:battery_upgrade_2"
+  }
+}

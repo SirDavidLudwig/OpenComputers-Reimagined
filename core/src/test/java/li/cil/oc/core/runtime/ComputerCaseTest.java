@@ -35,6 +35,13 @@ class ComputerCaseTest {
         return n;
     }
 
+    @Test void creativeBusFitsTierThreeBusSlotsAndAddsFullCapacity() {
+        var buses = java.util.List.of(4);
+        assertEquals(1036, ComputerCase.server(2, Cpu.TWO, java.util.List.of(), buses, Map.of()).maxComponents());
+        assertThrows(IllegalArgumentException.class, () -> ComputerCase.server(1,Cpu.TWO,java.util.List.of(),buses,Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> ComputerCase.server(4,Cpu.TWO,java.util.List.of(),java.util.List.of(5),Map.of()));
+    }
+
     @Test void originalSlotLimitsAndMemoryPairs() {
         int[][] limits = {{1,1,0,1,0,0}, {2,1,0,2,1,0}, {3,2,2,3,2,1}, {3,3,3,3,3,1}};
         for (int tier = 1; tier <= 4; tier++) {

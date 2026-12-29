@@ -167,6 +167,8 @@ public final class Machine implements CallContext, AutoCloseable {
         if (context != null) context.pause(ticks);
     }
 
+    @Override public void retryNextTick() { context.retryNextTick(); }
+
     @Override
     public void onShutdown(Consumer<CallContext> cleanup) {
         if (context == null) throw new IllegalStateException("Machine stopped");
@@ -390,9 +392,9 @@ public final class Machine implements CallContext, AutoCloseable {
             state = State.RUNNING;
             if (context.pauseTicks() > 0) return;
             if (pending != null) {
-                var call = pending;
+                pending.run();
+                if (context.retryRequested()) return;
                 pending = null;
-                call.run();
                 context.beginTick(false);
                 if (context.pauseTicks() > 0) return;
             }

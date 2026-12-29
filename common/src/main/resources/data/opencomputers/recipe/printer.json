@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ihi",
+    "pCp",
+    "iPi"
+  ],
+  "key": {
+    "i": "minecraft:iron_ingot",
+    "h": "minecraft:hopper",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_3",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:printer"
+  }
+}

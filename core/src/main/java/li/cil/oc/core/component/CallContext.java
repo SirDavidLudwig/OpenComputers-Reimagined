@@ -21,6 +21,9 @@ public interface CallContext {
     /** Delay the caller after this operation. Queued signals cannot shorten the wait. */
     default void pause(int ticks) {}
 
+    /** Repeat this unfinished host call next tick without resuming the guest. */
+    default void retryNextTick() {}
+
     /** Managed machines run each cleanup once on shutdown. Raw callers must close resources themselves. */
     default void onShutdown(java.util.function.Consumer<CallContext> cleanup) {}
 

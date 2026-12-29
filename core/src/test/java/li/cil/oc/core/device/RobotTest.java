@@ -134,6 +134,36 @@ class RobotTest implements CallContext {
         assertFalse(restored.battery().unlimited());
     }
 
+    @Test void worldInventoryAndToolCallsValidateAndUseRelativeSides() throws Exception {
+        assertArrayEquals(new Object[]{null, "no tool equipped"}, call("durability"));
+        assertArrayEquals(new Object[]{false}, call("compare", 3, true));
+        assertArrayEquals(new Object[]{false}, call("drop", 0, 0));
+        assertArrayEquals(new Object[]{false}, call("suck", 1));
+        assertEquals(0, delay);
+        assertThrows(IllegalArgumentException.class, () -> call("drop", 2));
+        assertThrows(IllegalArgumentException.class, () -> call("suck", 4));
+        assertThrows(IllegalArgumentException.class, () -> call("compare", 1, "yes"));
+    }
+
+    @Test void adjacentTransfersReportActualCountsAndPauseOnlyOnSuccess() throws Exception {
+        var proxy = new Component<>(Robot.TYPE, new Robot(new Grid() {
+            @Override public Robot.Tool tool() { return new Robot.Tool(3, 4); }
+            @Override public int exchange(Robot.Direction side, int slot, int count, boolean drop) {
+                assertEquals(EAST, side);
+                assertEquals(2, slot);
+                assertEquals(drop ? 64 : 5, count);
+                return drop ? 1 : 3;
+            }
+        }, "Scout", EAST));
+        assertArrayEquals(new Object[]{0.25}, proxy.invoke("durability", this));
+        proxy.invoke("select", this, 3);
+        assertArrayEquals(new Object[]{true}, proxy.invoke("drop", this, 3, 500));
+        assertEquals(8, delay);
+        delay = 0;
+        assertArrayEquals(new Object[]{3}, proxy.invoke("suck", this, 3, 5));
+        assertEquals(8, delay);
+    }
+
     @Test void selectionMergesSplitsAndSwapsWithoutLosingItems() throws Exception {
         assertArrayEquals(new Object[]{4}, call("inventorySize"));
         assertArrayEquals(new Object[]{1}, call("select"));
@@ -174,6 +204,8 @@ class RobotTest implements CallContext {
         assertArrayEquals(new Object[]{true, "block_activated"}, call("use", 3, 4, true, 0.25));
         assertEquals(new Robot.Interaction(Robot.Action.USE, EAST, SOUTH, true, 0.25, 2), grid.last);
         assertEquals(8, delay);
+        assertArrayEquals(new Object[]{true, "block_activated"}, call("use", 3, null, false, 1.5));
+        assertEquals(30, delay);
         assertThrows(IllegalArgumentException.class, () -> call("use", 3, null, false, Double.NaN));
         assertThrows(IllegalArgumentException.class, () -> call("swing", 3, 2));
         assertThrows(IllegalArgumentException.class, () -> call("place", 2));
@@ -256,5 +288,18 @@ class RobotTest implements CallContext {
         assertEquals(NORTH, robot.facing());
         assertEquals(new Cell(0, 0, 0), grid.position);
         assertEquals(2, robot.battery().stored());
+    }
+
+    @Test void droneActionsAddressAllAbsoluteSides() throws Exception {
+        var host = new Grid() {
+            @Override public boolean drone() { return true; }
+        };
+        var agent = new Component<>(Robot.TYPE,new Robot(host,"Bee",SOUTH));
+        agent.invoke("place",this,5);
+        assertEquals(EAST,host.last.direction());
+        assertEquals(16,delay);
+        agent.invoke("place",this,2);
+        assertEquals(NORTH,host.last.direction());
+        assertThrows(IllegalArgumentException.class,() -> agent.invoke("detect",this,6));
     }
 }

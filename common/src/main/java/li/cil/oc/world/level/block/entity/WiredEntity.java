@@ -36,6 +36,11 @@ public class WiredEntity extends BlockEntity {
     }
 
     static final class Grid {
+        final Map<net.minecraft.server.level.ServerPlayer,Node> debuggers = new HashMap<>();
+        final Map<net.minecraft.server.level.ServerPlayer,Nanomachines> nanos = new HashMap<>();
+        final Map<net.minecraft.world.level.ChunkPos,Integer> loaders = new HashMap<>();
+        final Map<net.minecraft.world.item.ItemStack,TabletComputer> tablets = new java.util.IdentityHashMap<>();
+        final Set<AdvancedRedstone> radios = new LinkedHashSet<>();
         final TunnelNetwork tunnels = new TunnelNetwork();
         final Set<PowerEntity> powerBlocks = new LinkedHashSet<>();
         boolean capacityChanged;
@@ -43,6 +48,16 @@ public class WiredEntity extends BlockEntity {
         final CableNetwork cables = new CableNetwork();
         final ComponentNetwork network = new ComponentNetwork();
         private WirelessNetwork air;
+        private InternetAccess internet;
+
+        InternetAccess internet() {
+            if (internet == null) internet = new InternetAccess(li.cil.oc.config.OCConfig.INTERNET_ORIGINS.get());
+            return internet;
+        }
+
+        void closeInternet() {
+            if (internet != null) internet.close();
+        }
 
         WirelessNetwork air(net.minecraft.world.level.Level level) {
             if (air == null) air = new WirelessNetwork((x,y,z) -> {
@@ -77,6 +92,7 @@ public class WiredEntity extends BlockEntity {
             // Only run cases Minecraft ticked, after all peripherals have joined.
             for (var pc : ticking) if (pc.active && !pc.isRemoved()) pc.tick();
             ticking.clear();
+            tablets.values().removeIf(tablet -> !tablet.update());
         }
 
         void flush() {
@@ -231,7 +247,7 @@ public class WiredEntity extends BlockEntity {
             if (other == null) {
                 var cable = grid.cables.port(pos);
                 if (cable != null) {
-                    if (this instanceof RelayEntity || this instanceof PowerEntity) {
+                    if (this instanceof RelayEntity || this instanceof PowerEntity || this instanceof MicrocontrollerEntity) {
                         if (connectCable(side)) port(side).connect(cable);
                         else port(side).disconnect(cable);
                     } else routes.merge(cable, connectCable(side), Boolean::logicalOr);

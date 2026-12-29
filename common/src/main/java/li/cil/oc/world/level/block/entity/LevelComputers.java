@@ -34,15 +34,32 @@ public final class LevelComputers {
     }
 
     public static void register() {
+        RobotChunkloader.register();
+        Nanomachines.register();
         ChunkEvent.LOAD.register((chunk, level, fresh) -> {
             if (!level.isClientSide()) CableNetwork.get(level).load(chunk);
         });
         ChunkEvent.UNLOAD.register((chunk, level) -> {
             if (!level.isClientSide()) CableNetwork.get(level).unload(chunk.getPos());
         });
-        TickEvent.SERVER_LEVEL_POST.register(level -> grid(level).update(level::isLoaded));
+        TickEvent.SERVER_LEVEL_POST.register(level -> {
+            var grid=grid(level);
+            Nanomachines.tick(level,grid);
+            grid.debuggers.entrySet().removeIf(entry->{
+                var player=entry.getKey();
+                if (level.players().contains(player) && player.isCreative() && player.isHolding(s->
+                        li.cil.oc.world.item.UtilityItem.is(s,li.cil.oc.world.item.UtilityItem.Kind.DEBUGGER))) return false;
+                entry.getValue().remove();
+                return true;
+            });
+            grid.update(level::isLoaded);
+        });
         LifecycleEvent.SERVER_LEVEL_UNLOAD.register(level -> {
-            WIRING.remove((InjectedAttachmentHolderExtension) level);
+            var grid = WIRING.remove((InjectedAttachmentHolderExtension) level);
+            if (grid != null) {
+                grid.tablets.values().forEach(TabletComputer::setRemoved);
+                grid.closeInternet();
+            }
             var workers = WORKERS.remove((InjectedAttachmentHolderExtension) level);
             if (workers != null) workers.close();
         });

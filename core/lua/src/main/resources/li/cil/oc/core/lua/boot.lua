@@ -43,8 +43,50 @@ local function checked(ok, ...)
   if not ok then error((...), 3) end
   return ...
 end
-component.invoke = function(address, method, ...)
+local function call(address, method, ...)
   return checked(yield("invoke", address, method, ...))
+end
+-- Keep keys as encoded strings across VM suspension. Java validates each key on use.
+local function key(bytes, kind)
+  return {
+    serialize = function() return bytes end,
+    isPublic = function() return kind == "ec-public" end,
+    keyType = function() return kind end
+  }
+end
+component.invoke = function(address, method, ...)
+  if (method == "request" or method == "connect") and component.type(address) == "internet" then
+    local id, reason = call(address, method, ...)
+    if not id then return nil, reason end
+    local handle = {id = function() return id end}
+    for _, op in ipairs({"read", "finishConnect", "close", method == "request" and "response" or "write"}) do
+      handle[op] = function(...) return call(address, op, id, ...) end
+    end
+    return handle
+  elseif method == "setBundledOutput" and select("#", ...) == 1 and type(...) == "table" then
+    -- The host call bridge accepts flat tables. Validate all indices before merging sides.
+    local channels = {}
+    for side, values in pairs(...) do
+      assert(type(side) == "number" and side % 1 == 0 and side >= 0 and side < 6, "invalid side")
+      for color, value in pairs(values) do
+        assert(type(color) == "number" and color % 1 == 0 and color >= 0 and color < 16, "invalid color")
+        channels[16 * side + color] = value
+      end
+    end
+    return call(address, method, channels)
+  elseif method == "generateKeyPair" then
+    local pub, priv = call(address, method, ...)
+    return key(pub, "ec-public"), key(priv, "ec-private")
+  elseif method == "deserializeKey" then
+    return key(call(address, method, ...), select(2, ...))
+  elseif method == "ecdsa" then
+    local data, k, signature = ...
+    return call(address, method, data, k.serialize(), signature)
+  elseif method == "ecdh" then
+    local priv, pub = ...
+    return call(address, method, priv.serialize(), pub.serialize())
+  end
+  return call(address, method, ...)
 end
 local invoke, address = component.invoke, computer.address
 computer.beep = function(...) return invoke(address(), "beep", ...) end

@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ibi",
+    "CsC",
+    "ipi"
+  ],
+  "key": {
+    "s": "minecraft:stick",
+    "b": "minecraft:black_dye",
+    "i": "#c:ingots/iron",
+    "p": "minecraft:sticky_piston",
+    "C": "opencomputers:microchip_1"
+  },
+  "result": {
+    "id": "opencomputers:sign_upgrade"
+  }
+}

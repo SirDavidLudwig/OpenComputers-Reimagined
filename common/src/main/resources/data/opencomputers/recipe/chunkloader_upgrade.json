@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "gsg",
+    "CeC",
+    "oPo"
+  ],
+  "key": {
+    "g": "#c:ingots/gold",
+    "s": "minecraft:glass",
+    "o": "minecraft:obsidian",
+    "e": "minecraft:ender_eye",
+    "C": "opencomputers:microchip_3",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:chunkloader_upgrade"
+  }
+}

@@ -27,6 +27,7 @@ public final class Robot {
         Direction rotate(int steps) { return COMPASS[Math.floorMod(ordinal() + steps, 4)]; }
     }
 
+    public record Tool(int damage, int maximum) {}
     public record Detection(boolean blocked, String kind) {}
     public enum Action { SWING, USE, PLACE }
     /** Direction and optional face are absolute. Duration is in seconds, slot is zero-based. */
@@ -45,13 +46,19 @@ public final class Robot {
     }
 
     public interface Host {
+        default boolean drone() { return false; }
         /** Absent when the chassis has no cargo slots. */
         default Inventory inventory() { return null; }
+        default Tool tool() { return null; }
+        default boolean compare(Direction direction, int slot, boolean fuzzy) { return false; }
+        /** Transfer up to count items and return the amount actually moved. */
+        default int exchange(Direction direction, int slot, int count, boolean drop) { return 0; }
         Detection detect(Direction direction);
         /** A host can defer permission events until move commits, avoiding duplicate notifications. */
         default Detection checkMove(Direction direction) { return detect(direction); }
         /** Recheck the destination and move atomically. Leave the world unchanged on rejection. */
         boolean move(Direction direction);
+        /** Return null while a multi-tick interaction is still in progress. */
         default Result interact(Interaction request) { return new Result(false, "unsupported"); }
     }
 
@@ -79,6 +86,16 @@ public final class Robot {
                 int amount = a.isDefined(1) ? Math.clamp(a.checkInteger(1), 0, 64) : 64;
                 return new Object[]{d.transfer(to, amount)};
             })),
+            entry("durability", new Callback<>("Remaining fraction of tool durability", (d,c,a) -> {
+                var tool = d.host.tool();
+                if (tool == null) return new Object[]{null, "no tool equipped"};
+                if (tool.maximum() <= 0) return new Object[]{null, "tool cannot be damaged"};
+                return new Object[]{1.0 - (double) tool.damage() / tool.maximum()};
+            })),
+            entry("compare", new Callback<>("Compare the selected block with the target", (d,c,a) ->
+                    new Object[]{d.host.compare(d.side(a, false), d.selectedSlot(), a.isDefined(1) && a.checkBoolean(1))})),
+            entry("drop", new Callback<>("Drop items or insert into an inventory", (d,c,a) -> d.exchange(c,a,true))),
+            entry("suck", new Callback<>("Collect items or extract from an inventory", (d,c,a) -> d.exchange(c,a,false))),
             entry("swing", new Callback<>("Swing the equipped tool", (d,c,a) -> d.interact(c, a, Action.SWING))),
             entry("use", new Callback<>("Use a tool or activate a target", (d,c,a) -> d.interact(c, a, Action.USE))),
             entry("place", new Callback<>("Place from the selected slot", (d,c,a) -> d.interact(c, a, Action.PLACE))),
@@ -167,8 +184,18 @@ public final class Robot {
     private Direction side(Arguments args, boolean movement) {
         int side = args.checkInteger(0);
         var direction = relative(side);
+        if (host.drone()) return direction;
         if (side > 3 || side == 2 && !movement) throw new IllegalArgumentException("unsupported side");
         return direction;
+    }
+
+    private Object[] exchange(CallContext caller, Arguments args, boolean drop) {
+        var direction = side(args, false);
+        int count = args.isDefined(1) ? Math.clamp(args.checkInteger(1), 0, 64) : 64;
+        if (size() == 0 || count == 0) return new Object[]{false};
+        int moved = host.exchange(direction, selectedSlot(), count, drop);
+        if (moved > 0) caller.pause(host.drone() ? 2 * ACTION_TICKS : ACTION_TICKS);
+        return new Object[]{drop || moved == 0 ? moved > 0 : moved};
     }
 
     private Object[] interact(CallContext caller, Arguments args, Action action) {
@@ -186,7 +213,11 @@ public final class Robot {
         if (action == Action.PLACE && (size() == 0 || host.inventory().count(slot) == 0))
             return new Object[]{null, "nothing selected"};
         var result = host.interact(new Interaction(action, direction, face, sneaky, duration, slot));
-        if (result.success()) caller.pause(ACTION_TICKS);
+        if (result == null) {
+            caller.retryNextTick();
+            return new Object[]{false, "in progress"};
+        }
+        if (result.success()) caller.pause(Math.max(host.drone() ? 2 * ACTION_TICKS : ACTION_TICKS, (int)Math.ceil(duration * 20)));
         return result.reason() == null ? new Object[]{result.success()} : new Object[]{result.success(), result.reason()};
     }
 

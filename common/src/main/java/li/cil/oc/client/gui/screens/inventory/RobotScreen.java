@@ -12,7 +12,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.MenuType;
 
-import static li.cil.oc.world.level.block.entity.RobotComputer.CARGO_SIZE;
 import static net.minecraft.client.gui.GuiPipeline.TEXTURED;
 
 public final class RobotScreen extends TerminalInputScreen<RobotMenu> {
@@ -85,13 +84,15 @@ public final class RobotScreen extends TerminalInputScreen<RobotMenu> {
             if (width > 0) g.blit(TEXTURED, BAR, 26, 156, 0, 0, width, 12, 140, 12);
         }
         boolean hover = overBar(g.mouseX(), g.mouseY());
-        g.blit(TEXTURED, SCROLL, 244, 156 + offset * 77 / RobotMenu.MAX_SCROLL,
+        g.blit(TEXTURED, SCROLL, 244, 156 + offset * 77 / menu.maxScroll,
                 0, dragging || hover ? 13 : 0, 6, 13, 6, 26);
         for (int i = 0; i < EQUIPMENT.length; i++) {
-            var slot = menu.getSlot(CARGO_SIZE + i);
-            if (!slot.hasItem()) g.blit(TEXTURED, EQUIPMENT[i], slot.x, slot.y, 0, 0, 16, 16, 16, 16);
+            var slot = menu.getSlot(menu.cargoSize + i);
+            int code = i==0 ? 0 : menu.bayCode(i-1);
+            var icon = code==0 ? EQUIPMENT[i] : code<0 ? LOCKED : code==li.cil.oc.world.item.RobotContainer.DRIVE ? CaseSocket.FLOPPY.icon : code<=3 ? CaseSocket.CARD1.icon : texture("icons/upgrade");
+            if (!slot.hasItem()) g.blit(TEXTURED, icon, slot.x, slot.y, 0, 0, 16, 16, 16, 16);
         }
-        for (int i = CARGO_SIZE - 4 * offset; i < 16; i++)
+        for (int i = menu.cargoSize - 4 * offset; i < 16; i++)
             g.blit(TEXTURED, LOCKED, 170 + i % 4 * 18, 156 + i / 4 * 18, 0, 0, 16, 16, 16, 16);
         var selected = menu.getSlot(menu.selected());
         if (selected.isActive()) {
@@ -109,7 +110,7 @@ public final class RobotScreen extends TerminalInputScreen<RobotMenu> {
     }
 
     private void scroll(int row) {
-        int next = Math.clamp(row, 0, RobotMenu.MAX_SCROLL);
+        int next = Math.clamp(row, 0, menu.maxScroll);
         if (next == offset) return;
         offset = next;
         menu.scroll(offset);
@@ -128,7 +129,7 @@ public final class RobotScreen extends TerminalInputScreen<RobotMenu> {
     }
 
     private void drag(double y) {
-        scroll((int)Math.round((y - topPos - 162.5) * RobotMenu.MAX_SCROLL / 77));
+        scroll((int)Math.round((y - topPos - 162.5) * menu.maxScroll / 77));
     }
 
     @Override public boolean mouseClicked(MouseButtonEvent event, boolean twice) {

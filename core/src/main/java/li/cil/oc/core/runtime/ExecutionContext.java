@@ -32,6 +32,7 @@ public final class ExecutionContext implements CallContext {
     private Completed completed;
     private boolean closed;
     private volatile boolean hostCall;
+    private boolean retryCall;
     private double budget;
     private volatile long uptimeTicks;
     private volatile Long sampledTime;
@@ -116,6 +117,7 @@ public final class ExecutionContext implements CallContext {
 
     synchronized void beginTick(boolean hostCall) {
         this.hostCall = hostCall;
+        retryCall = false;
         budget = callBudget;
     }
 
@@ -137,9 +139,16 @@ public final class ExecutionContext implements CallContext {
         return network().type(address);
     }
 
+    @Override public void retryNextTick() {
+        if (!hostCall) throw new IllegalStateException("Only host calls may span ticks");
+        retryCall = true;
+    }
+
+    boolean retryRequested() { return retryCall; }
+
     boolean hasCompletedCall() { return completed != null; }
 
-    /** On null, yield a HostCall that repeats this request once to collect the result. */
+    /** On null, yield a HostCall that repeats this request until the device returns a result. */
     public Object[] tryInvoke(UUID address, String method, Object... args) throws Exception {
         if (completed != null) {
             if (!hostCall) return null;
@@ -174,6 +183,7 @@ public final class ExecutionContext implements CallContext {
             }
         }
         var result = node.invoke(address, method, args);
+        if (retryCall) return null;
         if (!hostCall && pauseTicks > 0) {
             // Use the ordinary host-call boundary without repeating a completed device operation.
             completed = new Completed(address, method, result);

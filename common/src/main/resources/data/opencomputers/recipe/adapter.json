@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ici",
+    "cCc",
+    "iPi"
+  ],
+  "key": {
+    "i": "minecraft:iron_ingot",
+    "C": "opencomputers:microchip_1",
+    "P": "opencomputers:printed_circuit_board",
+    "c": "#opencomputers:cables"
+  },
+  "result": {
+    "id": "opencomputers:adapter"
+  }
+}

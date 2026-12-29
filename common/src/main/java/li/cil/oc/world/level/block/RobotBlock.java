@@ -10,6 +10,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -22,9 +23,13 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.redstone.Orientation;
+import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
+
+import java.util.List;
 
 public final class RobotBlock extends HorizontalDirectionalBlock implements EntityBlock {
     private static final VoxelShape SHAPE = Block.box(2, 1, 2, 14, 15, 14);
@@ -75,15 +80,22 @@ public final class RobotBlock extends HorizontalDirectionalBlock implements Enti
         return (world, pos, current, entity) -> ((RobotEntity)entity).computer().scheduleTick();
     }
 
+    @Override protected List<ItemStack> getDrops(BlockState state, LootParams.Builder params) {
+        // An assembled robot drops its packed chassis during removal, even with the wrong tool.
+        if (params.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof RobotEntity robot && robot.assembled())
+            return List.of();
+        return super.getDrops(state, params);
+    }
+
     @Override protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos,
                                                          Player player, BlockHitResult hit) {
         if (!player.mayBuild() || player.isSpectator()) return InteractionResult.PASS;
         if (player instanceof ServerPlayer server && level.getBlockEntity(pos) instanceof RobotEntity chassis) {
             var computer = chassis.computer();
             if (player.isShiftKeyDown()) computer.toggle();
-            else if (player.getMainHandItem().getItem() instanceof WrenchItem)
+            else if (!chassis.assembled() && player.getMainHandItem().getItem() instanceof WrenchItem)
                 MenuRegistry.openExtendedMenu(server, computer);
-            else MenuRegistry.openExtendedMenu(server, chassis.terminal());
+            else MenuRegistry.openExtendedMenu(server, chassis);
         }
         return InteractionResult.SUCCESS;
     }

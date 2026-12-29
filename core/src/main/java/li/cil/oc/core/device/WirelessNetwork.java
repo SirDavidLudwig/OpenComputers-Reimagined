@@ -18,7 +18,7 @@ public final class WirelessNetwork {
         private Cell cell() { return new Cell(x >> 7, z >> 7); }
     }
 
-    interface Radio {
+    public interface Radio {
         Position position();
         int range();
         boolean accepts(UUID destination, int port);
@@ -28,11 +28,11 @@ public final class WirelessNetwork {
     private record Cell(int x, int z) {}
     private final Map<Cell, Set<Radio>> cells = new HashMap<>();
 
-    void join(Radio modem) {
+    public void join(Radio modem) {
         cells.computeIfAbsent(modem.position().cell(), key -> new LinkedHashSet<>()).add(modem);
     }
 
-    void leave(Radio modem) {
+    public void leave(Radio modem) {
         var key = modem.position().cell();
         var radios = cells.get(key);
         if (radios != null && radios.remove(modem) && radios.isEmpty()) cells.remove(key);
@@ -57,7 +57,7 @@ public final class WirelessNetwork {
         }
     }
 
-    void send(Radio sender, double strength, Packet packet) {
+    public void send(Radio sender, double strength, Packet packet) {
         var routes = new java.util.LinkedHashMap<Radio, Double>();
         var from = sender.position();
         var center = from.cell();

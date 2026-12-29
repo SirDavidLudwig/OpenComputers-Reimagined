@@ -22,9 +22,12 @@ public final class OCMenuTypes {
                     ? new TerminalMenu(id, null, null)
                     : new TerminalMenu(id, inventory.player.level().getBlockEntity(pos.get()) instanceof ScreenEntity screen
                             ? screen : null), ByteBufCodecs.optional(BlockPos.STREAM_CODEC)));
+    public static final RegistrySupplier<MenuType<WorkshopMenu>> WORKSHOP = MENUS.register("workshop",
+            () -> MenuRegistry.ofExtended((id, inventory, reverse) -> new WorkshopMenu(id, inventory, reverse, null),
+                    ByteBufCodecs.BOOL));
     public static final RegistrySupplier<MenuType<RobotMenu>> ROBOT = MENUS.register("robot",
-            () -> MenuRegistry.ofExtended((id, inventory, pos) -> new RobotMenu(id, inventory, null),
-                    ByteBufCodecs.optional(BlockPos.STREAM_CODEC)));
+            () -> MenuRegistry.ofExtended((id, inventory, size) -> new RobotMenu(id, inventory, null, size),
+                    ByteBufCodecs.VAR_INT));
     public static final RegistrySupplier<MenuType<RelayMenu>> RELAY = MENUS.register("relay",
             () -> MenuRegistry.ofExtended((id, inventory, pos) -> new RelayMenu(id, inventory, null),
                     BlockPos.STREAM_CODEC));

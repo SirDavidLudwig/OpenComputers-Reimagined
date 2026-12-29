@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iIi",
+    "hbh",
+    "iTi"
+  ],
+  "key": {
+    "i": "minecraft:iron_ingot",
+    "b": "minecraft:bucket",
+    "h": "minecraft:hopper",
+    "I": "opencomputers:inventory_controller_upgrade",
+    "T": "opencomputers:tank_controller_upgrade"
+  },
+  "result": {
+    "count": 4,
+    "id": "opencomputers:transposer"
+  }
+}

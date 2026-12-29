@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ili",
+    "lCl",
+    "ili"
+  ],
+  "key": {
+    "i": "minecraft:iron_ingot",
+    "l": "minecraft:lead",
+    "C": "opencomputers:control_unit"
+  },
+  "result": {
+    "id": "opencomputers:leash_upgrade"
+  }
+}

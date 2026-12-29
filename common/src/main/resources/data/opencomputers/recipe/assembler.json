@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iwi",
+    "pCp",
+    "iPi"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "w": "minecraft:crafting_table",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_2",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:assembler"
+  }
+}

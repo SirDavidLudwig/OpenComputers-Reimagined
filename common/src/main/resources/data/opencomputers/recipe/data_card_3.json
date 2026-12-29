@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "dPM",
+    " B "
+  ],
+  "key": {
+    "d": "opencomputers:diamond_chip",
+    "B": "opencomputers:card_base",
+    "M": "opencomputers:ram_5",
+    "P": "opencomputers:cpu_2"
+  },
+  "result": {
+    "id": "opencomputers:data_card_3"
+  }
+}

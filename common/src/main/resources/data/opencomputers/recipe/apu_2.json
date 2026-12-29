@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "dCd",
+    "PBG",
+    "dCd"
+  ],
+  "key": {
+    "d": "opencomputers:diamond_chip",
+    "C": "opencomputers:microchip_2",
+    "B": "opencomputers:component_bus_2",
+    "P": "opencomputers:cpu_3",
+    "G": "opencomputers:graphics_card_2"
+  },
+  "result": {
+    "id": "opencomputers:apu_2"
+  }
+}

@@ -41,6 +41,11 @@ public class MaterialGameTest {
             if (!key.getNamespace().equals("opencomputers")) continue;
             test.assertTrue(entries.stream().anyMatch(s -> s.getItem() == item(key.getPath())), "Missing " + key);
         }
+        for (String name : List.of("microcontroller","print","drone","tablet")) {
+            var sample = entries.stream().filter(s -> s.getItem()==item(name)).findFirst().orElseThrow();
+            test.assertTrue(sample.has(name.equals("print") ? net.minecraft.core.component.DataComponents.CUSTOM_DATA
+                    : net.minecraft.core.component.DataComponents.CONTAINER), "Unconfigured " + name);
+        }
         test.assertTrue(entries.size() >= 48, "Incomplete materials tab");
         test.assertTrue(item("microchip_2").getDefaultInstance().getRarity() == Rarity.UNCOMMON, "Tier 2 rarity");
         test.assertTrue(item("microchip_3").getDefaultInstance().getRarity() == Rarity.RARE, "Tier 3 rarity");
@@ -84,6 +89,18 @@ public class MaterialGameTest {
         for (String name : List.of("screen_1", "screen_2", "screen_3", "keyboard")) {
             test.assertTrue(BuiltInRegistries.BLOCK.getValue(id(name)).asItem() == item(name), name);
         }
+        craft(test, "geolyzer", 1, 3, GOLD_INGOT, COMPASS, GOLD_INGOT, ENDER_EYE, item("microchip_2"),
+                ENDER_EYE, GOLD_INGOT, item("printed_circuit_board"), GOLD_INGOT);
+        for (int tier = 1; tier <= 2; tier++) {
+            var chip = item("microchip_" + (tier + 1));
+            craft(test, "hologram_" + tier, 1, 3, chip, tier == 1 ? GLASS_PANE : GLASS, chip,
+                    item("printed_circuit_board"), tier == 1 ? item("diamond_chip") : DIAMOND,
+                    item("printed_circuit_board"), OBSIDIAN, tier == 1 ? GLOWSTONE_DUST : BLAZE_POWDER, OBSIDIAN);
+        }
+        craft(test, "assembler", 1, 3, IRON_INGOT, CRAFTING_TABLE, IRON_INGOT, PISTON, item("microchip_2"),
+                PISTON, IRON_INGOT, item("printed_circuit_board"), IRON_INGOT);
+        craft(test, "disassembler", 1, 3, item("control_unit"), GLASS_PANE, item("analyzer"), PISTON, AIR,
+                OBSIDIAN, IRON_INGOT, LAVA_BUCKET, IRON_INGOT);
         craft(test, "disk_drive", 1, 3, IRON_INGOT, item("microchip_1"), IRON_INGOT,
                 PISTON, STICK, AIR, IRON_INGOT, item("printed_circuit_board"), IRON_INGOT);
         craft(test, "screen_1", 1, 3, IRON_INGOT, REDSTONE, IRON_INGOT, REDSTONE, item("microchip_1"),
@@ -175,6 +192,15 @@ public class MaterialGameTest {
     @GameTest
     public void caseHardware(GameTestHelper test) {
         craft(test, "cable", 4, 3, AIR, IRON_NUGGET, AIR, IRON_NUGGET, REDSTONE, IRON_NUGGET, AIR, IRON_NUGGET, AIR);
+        craft(test, "apu_1", 1, 3, GOLD_NUGGET, item("microchip_1"), GOLD_NUGGET,
+                item("cpu_2"), item("component_bus_1"), item("graphics_card_1"), GOLD_NUGGET, item("microchip_1"), GOLD_NUGGET);
+        craft(test, "apu_2", 1, 3, item("diamond_chip"), item("microchip_2"), item("diamond_chip"),
+                item("cpu_3"), item("component_bus_2"), item("graphics_card_2"), item("diamond_chip"), item("microchip_2"), item("diamond_chip"));
+        craft(test, "data_card_1", 1, 3, IRON_NUGGET, item("alu"), item("microchip_1"), AIR, item("card_base"), AIR);
+        craft(test, "data_card_2", 1, 3, GOLD_NUGGET, item("cpu_1"), item("microchip_3"), AIR, item("card_base"), AIR);
+        craft(test, "data_card_3", 1, 3, item("diamond_chip"), item("cpu_2"), item("ram_5"), AIR, item("card_base"), AIR);
+        craft(test, "internet_card", 1, 3, item("interweb"), item("microchip_2"), REDSTONE_TORCH, AIR, item("card_base"), OBSIDIAN);
+        craft(test, "redstone_card_2", 1, 3, REDSTONE_BLOCK, item("microchip_2"), ENDER_PEARL, AIR, item("card_base"), AIR);
         craft(test, "redstone_card", 1, 2, REDSTONE_TORCH, item("microchip_1"), AIR, item("card_base"));
         craft(test, "redstone_io", 1, 3, IRON_INGOT, item("microchip_3"), IRON_INGOT, REDSTONE_BLOCK,
                 item("redstone_card"), REDSTONE_BLOCK, IRON_INGOT, item("printed_circuit_board"), IRON_INGOT);
@@ -203,6 +229,20 @@ public class MaterialGameTest {
     }
 
     @GameTest
+    public void navigationMap(GameTestHelper test) {
+        var level = test.getLevel();
+        var map = net.minecraft.world.item.MapItem.create(level, 128, -128, (byte)2, true, false);
+        var chip = item("microchip_2").getDefaultInstance();
+        var gold = GOLD_INGOT.getDefaultInstance();
+        var input = CraftingInput.of(3, 3, List.of(gold, COMPASS.getDefaultInstance(), gold, chip, map, chip,
+                gold, POTION.getDefaultInstance(), gold));
+        var result = level.recipeAccess().getRecipeFor(RecipeType.CRAFTING,input,level).orElseThrow().value().assemble(input);
+        var id = net.minecraft.core.component.DataComponents.MAP_ID;
+        test.assertTrue(result.is(item("navigation_upgrade")) && map.get(id).equals(result.get(id)), "Lost map");
+        test.succeed();
+    }
+
+    @GameTest
     public void recipeBook(GameTestHelper test) {
         var level = test.getLevel();
         var recipes = level.recipeAccess().getRecipes().stream().map(holder -> holder.id())
@@ -213,6 +253,19 @@ public class MaterialGameTest {
             test.assertTrue(unlock != null && unlock.value().rewards().recipes().equals(List.of(recipe)),
                     "Wrong recipe book unlock for " + recipe);
         }
+        test.succeed();
+    }
+
+    @GameTest
+    public void portableHardware(GameTestHelper test) {
+        for(int tier=1;tier<=2;tier++)
+            craft(test,"drone_case_"+tier,1,3,END_STONE,COMPASS,END_STONE,item("microchip_"+tier),
+                    item("microcontroller_case_"+tier),item("microchip_"+tier),END_STONE,item("component_bus_"+(tier+1)),END_STONE);
+        craft(test,"tablet_case_1",1,3,GOLD_INGOT,STONE_BUTTON,GOLD_INGOT,item("component_bus_1"),item("screen_2"),
+                item("microchip_3"),GOLD_INGOT,item("printed_circuit_board"),GOLD_INGOT);
+        craft(test,"tablet_case_2",1,3,item("microchip_2"),STONE_BUTTON,GOLD_INGOT,item("component_bus_3"),item("screen_2"),
+                item("microchip_3"),item("microchip_2"),item("printed_circuit_board"),GOLD_INGOT);
+        craft(test,"leash_upgrade",1,3,IRON_INGOT,LEAD,IRON_INGOT,LEAD,item("control_unit"),LEAD,IRON_INGOT,LEAD,IRON_INGOT);
         test.succeed();
     }
 }

@@ -4,6 +4,7 @@ import li.cil.oc.core.ComputerConfig;
 import li.cil.oc.core.component.Callback;
 import li.cil.oc.core.component.Component;
 import li.cil.oc.core.component.ComponentType;
+import li.cil.oc.core.device.Robot;
 import li.cil.oc.core.network.Visibility;
 import li.cil.oc.core.runtime.ExecutionResult.HostCall;
 import li.cil.oc.core.runtime.ExecutionResult.Shutdown;
@@ -259,6 +260,40 @@ class MachineTest {
         assertEquals(STOPPED, machine.state());
         machine.close();
         assertEquals(3, closes);
+    }
+
+    @Test
+    void miningHoldsTheHostCallUntilTheBlockBreaksOrTheSwingFails() {
+        var address = UUID.randomUUID();
+        var host = new Robot.Host() {
+            public boolean move(Robot.Direction direction) { return false; }
+            public Robot.Detection detect(Robot.Direction direction) { return new Robot.Detection(true, "solid"); }
+            public Robot.Result interact(Robot.Interaction request) {
+                return ++steps < 3 ? null : new Robot.Result(false, "interrupted");
+            }
+        };
+        var runtime = runtime(context -> new Architecture() {
+            Object[] result;
+            public ExecutionResult resume() {
+                if (result == null) return (HostCall) () -> result = context.tryInvoke(address, "swing", 3);
+                assertArrayEquals(new Object[]{false, "interrupted"}, result);
+                return new Shutdown(false);
+            }
+        });
+        var node = runtime.network().addNode(address, Visibility.NETWORK);
+        node.attach(new Component<>(Robot.TYPE, new Robot(host, "Test", Robot.Direction.NORTH)), Visibility.NETWORK);
+        try (var machine = runtime.createMachine("test", id)) {
+            machine.start();
+            machine.node().connect(node);
+            machine.tick();
+            for (int tick = 1; tick <= 3; tick++) {
+                machine.signal("wake");
+                machine.tick();
+                assertNull(machine.lastError());
+                assertEquals(tick, steps);
+                assertEquals(tick == 3 ? STOPPED : RUNNING, machine.state());
+            }
+        }
     }
 
     @Test

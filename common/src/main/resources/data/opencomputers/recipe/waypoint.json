@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iCi",
+    "TIT",
+    "iPi"
+  ],
+  "key": {
+    "i": "minecraft:iron_ingot",
+    "C": "opencomputers:microchip_1",
+    "T": "opencomputers:transistor",
+    "P": "opencomputers:printed_circuit_board",
+    "I": "opencomputers:interweb"
+  },
+  "result": {
+    "id": "opencomputers:waypoint"
+  }
+}

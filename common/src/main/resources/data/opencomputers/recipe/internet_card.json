@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ICr",
+    " Bo"
+  ],
+  "key": {
+    "r": "minecraft:redstone_torch",
+    "o": "minecraft:obsidian",
+    "C": "opencomputers:microchip_2",
+    "I": "opencomputers:interweb",
+    "B": "opencomputers:card_base"
+  },
+  "result": {
+    "id": "opencomputers:internet_card"
+  }
+}

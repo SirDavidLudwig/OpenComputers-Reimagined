@@ -343,6 +343,84 @@ class LuaArchitectureTest {
     }
 
     @Test
+    void robotFluidHelpersUseLocalSides() throws Exception {
+        attach(new Component<>(MemoryFileSystem.TYPE, OpenOS.disk(1024 * 1024)));
+        boot("""
+                local fs = component.proxy(component.list("filesystem")())
+                local f = assert(fs.open("lib/robot.lua","r"))
+                local function echo(...) return ... end
+                local function module() return {robot={drain=echo,fill=echo,compareFluid=echo}} end
+                local r = assert(load(fs.read(f,4096),"robot","t",setmetatable({
+                  require=module},{__index=_G})))()
+                fs.close(f)
+                local side,count=r.drainUp(1000)
+                assert(side==1 and count==1000 and r.fillDown()==0 and r.compareFluid()==3)
+                """);
+        runUntil(STOPPED);
+    }
+
+    @Test
+    void geoscanPlotsLocalAndWirelessTerrain() throws Exception {
+        var holo = new li.cil.oc.core.device.Hologram(2);
+        attach(new Component<>(li.cil.oc.core.device.Hologram.TYPE,holo));
+        attach(new Component<>(MemoryFileSystem.TYPE, OpenOS.disk(1024 * 1024)));
+        boot("""
+                local fs = component.proxy(component.list("filesystem")())
+                local f = assert(fs.open("bin/geoscan.lua","r"))
+                local script = ""
+                while true do
+                  local next = fs.read(f,2048)
+                  if not next then break end
+                  script = script .. next
+                end
+                fs.close(f)
+                local h = component.proxy(component.list("hologram")())
+                local packet, opened, count
+                local m = {address="receiver",
+                  open=function() opened=true return true end,
+                  close=function() opened=false end,
+                  broadcast=function(port,tag,data) packet={port,tag,data} return true end}
+                local function pull(_,event,address,_,port,_,tag)
+                  assert(opened and packet[1]==port and packet[2]==tag)
+                  return event,address,"sender",port,2,tag,packet[3]
+                end
+                local g = {scan=function(x,z,y,w,d,height)
+                  assert(w*d*height == 64)
+                  count=count+1
+                  local t={}
+                  for i=1,64 do t[i]=0 end
+                  if x==-8 and z==-8 and y==-12 then t[1],t[2],t[5],t[17]=1,2,4,4 end
+                  if x==4 and z==4 and y==0 then t[64]=4 end
+                  return t
+                end}
+                local function module(name)
+                  if name=="component" then return {hologram=h,geolyzer=g,modem=m} end
+                  assert(name=="event")
+                  return {pull=pull}
+                end
+                local run = assert(load(script,"geoscan","t",setmetatable({
+                  require=module,print=function() end},{__index=_G})))
+                count=0
+                run()
+                assert(count==64 and h.get(17,1,17)==1 and h.get(18,1,17)==2)
+                assert(h.get(17,1,18)==3 and h.get(17,2,17)==3)
+                assert(h.get(32,16,32)==3 and h.get(32,17,32)==0)
+                assert(h.get(16,1,17)==0 and h.get(33,16,32)==0)
+                run("send","3")
+                assert(count==128 and #packet[3]==4096)
+                run("receive")
+                assert(not opened and h.get(17,1,17)==0 and h.get(17,1,18)==3)
+                """);
+        for (int tick=0; tick<500 && machine.state()!=STOPPED && machine.state()!=CRASHED; tick++) machine.tick();
+        assertEquals(STOPPED,machine.state(),() -> String.valueOf(machine.lastError()));
+        assertEquals(3,holo.get(16,1,16));
+        int lit = 0;
+        for (int x = 0; x < 48; x++) for (int z = 0; z < 48; z++) for (int y = 0; y < 32; y++)
+            if (holo.get(x,y,z) != 0) lit++;
+        assertEquals(3,lit, "One voxel per reading above the cutoff");
+    }
+
+    @Test
     void packagesTheCompleteOpenOSBootDisk() throws Exception {
         try (var zip = new java.util.zip.ZipInputStream(
                 new java.io.ByteArrayInputStream(LuaArchitecture.resource("openos.zip")))) {
@@ -726,5 +804,25 @@ class LuaArchitectureTest {
         machine.power().configure(30, 20, false);
         runUntil(STOPPED);
         assertTrue(machine.energy() < 20);
+    }
+
+    @Test void internetHandlesPreserveOpenOsCallingConvention() throws Exception {
+        var methods = new java.util.HashMap<String,li.cil.oc.core.component.Callback<String>>();
+        for (String name : java.util.List.of("request","connect"))
+            methods.put(name,new li.cil.oc.core.component.Callback<>(name,(d,c,a) -> new Object[]{"handle"}));
+        for (String name : java.util.List.of("read","write","finishConnect","response","close"))
+            methods.put(name,new li.cil.oc.core.component.Callback<>(name,(d,c,a) ->
+                    new Object[]{name,a.checkString(0),a.isDefined(1) ? a.checkString(1) : null}));
+        attach(new Component<>(new li.cil.oc.core.component.ComponentType<>("internet",methods),"test"));
+        boot("""
+                local i=component.proxy(component.list("internet")())
+                local h=i.request("http://example.invalid/")
+                local op,id,arg=h.read("chunk")
+                assert(op=="read" and id=="handle" and arg=="chunk")
+                assert(h.response()=="response" and h.finishConnect()=="finishConnect" and h.close()=="close")
+                local sock=i.connect("example.invalid",80)
+                assert(sock.write("ok")=="write" and sock.id()=="handle")
+                """);
+        runUntil(STOPPED);
     }
 }

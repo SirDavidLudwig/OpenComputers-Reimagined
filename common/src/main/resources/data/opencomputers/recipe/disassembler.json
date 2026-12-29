@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "UgA",
+    "p o",
+    "ili"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "g": "minecraft:glass_pane",
+    "l": "minecraft:lava_bucket",
+    "o": "minecraft:obsidian",
+    "p": "minecraft:piston",
+    "U": "opencomputers:control_unit",
+    "A": "opencomputers:analyzer"
+  },
+  "result": {
+    "id": "opencomputers:disassembler"
+  }
+}

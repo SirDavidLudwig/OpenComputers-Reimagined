@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iAC",
+    " B "
+  ],
+  "key": {
+    "i": "minecraft:iron_nugget",
+    "C": "opencomputers:microchip_1",
+    "B": "opencomputers:card_base",
+    "A": "opencomputers:alu"
+  },
+  "result": {
+    "id": "opencomputers:data_card_1"
+  }
+}

@@ -9,6 +9,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class InstallerDiskTest {
     @Test
+    void softwareDiskContainsOnlyItsOwnFiles() throws Exception {
+        var disk = OpenOS.software("demo",java.util.Map.of("bin/demo.lua",new byte[]{42}));
+        CallContext caller = (n,a)->false;
+        assertEquals(true,disk.invoke("exists",caller,"bin/demo.lua")[0]);
+        assertEquals(false,disk.invoke("exists",caller,"init.lua")[0]);
+        assertEquals("demo",disk.invoke("getLabel",caller)[0]);
+        assertEquals(true,disk.invoke("isReadOnly",caller)[0]);
+    }
+
+    @Test
     void bothKindsOfFloppyIdentifyThemselvesAsRemovable() throws Exception {
         CallContext host = (name, args) -> false;
         var floppy = new FloppyDisk(BlockDevice.wrap(java.nio.ByteBuffer.allocate(FloppyDisk.CAPACITY)));

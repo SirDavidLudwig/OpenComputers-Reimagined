@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "opencomputers:block/netsplitter_top",
+    "side": "opencomputers:block/netsplitter_side"
+  }
+}

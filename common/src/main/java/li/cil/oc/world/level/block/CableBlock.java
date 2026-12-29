@@ -113,6 +113,12 @@ public final class CableBlock extends Block {
             case RedstoneBlock ignored -> true;
             case PowerBlock ignored -> true;
             case RelayBlock ignored -> true;
+            case InterfaceBlock ignored -> true;
+            case PrinterBlock ignored -> side != Direction.UP;
+            case WorkshopBlock ignored -> true;
+            case NetSplitterBlock ignored -> NetSplitterBlock.open(state, side);
+            case SurveyBlock.Projector ignored -> side == Direction.DOWN;
+            case SurveyBlock ignored -> true;
             case DiskDriveBlock ignored -> true;
             case RackBlock ignored -> side != state.getValue(FACING);
             case RaidBlock ignored -> side != state.getValue(FACING);

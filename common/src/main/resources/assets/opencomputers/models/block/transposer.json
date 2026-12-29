@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "opencomputers:block/transposer_top",
+    "side": "opencomputers:block/transposer_side"
+  }
+}

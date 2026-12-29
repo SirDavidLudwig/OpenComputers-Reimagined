@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "wbw",
+    "dcp",
+    "wCw"
+  ],
+  "key": {
+    "w": "#minecraft:planks",
+    "c": "minecraft:cauldron",
+    "b": "minecraft:iron_bars",
+    "d": "minecraft:dispenser",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_1"
+  },
+  "result": {
+    "id": "opencomputers:tank_upgrade"
+  }
+}

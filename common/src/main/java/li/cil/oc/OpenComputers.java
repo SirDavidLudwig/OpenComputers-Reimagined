@@ -33,6 +33,7 @@ public final class OpenComputers {
         OCBlocks.register();
         OCItems.register();
         OCBlockEntityTypes.register();
+        li.cil.oc.world.entity.OCEntityTypes.register();
         OCMenuTypes.register();
         OCRecipeSerializers.register();
         OCCreativeModeTabs.register();

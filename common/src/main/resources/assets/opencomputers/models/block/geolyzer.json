@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "top": "opencomputers:block/geolyzer_top",
+    "side": "opencomputers:block/geolyzer_side",
+    "bottom": "opencomputers:block/generic_top"
+  }
+}

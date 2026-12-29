@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "iCi",
+    "pc ",
+    "iBi"
+  ],
+  "key": {
+    "i": "#c:ingots/iron",
+    "c": "minecraft:chest",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_2",
+    "B": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:upgrade_container_2"
+  }
+}

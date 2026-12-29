@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["gdg", "dCd", "gPg"],
+  "key": {
+    "g": "#c:ingots/gold",
+    "d": "minecraft:daylight_detector",
+    "C": "opencomputers:cpu_2",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": { "id": "opencomputers:motion_sensor" }
+}

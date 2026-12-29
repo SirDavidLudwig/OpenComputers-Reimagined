@@ -13,7 +13,7 @@ import java.util.UUID;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** A transmission keeps its identity across routes and independently saved queues. */
-record Packet(UUID destination, int port, Object[] data, int size, int hops, UUID id) {
+public record Packet(UUID destination, int port, Object[] data, int size, int hops, UUID id) {
     static final int MAX_BYTES = 8192;
     static final int MAX_PARTS = 8;
     static final int HOPS = 5;
@@ -22,7 +22,7 @@ record Packet(UUID destination, int port, Object[] data, int size, int hops, UUI
         void receive(Packet packet, double distance);
     }
 
-    static Packet create(UUID source, UUID destination, int port, Arguments args, int offset) {
+    public static Packet create(UUID source, UUID destination, int port, Arguments args, int offset) {
         int count = args.count() - offset;
         if (count > MAX_PARTS) throw new IllegalArgumentException("too many packet parts");
         Object[] message = new Object[3 + count];

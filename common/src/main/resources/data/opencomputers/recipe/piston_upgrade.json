@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ipi",
+    "sCs",
+    "iPi"
+  ],
+  "key": {
+    "s": "minecraft:stick",
+    "i": "#c:ingots/iron",
+    "p": "minecraft:piston",
+    "C": "opencomputers:microchip_1",
+    "P": "opencomputers:printed_circuit_board"
+  },
+  "result": {
+    "id": "opencomputers:piston_upgrade"
+  }
+}

@@ -38,6 +38,63 @@ Panels join in placement order. In an L shape, the first pair stays together unt
 
 On Tier 2 and 3, right-click the glass to send a `touch` event. With a keyboard attached, right-click to open the terminal or crouch and right-click with both hands empty to touch. `component.screen.setTouchModeInverted(true)` swaps those actions. Without a keyboard, crouch and right-click with both hands empty to open the read-only terminal. Player-fired arrows can also touch the glass. Tier 3 supports fractional, zero-based coordinates with `component.screen.setPrecise(true)`. Otherwise coordinates start at one. Walking on a face-up display sends `walk` with the panel column and row from the upper left.
 
+### Manual and field tools
+
+Craft a book with a Tier 1 microchip and use the manual to search for a topic. The texture picker reports the clicked face's sprite in chat. Click the name to copy it into a printer program. Blocks with custom rendering may only expose a particle texture. A Creative debugger connects a diagnostic listener until you put it away. Inspect the server log for component addresses and event names.
+
+Sneak-use an MFU on a block face, then insert it into an adapter within three blocks. It exposes the same supported vanilla drivers as the adapter and spends 20 energy per second. Unloaded or protected targets are unavailable.
+
+Wear hover boots to step up blocks, jump higher, slow your descent and cushion landings. Sneaking disables assistance. Recharge the boots by standing beside a powered charger. Dye them in a crafting grid or wash them with a water bucket.
+
+### Removable robot hardware
+
+The last three slots in the assembler's upgrade row take card or upgrade containers. For Tier 1, 2 and 3 cases the maximum container tiers are 2/1/1, 3/2/1 and 3/2/2 respectively. Creative accepts 3/3/3. A disk drive can occupy a bay for removable floppy media. With no containers installed the original two card slots and floppy slot remain available. Built-in parts stay with the frame.
+
+Switch off before changing bay contents. Remove cargo that would no longer fit before taking out an inventory upgrade. Reopen the terminal after a capacity change. Contents travel with the container when the robot is packed or disassembled.
+
+### Recrafting and software disks
+
+- Craft a device with an EEPROM to swap firmware. The old chip stays in the grid or returns to your inventory. Combine a programmed chip and an unused EEPROM to copy the program. Separate the copies before inserting them.
+- Craft a hard drive, EEPROM or writable floppy by itself to reset it. **This removes access to the old data.** A fresh EEPROM starts with Lua BIOS. Dyeing a floppy preserves its contents.
+- Craft a pair of linked cards together to make a new channel. Refresh a navigation upgrade with a filled map. Add glowstone dust or a glowstone block to a 3D print for one or four additional light levels, up to 15. Craft a print with a beacon base block to use the print in a beacon pyramid.
+- Craft a floppy with the manual for OpenOS or with an interweb for OPPM. Craft any software disk alone to cycle through OpenOS, OPPM, Network, Plan9k, OpenIRC, OpenLoader, Builder, Digger, Mazer, Data Card and Generator software. Selected disks also appear in dungeon, mineshaft and stronghold library chests. The additional disks contain the original distributions. Programs that need internet access still use this port's network restrictions.
+
+### Nanomachines
+
+Use a dose to install a randomized set of 18 inputs. Keep a wireless modem within two blocks. From the OpenOS Lua prompt, send one command at a time and wait for the reply before continuing.
+
+```lua
+m = component.modem
+m.open(104)
+m.broadcast(1, "nanomachines", "setResponsePort", 104)
+m.broadcast(1, "nanomachines", "setInput", 1, true)
+m.broadcast(1, "nanomachines", "getActiveEffects")
+m.broadcast(1, "nanomachines", "setInput", 1, false)
+```
+
+Listen for `modem_message` on the response port. Replies begin with `nanomachines` and the result type. Use `getPowerState`, `getHealth`, `getHunger`, `getAge`, `getExperience`, `getName`, `getTotalInputCount`, `getSafeActiveInputs`, `getMaxActiveInputs` and `getInput` to inspect state. Use `saveConfiguration` with a spare blank dose in your inventory to copy the layout. Each input in this version controls a single effect. Two inputs are safe from overload, three or four cause damage and a fifth is rejected. Effects can be harmful even below the overload limit. A nearby charger restores energy.
+
+### Integrated graphics and expansion cards
+
+A **Tier 1 APU** fits a Tier 2 CPU socket and combines a Tier 2 CPU with Tier 1 graphics. The **Tier 2 APU** combines a Tier 3 CPU with Tier 2 graphics. The **Creative APU** has Tier 3 processing and graphics. Each leaves every card slot available. The screen still sets its own maximum resolution. Robots and server blades accept APUs, relays use their CPU tier, and microcontrollers exclude them. The **Creative Component Bus** adds 1,024 components in a Tier 3 server bus slot.
+
+Install a **Data Card** and try `=component.data.encode64("hello")` at the Lua prompt. Tier 1 supports Base64, zlib compression, CRC-32, MD5 and SHA-256. Tier 2 adds keyed digests, AES-128 CBC with a 16-byte key and IV, and `random(1..1024)`. Tier 3 adds EC key pairs, serialization, ECDH and ECDSA. Keys expose `serialize()`, `keyType()` and `isPublic()` as Lua table methods. Digests are binary strings. Input and decompressed output are limited to 1 MiB. Operations on more than 8 KiB pause for one second.
+
+The creative **Debug Card** offers read-only `getX()`, `getY()`, `getZ()`, `getWorlds()` and `isModLoaded(id)` under `component.debug`. It has no command execution, clipboard, player controls or world editing.
+
+### Internet card
+
+The Tier 2 **Internet Card** starts with external access disabled. Server operators can set exact trusted origins in `config/opencomputers-local.toml` and restart. For example, to permit only HTTPS to a single host, use the following setting.
+
+```toml
+[internet]
+allowedOrigins = "https://example.org"
+```
+
+Every computer with a card can access every path on allowed origins from the server. Only add services you trust, including their DNS. Separate entries with commas and omit trailing slashes. TCP requires an explicit port such as `tcp://example.org:1234`. Keep the list empty on servers that should have no outbound access.
+
+Use `require("internet").request(url)` or `require("internet").open(host, port)` in OpenOS. HTTP redirects are returned to the guest. Connections use Lua handles, with four simultaneous connections per card. Close them when done. Connections close on removal, shutdown or unload and must be reopened after a checkpoint reload. Reboot machines suspended on an older version to load the new Lua handle and key methods.
+
 ### Analyzer
 
 Craft an Analyzer with a redstone torch, transistor, printed circuit board and two gold nuggets. Right-click an OC block for a private report in chat. Ctrl-right-click to copy a component address, or click the highlighted UUID in chat. Cables and power blocks report energy without exposing an internal routing address.
@@ -62,6 +119,82 @@ OC cables share power along loaded component connections. A computer needs 5 OC 
 - A **Capacitor** stores 1,600 OC units plus 800 per adjacent capacitor and 400 per capacitor two blocks away along an axis. Losing neighbors preserves existing charge while the extra capacity drains.
 - A **Power Distributor** balances charge across its six isolated faces, with 500 units of storage per face. Computers on different faces share power while keeping their components private.
 - Use the Analyzer to check charge or run `=computer.energy(), computer.maxEnergy()` in the OpenOS Lua interpreter to see the available network reserve and capacity.
+
+### Automation blocks
+
+Use absolute side numbers on these wired devices. Down is 0, up is 1, north is 2, south is 3, west is 4 and east is 5. Inventory slots start at 1.
+
+- **Waypoint** reports the space in front of its particle face to nearby navigation upgrades. Point the face with a Scrench. Use a named name tag or `component.waypoint.setLabel("dock")` to set the first 32 characters. An unnamed tag clears it.
+- **Net Splitter** starts closed. Use a Scrench on each face to connect its cable. Redstone inverts all six settings. A connected computer can use `component.net_splitter.open(5)`, `close`, `getSides` and `setSides`. Closing the computer's own connection cuts off its access.
+- **Carpeted Capacitor** joins ordinary capacitor banks. Two or more sheep standing on it generate 3 energy per second. A pair of ocelots adds 6. Animals can receive an occasional shock.
+- **Adapter** exposes adjacent inventories, furnaces, brewing stands, note blocks, comparators, beacons and jukeboxes as components. For example, `component.note_block.trigger(13)` plays the middle pitch. Right-click with an inventory controller, tank controller or database upgrade to install it. Use an empty hand to eject it. Unsupported mod-specific drivers and remote MFU access are unavailable.
+- **Transposer** moves items between adjacent containers, respecting their sided slots. It has no storage. Use `getInventorySize`, `getStackInSlot`, `getAllStacks`, `store` and `compareStackToDatabase` for inspection. The all-stacks result is a table keyed by occupied slot. Fluid inspection supports water and lava sources and cauldrons. Transfer works in whole buckets between full and empty cauldrons. Each transfer costs one energy with metering enabled.
+
+With a barrel west of the Transposer and another east of it, run this in the OpenOS Lua prompt.
+
+```lua
+local t = require("component").transposer
+print(t.transferItem(4, 5, 8, 1, 3)) -- up to eight items from west slot 1 to east slot 3
+```
+
+### Microcontrollers
+
+Put a Microcontroller Case in the Assembler's case slot, then add a CPU, memory and an EEPROM with your own firmware. Leave the screen, keyboard and drives out. Tier 1 and 2 cases take a Tier 1 CPU, Tier 1 RAM, up to two cards and one upgrade. Tier 2 allows a second RAM module and a Tier 2 first card. Use a piston, sticky piston, sign, Geolyzer, motion sensor, Transposer or battery upgrade. Tier 2 also accepts Tier 3 upgrades including solar generators and chunk loaders. Graphics cards and databases are excluded. Creative cases support the Assembler's six upgrade slots.
+
+Right-click the block to switch power. Right-click with a programmed EEPROM to stop it and exchange chips. Mining returns the assembled controller. The Disassembler can recover its parts. A stock disk BIOS has no boot disk here.
+
+The front is reserved. Each other face exposes `microcontroller.start()`, `stop()`, `isRunning()`, `lastError()`, `isSideOpen(side)` and `setSideOpen(side, boolean)`. The internal computer sees its own parts. Modem packets can enter from each connected face and leave via enabled faces. Separate faces keep their component networks isolated.
+
+### Drones and tablets
+
+The Creative tab includes a hovering drone and a tablet with OpenOS. For survival, use the Assembler with a Drone Case or Tablet Case, a compatible processor, RAM and an EEPROM. The Disassembler returns the parts to an adjacent Assembler.
+
+**Drones** run EEPROM code directly. They have no drive or screen. Flash an EEPROM on a computer before assembly. A tier 1 CPU, 192 or 256 KiB of memory and a programmed EEPROM are enough for this example.
+
+```lua
+local d = component.proxy(component.list("drone")())
+d.setLightColor(0x00ffff)
+d.setStatusText("Climbing")
+d.move(0, 2, 0)
+while d.getOffset() > 0.05 do computer.pullSignal(0.1) end
+d.setStatusText("Hovering")
+while true do computer.pullSignal() end
+```
+
+Use the drone on a clear block face to deploy it. Sneak and right-click the drone to start or stop it. Right-click to view status, battery and inventory. Each Inventory Upgrade opens four slots from the left, up to eight. The rightmost slot holds one tool. Sneak and use a Scrench to pack the drone. Cargo and tools drop separately.
+
+- `move(dx,dy,dz)` adds to the target in world coordinates, rounded to quarter blocks. Flight takes time. Check `getOffset()` and `getVelocity()`. Obstacles can prevent arrival.
+- `setAcceleration(value)` accepts 0 to 2. `getMaxVelocity()` returns 8 blocks per second per axis. The old spelling `getV1elocity()` also works.
+- Use absolute sides 0–5 for down, up, north, south, west and east. The Leash Upgrade provides `leash.leash(side)` and `leash.unleash()`. A drone can lead up to eight animals.
+
+**Tablets** have an integrated tier 2 screen and keyboard. Try a tier 2 tablet case, tier 2 APU, two 512 KiB memory sticks, EEPROM, hard drive and OpenOS disk. A CPU with a separate graphics card also works. Right-click with the tablet in your main hand to boot or reopen the terminal. Close the screen to keep it running in your inventory. Sneak and right-click to shut it down. Tier 2 and Creative tablets also open a disk slot so you can eject the installer or swap floppies. Use the Disassembler to exchange other hardware.
+
+In OpenOS, `require("component").tablet.getYaw()` and `getPitch()` report the holder’s orientation. With a Geolyzer installed, run the following, close the terminal and use the running tablet on a block. Reopen the terminal to see the result.
+
+```lua
+local _, data = require("event").pull("tablet_use")
+print(data.name, data.hardness)
+```
+
+Stand next to a powered Charger to recharge a carried tablet, or park a drone beside it. A Charger shares its 100 energy per tick across robots, drones and tablets.
+
+### 3D Printer
+
+Connect a computer to the bottom or a side. Open the printer and put Chamelium in the two left slots and a full ink cartridge in the middle. Take the empty cartridge from the middle and finished prints from the right. Hoppers can automate the same slots. The printer consumes material by volume and ink by surface area. Each print needs 100 powered ticks. Printed blocks can be recycled for 75% of their material cost.
+
+```lua
+local p = require("component").printer3d
+p.reset()
+p.setLabel("Step switch")
+p.setButtonMode(true)
+p.setRedstoneEmitter(15)
+p.addShape(0, 0, 0, 16, 4, 16, "minecraft:stone", false, 0x88bbff)
+p.addShape(0, 0, 0, 16, 2, 16, "minecraft:stone", true, 0x44dd88)
+assert(p.commit(1))
+print(p.status())
+```
+
+Use integer coordinates from 0 through 16, a block atlas texture name, an optional active-state flag and RGB tint. Each state accepts up to 24 boxes. Use `setCollidable(off, on)`, `setLightLevel(0..8)` and `setTooltip(text)` before committing. Resetting the design cancels future copies and lets the current one finish. Place the example and right-click it for a one-second pulse. A two-state print with no output also responds to incoming redstone. The placed block shows the model. Inventory items use a common icon.
 
 ### Connecting computers
 
@@ -186,7 +319,11 @@ The Minecraft OpenOS installer includes the `redstone` command, its `rs` alias a
 
 From Lua, use `component.redstone.getInput(side)`, `getOutput(side)` or `getComparatorInput(side)`. Omitting the side for input or output returns a table indexed from 0 to 5. Use `setOutput(side, level)` or `setOutput({[1]=15, [3]=6})` for multiple faces. Levels run from 0 to 15. A change delays the caller by two ticks. Removing the last card or turning the case off clears case outputs.
 
-Input changes emit `redstone_changed` with the component address, side, old level and new level. Use `setWakeThreshold(8)` to boot on a rising crossing of 8, zero to disable, and `getWakeThreshold()` to check the setting. A card wakes its own case. An I/O block wakes cases on its connected component network. Only vanilla analog signals are supported.
+Input changes emit `redstone_changed` with the component address, side, old level and new level. Use `setWakeThreshold(8)` to boot on a rising crossing of 8, zero to disable, and `getWakeThreshold()` to check the setting. A card wakes its own case. An I/O block wakes cases on its connected component network. Wake thresholds apply to vanilla analog signals.
+
+A **Tier 2 Redstone Card** also talks directly to other powered Tier 2 cards in the same dimension. On two adjacent cases, use `setBundledOutput(side, color, level)` on one and `getBundledInput(side, color)` on the touching face of the other. Channel numbers run from 0 to 15 and levels from 0 to 255. You can set multiple channels with a table or multiple sides with a table of channel tables. Bundled change events include the color after the new level.
+
+For wireless signals set the same `setWirelessFrequency(number)` on both cards, call `setWirelessOutput(true)` on one and read `getWirelessInput()` on the other. Frequencies are shared. Retuning stops transmission. Wireless events use the side `"wireless"`. Third-party wire and radio mods are not required or integrated.
 
 ### External disk drive
 
@@ -208,7 +345,7 @@ The [recipes](common/src/main/resources/data/opencomputers/recipe) use the suppl
 
 The **OpenComputers** tab includes all 30 crafting materials. Grog and Chamelium currently serve as ingredients only. Nine Chamelium make a black block. Dye a block any of the 16 colors, split it back into nine Chamelium, or use four blocks with five ender pearls to make Artificial End Stone.
 
-The original recipe set skips the intermediate Circuit Board. It remains available in creative mode along with the creative-tier shells. Tablet and drone cases await their component bus ingredients. Both survival tiers of microcontroller cases are craftable.
+The original recipe set skips the intermediate Circuit Board. It remains available in creative mode along with the creative-tier shells. Both survival tiers of microcontroller, tablet and drone cases are craftable.
 
 ## Run a standalone computer
 
@@ -540,9 +677,48 @@ Call `machine.snapshot()` on the host thread between ticks, including while slee
 
 Only load trusted images from the same engine and compatible native build. The checksum detects accidental damage. Eris data contains executable VM state. Back up older images before upgrading. Hosts can call `LuaArchitecture.isAvailable()` to check native support before opening storage. A failed save leaves the previous image in place.
 
+### Geolyzer and Hologram Projector
+
+Place a **Geolyzer** beside a computer or on its OC cable network. Place the **Hologram Projector** on top of the Geolyzer or a connected cable. The projector connects through its bottom face. Leave space for the projection, which spans three blocks across and two high at the default scale. Use a Scrench on the top or bottom to turn it 90 degrees.
+
+Run `geoscan` at the OpenOS prompt. On an existing installation, copy [geoscan.lua](core/lua/src/main/openos/bin/geoscan.lua) to `/bin/geoscan.lua` from a current OpenOS installer. The command maps a 16×16×16 region around the scanner, from 12 blocks below it to three blocks above it. Each scanned block occupies one voxel. At the default scale, the map fits in a one-block cube centered above the projector. If you previously enlarged the display, use `component.hologram.setScale(1)` at the Lua prompt to reset it. Use `geoscan 2.5` to hide softer material and see harder blocks inside the terrain. The Tier 1 projector uses a single color. Tier 2 shows soft material in cyan, medium material in green and harder blocks in gold. Scans estimate hardness with distance-dependent noise. Several block types can produce the same reading.
+
+For a remote survey, put the **same Geolyzer block item** in a robot upgrade slot during assembly. Install wireless cards in both the robot and the receiving computer. Connect the projector to the computer. Run `geoscan receive` there, then run `geoscan send` or `geoscan send 2.5` on the robot within 60 seconds. This broadcasts a single map on port 4732 to receivers in range.
+
+From the OpenOS Lua prompt, try
+
+```lua
+g = component.geolyzer
+h = component.hologram
+= g.analyze(1).name
+c = g.scan(1, 0)
+h.clear()
+for y = 1, 32 do h.set(24, y, 24, c[y + 16] > 0) end
+h.setScale(1.5)
+```
+
+- `g.scan(x,z)` returns 64 hardness readings at vertical offsets −32 through 31. `g.scan(x,z,y,width,depth,height)` accepts up to 64 blocks within ±32 on each axis. The result varies fastest along X, then Z, then Y, with unused entries padded with zeros. Air and unloaded locations read as zero. Pass `true` last to ignore replaceable plants. Coordinates use world axes, including on robots.
+- `g.analyze(side)` reports the adjacent block's registry name, hardness, map color and state properties. Robots use relative sides. The placed scanner uses Minecraft directions. `g.canSeeSky()` and `g.isSunVisible()` check overhead conditions. Each scan or analysis costs 10 energy with finite power.
+- `h.getDimensions()` returns 48, 32, 48. Coordinates start at 1. `h.get(x,y,z)`, `h.set(x,y,z,color)`, `h.fill(x,z,[minY,]maxY,color)`, `h.copy(x,z,width,depth,dx,dz)` and `h.clear()` edit the display. `h.setRaw(bytes)` accepts one color byte per voxel with Y varying fastest, then Z, then X.
+- Color 0 is off. `h.maxDepth()` returns 1 or 2 bits. Use `getPaletteColor` and `setPaletteColor` with index 1 on either tier or indices 1–3 on Tier 2. Both support `getScale`, `setScale`, `getTranslation` and `setTranslation`. Tier 2 also supports `setRotation(degrees,x,y,z)` and `setRotationSpeed(degreesPerSecond,x,y,z)`. Projectors retain their image when power runs out.
+
 ### Robot controller
 
 The [robot component](core/src/main/java/li/cil/oc/core/device/Robot.java) runs in the core with a host-provided world. The [test grid](core/src/test/java/li/cil/oc/core/device/RobotTest.java) simulates obstacles, unloaded destinations, cargo and tool actions. Minecraft supplies the world on Fabric and NeoForge. The web console has no robot world.
+
+#### Assembler and Disassembler
+
+Craft an **Assembler** with a crafting table, two pistons, four iron ingots, a Tier 2 microchip and a printed circuit board. Craft a **Disassembler** with a control unit, glass pane, analyzer, piston, obsidian, lava bucket and two iron ingots. The recipe book unlocks them when you pick up the chip and analyzer respectively.
+
+1. Right-click the Assembler. Start down the left column with a **Computer Case**, a **Tier 1 Screen** and a **Keyboard**. Shift-click parts to fill compatible slots. The case determines the socket tiers.
+2. Add a CPU, at least one RAM module and an EEPROM. For a working OpenOS terminal, use a Tier 3 case, Tier 2 CPU, two 512 KiB modules, a graphics card, Lua BIOS and the OpenOS installer floppy. Add a hard drive for a writable installation. Lower-tier cases need a prepared drive or custom firmware because they have no floppy socket.
+3. Put up to six optional upgrades in the bottom row. Each costs its tier in complexity and must fit the case tier. Inventory, battery, tank and database upgrades can repeat. Choose one piston type. Press **Start**. In Creative mode, the Assembler immediately packs the installed parts into a robot without drawing power. In Survival, keep the chunk loaded. **Cancel** unlocks the original inputs and discards progress. Closing the menu keeps the job running. Breaking a machine returns its current contents.
+4. Place the finished robot. Its built-in hardware stays with the chassis when mined. Cargo and tools drop separately. Insert the recovered robot into the Disassembler’s single slot. It starts automatically and returns one part every 80 powered ticks. Inserting it in Creative mode returns everything immediately. A plain Creative or legacy chassis returns just the Tier 3 case, Tier 1 screen and keyboard.
+5. Place an idle Assembler next to the Disassembler to refill compatible empty sockets. An Assembler is optional. Remaining parts go into adjacent inventories such as chests. Anything that cannot fit drops above the Disassembler.
+
+With finite power, connect the machines to a supplied OC network. Work pauses when energy runs out. Assembly draws 50 energy per tick and costs 50,000 plus 10,000 per complexity point. The screen and keyboard cost one point each. Other parts cost their tier except the CPU and EEPROM. The case limits are 12, 24 and 32, reduced by six per CPU tier below the case. Disassembly draws 25 per tick and costs 2,000 per recovered part.
+
+The Disassembler also reverses ordinary single-output shaped and shapeless OC recipes with a matching item and recipe ID. It rejects modified items such as mounted disks, recipes with crafting remainders and batch outputs. Tagged ingredients return the first matching item. Recovery is lossless in this version. Robot assembly is the only device template currently supported.
 
 #### Try a robot in Minecraft
 
@@ -559,11 +735,53 @@ r.detect()
 r.forward()
 ```
 
-Use the current floppy or copy `/lib/robot.lua` from it to an older OpenOS installation. Scroll the four-column cargo grid to access all 27 slots. The highlighted slot is selected with `r.select(1)` through `r.select(27)`. The row beneath holds a tool, two cards and a floppy. `r.place()` uses the selected block. `r.swing()` mines with the equipped tool, falling back to the selected stack when the tool slot is empty. Drops stay in the world. `r.use()` activates a block empty-handed. Append `Up` or `Down` to target those directions.
+Use the current floppy or copy `/lib/robot.lua` from it to an older OpenOS installation. Scroll the four-column grid to see all cargo. Select a slot with `r.select(n)`, starting at 1 and ending at `r.inventorySize()`. The row below holds a tool, two cards and a floppy.
+
+- `r.place()` places the selected block. `r.compare()` checks the target block type against the selected item. Block state properties are ignored.
+- `r.swing()` hits a mob or mines a block with the equipped tool, falling back to the selected stack. Mining takes the same time as it does for a player with that tool. The block shows cracks and the call waits for mining to finish. Changing the tool or target, shutting down or reloading the robot interrupts mining. New drops that fit go into cargo. Melee excludes players. Check remaining tool life with `r.durability()`.
+- `r.use()` uses the equipped item on a mob or block, or activates a block with an empty hand. For example, equip a hoe and call `r.use(1)` to till the top face of the dirt ahead. With a bow and arrows in cargo, `r.use(nil, false, 1)` fires a one-second shot. Robots leave blocks with block entities intact and use inventory calls to access containers.
+- `r.drop(n)` and `r.suck(n)` transfer up to `n` items to or from an adjacent container or the world. Pickup starts at the selected slot and wraps around. Container transfers respect the connected face. Append `Up` or `Down` to any directional action, for example `r.suckUp(4)`.
 
 Robots can move into air and clear liquids and replaceable blocks such as snow layers and short grass in loaded, ticking chunks. Clearing checks the loader's block break permissions. Solid snow blocks, non-replaceable decorations such as torches, and block entities such as chests stop the robot. World actions use a loader-provided simulated player.
 
-The chassis uses tier 3 sockets and a private component network. Wireless cards follow the robot. The global unlimited power and per-tick charging settings apply. Breaking the chassis drops hardware and cargo separately. Survival assembly, charging stations, combat and tool upgrades are outside this milestone.
+Creative and legacy chassis use Tier 3 sockets and drop hardware separately. All robots use a private component network. Wireless cards follow the robot. The global unlimited power and per-tick charging settings apply.
+
+#### Robot upgrades
+
+Use `local c = require("component")` in OpenOS. Active upgrades expose components on the robot's network and count toward the CPU's component limit. Disassemble a packed robot to recover or change its upgrades.
+
+| Upgrade | Tier | Effect |
+| --- | --- | --- |
+| Geolyzer | 1 | Scans terrain from the robot’s current position. See [Geolyzer and Hologram Projector](#geolyzer-and-hologram-projector). |
+| Inventory | 1 | Adds 16 slots to the base 27, up to 64. |
+| Inventory Controller | 2 | `c.inventory_controller.equip()` swaps a single selected item with the tool. Select an empty slot to unequip. |
+| Crafting | 1 | Arrange a recipe in slots 1–3, 5–7 and 9–11. Select an output slot outside the grid. `c.crafting.craft(n)` makes whole batches until it reaches the requested count or runs out of ingredients or space. It returns success and the number produced. |
+| Tractor Beam | 3 | `c.tractor_beam.suck()` picks up a loose stack within three blocks, subject to pickup delay and ownership. |
+| Experience | 2 | Successful swings and placements earn experience. `c.experience.consume()` spends a selected experience bottle or enchanted item. Each whole level up to 30 adds 5,000 capacity. Check `r.level()`. |
+| Battery | 1–3 | Adds 10,000, 15,000 or 20,000 energy capacity respectively. |
+| Generator | 1 | Queue selected furnace fuel with `c.generator.insert(n)`. Use `count()` and `remove(n)` on the same component for unburned fuel. Generates 4 energy per burn tick. |
+| Solar Generator | 3 | Adds 1 energy per tick in bright daylight with an unobstructed sky and no rain at the panel. |
+| Angel | 2 | Allows placement in midair. An assembled robot normally needs a solid face beside the target. |
+| Hover | 1–2 | Raises the ground check from 8 blocks to 64 or 256. Robots can still descend and climb walls. Bare Creative and legacy chassis retain free flight and placement. |
+| Navigation | 2 | Craft with a filled map. `c.navigation.getPosition()` gives X and Z relative to its center and absolute Y, in X, Y, Z order. `getRange()` gives the half-width and `getFacing()` gives the world side. A Creative upgrade without a map uses the first boot position and range 64. |
+| Motion Sensor | 2 | Install the block or connect it by cable. Every 10 ticks it detects visible living entities within eight blocks and sends `motion, address, dx, dy, dz, name` on appearance or movement. `c.motion_sensor.setSensitivity(0.4)` changes the threshold. |
+| Sign I/O | 1 | `c.sign.getValue()` reads the front of the sign ahead. `c.sign.setValue("Line 1\nLine 2")` writes up to four lines of 15 characters. Waxed signs and signs being edited reject changes. |
+| Piston and Sticky Piston | 1 | `c.piston.push(side)` moves a chain using Minecraft’s piston limit. The sticky variant also supports `pull(side)` across a one-block gap. Defaults to forward. Obstructions, living entities in the destination and blocks that would be destroyed stop the move. |
+| Chunkloader | 3 | Keeps a 3×3 chunk area around a running robot active for 0.06 energy per tick. Starts enabled on boot. Use `c.chunkloader.isActive()` and `setActive(false)`. The ticket follows the robot and releases on shutdown or power loss. |
+| Database | 1–3 | Holds 9, 25 or 81 item descriptions per upgrade. Use `get(slot)`, `clear(slot)`, `computeHash(slot)`, `indexOf(hash)`, `copy(from,to[,address])` and `clone(address)`. Entries are single-item samples limited to 4 KiB each. |
+| Tank | 1 | Stores 16,000 mB per upgrade. Use `r.tankCount()`, `r.selectTank(n)`, `r.tankLevel()`, `r.tankSpace()`, `r.compareFluidTo(n)` and `r.transferFluidTo(n,amount)`. Transferring a whole tank to an incompatible tank swaps the fluids. |
+| Tank Controller | 2 | `c.tank_controller.drain()` empties a selected water or lava bucket into the current tank. `fill()` fills a plain empty bucket. Inspect with `getFluidInInternalTank(n)`, `getFluidInTankInSlot(slot)` or `getFluidInTank(side)`. |
+| Trading | 2 | `c.trading.getTrades()` lists nearby villagers’ offers within eight blocks. Each row contains `id`, `merchantId`, `input`, optional `input2`, `output` and `enabled`. Call `c.trading.trade(row.id)` using the latest list. Payment and output must fit in cargo. |
+
+For water and lava, `r.drain()` takes a source block or full cauldron ahead and `r.fill()` places a source or fills an empty cauldron. Append `Up` or `Down` to these calls or `r.compareFluid()`. External transfers require whole buckets. Internal transfers use millibuckets. Update [robot.lua](core/lua/src/main/openos/lib/robot.lua) on existing disks for the directional helpers.
+
+Navigation finds loaded Waypoint blocks and banner markers on the crafting map. `c.navigation.findWaypoints(range)` returns relative positions, labels, redstone levels and addresses. Trading returns Lua tables in place of the original mod’s trade objects.
+
+For databases use `local db = c.database`. Use `c.inventory_controller.storeInternal(slot,db.address,1)`, `c.inventory_controller.store(side,slot,db.address,1)` or `c.geolyzer.store(side,db.address,1)` to sample cargo, a neighboring inventory or an adjacent block. A successful store returns whether it replaced an entry. Use `compareToDatabase` and `compareStackToDatabase` on the inventory controller with the same arguments to compare.
+
+For slot transfers use `local i = c.inventory_controller`. Sides are 0 below, 1 above and 3 ahead. Inspect cargo with `i.getStackInInternalSlot(slot)` and a chest with `i.getInventorySize(side)`, `i.getStackInSlot(side, slot)` or `i.getAllStacks(side)` (a sparse table keyed by slot). Use `i.suckFromSlot(side, slot, count)` or `i.dropIntoSlot(side, slot, count)` to move items. For carried shulker boxes use `getItemInventorySize`, `suckFromItemInventory` and `dropIntoItemInventory` with the cargo slot in place of the side. `isEquivalentTo` and `areStacksEquivalent` compare shared item tags.
+
+For external charging, connect a **Charger** to a powered OC network. It shares up to 100 energy per tick among adjacent robots, drones and carried tablets, including powered-off devices. Generators and chargers operate with finite power.
 
 #### Embedding a robot in a host
 
